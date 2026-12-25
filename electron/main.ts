@@ -1,0 +1,1509 @@
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, Notification, powerSaveBlocker, shell, Tray } from 'electron';
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { AutomationManager } from './core/automations';
+import { EmbeddedBrowserController } from './core/browserController';
+import { ModelCatalog } from './core/catalog';
+import { cliSessionStore } from './core/cliSessionStore';
+import {
+  buildPortableConfigExport,
+  buildSanitizedDiagnosticBundle,
+  mergeImportedConfig
+} from './core/diagnostics';
+import { extractDocumentText, isSupportedDocumentPath } from './core/documents';
+import {
+  createGitWorktree,
+  generateAiCommitMessage,
+  getGitDiff,
+  getGitStatus,
+  gitStageAndCommit,
+  removeGitWorktree
+} from './core/git';
+import { discoverLocalMcpServers } from './core/importers';
+import { McpManager } from './core/mcp';
+import { PluginManager } from './core/plugins';
+import { PluginRuntime } from './core/pluginRuntime';
+import { BackgroundProcessManager } from './core/processManager';
+import { loadProjectContext, saveProjectMemory } from './core/projectContext';
+import {
+  buildSystemPrompt,
+  DEFAULT_ORCHESTRATOR_INSTRUCTION,
+  DEFAULT_PROMPT_PROFILES,
+  registerPluginRulesProvider
+} from './core/prompts';
+import { discoverProviderModels } from './core/providers/models';
+import { detectLocalClis } from './core/providers/localCli';
+import { inferReasoningProfile } from './core/reasoning';
+import { decryptSecret, encryptSecret, isSecretEncryptionAvailable } from './core/secretStore';
+import { SessionManager } from './core/sessionManager';
+import {
+  createStarterSkillOrCommand,
+  discoverSkillsAndCommands,
+  registerPluginSkillsProvider
+} from './core/skills';
+import { SnapshotStore } from './core/snapshots';
+import { WorkspaceStore } from './core/store';
+import { TerminalManager } from './core/terminal';
+import { toolRegistry } from './core/toolRegistry';
+import {
+  BUILTIN_TOOLS,
+  COLLAB_TOOLS,
+  listWorkspaceFiles,
+  ORCHESTRATOR_TOOLS,
+  registerBrowserController,
+  registerPluginCreator,
+  registerProcessManager,
+  resolveWorkspacePath
+} from './core/tools';
+import { UsageStore } from './core/usageStore';
+import { registerRuntimeIpc } from './ipc/registerRuntimeIpc';
+import type {
+  ApiEndpointConfig,
+  ApiProtocol,
+  ApprovalDecision,
+  AutomationStatus,
+  AutomationTask,
+  ContextInspectionResult,
+  ConversationRecord,
+  HarnessConfig,
+  LlmMessage,
+  ModelConfigItem,
+  PaneDescriptor,
+  PluginSourceKind,
+  ShortcutActionId,
+  ThemeMode
+} from './core/types';
+
+let mainWindow: BrowserWindow | null = null;
+let tray: Tray | null = null;
+let powerSaveId: number | null = null;
+let isQuitting = false;
+
+// Clean Windows notification identity (replaces raw "electron.app.Half Harness")
+app.setName('Half Harness');
+if (process.platform === 'win32') {
+  app.setAppUserModelId('Half Harness');
+}
+
+function extractStartupFolderArg(argv: string[]): string | null {
+  for (const raw of argv.slice(1)) {
+    if (!raw || raw.startsWith('-') || raw.endsWith('.js') || raw.endsWith('.cjs') || raw.endsWith('.asar')) {
+      continue;
+    }
+    try {
+      const resolved = path.resolve(raw);
+      if (existsSync(resolved) && statSync(resolved).isDirectory()) {
+        return resolved;
+      }
+    } catch {
+      // ignore invalid path arg
+    }
+  }
+  return null;
+}
+
+const gotSingleLock = app.requestSingleInstanceLock();
+if (!gotSingleLock) {
+  app.quit();
+} else {
+  app.on('second-instance', (_event, argv) => {
+    const folder = extractStartupFolderArg(argv);
+    if (folder && workspaceStore) {
+      const proj = workspaceStore.upsertProject(folder);
+      currentConfig = { ...currentConfig, workspaceDir: proj.path };
+      saveConfig(currentConfig);
+    }
+    if (mainWindow) {
+      if (mainWindow.isMinimized()) mainWindow.restore();
+      mainWindow.show();
+      mainWindow.focus();
+    }
+  });
+}
+const mcpManager = new McpManager();
+const snapshotStore = new SnapshotStore();
+const processManager = new BackgroundProcessManager();
+registerProcessManager(processManager);
+processManager.setOnChanged(() => {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send('agent:event', {
+      type: 'processes_updated',
+      processes: processManager.list()
+    });
+  }
+});
+let workspaceStore: WorkspaceStore;
+let modelCatalog: ModelCatalog;
+let usageStore: UsageStore;
+let automationManager: AutomationManager;
+let pluginManager: PluginManager;
+const pluginRuntime = new PluginRuntime();
+let browserController: EmbeddedBrowserController;
+
+function syncProgrammablePluginRuntime() {
+  if (!pluginManager) return [];
+  const panels = pluginRuntime.sync(pluginManager.listInstalled());
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send('agent:event', { type: 'plugins_updated', panels });
+  }
+  return panels;
+}
+
+async function syncAllMcpServers() {
+  const pluginMcps = pluginManager ? pluginManager.getActiveBundle().mcpServers : [];
+  syncProgrammablePluginRuntime();
+  return mcpManager.syncConfigs([...currentConfig.mcpServers, ...pluginMcps]);
+}
+
+const terminalManager = new TerminalManager({
+  onData: (data, stream) => {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send('agent:event', { type: 'terminal_data', data, stream });
+    }
+  },
+  onStatus: (running, cwd, mode) => {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send('agent:event', { type: 'terminal_status', running, cwd, mode });
+    }
+  }
+});
+
+function resolveAppIconPath(): string | undefined {
+  const candidates = [
+    path.join(__dirname, '../assets/icon.ico'),
+    path.join(__dirname, '../assets/icon.png'),
+    path.join(process.cwd(), 'assets/icon.ico'),
+    path.join(process.cwd(), 'assets/icon.png')
+  ];
+  for (const p of candidates) {
+    if (existsSync(p)) return p;
+  }
+  return undefined;
+}
+
+function getConfigPath(): string {
+  return path.join(app.getPath('userData'), 'config-v3.json');
+}
+
+function getLegacyConfigPath(): string {
+  return path.join(app.getPath('userData'), 'config.json');
+}
+
+const DEFAULT_SHORTCUTS: Record<ShortcutActionId, string> = {
+  search: 'Ctrl+K',
+  newChat: 'Ctrl+N',
+  settings: 'Ctrl+,',
+  toggleSidebar: 'Ctrl+B',
+  toggleTerminal: 'Ctrl+J',
+  navBack: 'Alt+ArrowLeft',
+  navForward: 'Alt+ArrowRight',
+  prevConv: 'Alt+ArrowUp',
+  nextConv: 'Alt+ArrowDown'
+};
+
+function defaultConfig(): HarnessConfig {
+  return {
+    theme: 'light',
+    layoutDensity: 'engineering',
+    sendShortcut: 'enter',
+    queueBehavior: 'queue',
+    approvalMode: 'ask',
+    workspaceDir: '',
+    defaultProjectsDir: path.join(os.homedir(), 'HalfHarnessProjects'),
+    defaultScratchDir: path.join(os.homedir(), '.halfharness', 'scratch'),
+    onboardingCompleted: false,
+    activePromptProfileId: 'engineering',
+    promptProfiles: structuredClone(DEFAULT_PROMPT_PROFILES),
+    endpoints: [],
+    defaultEndpointId: null,
+    defaultModel: '',
+    defaultReasoningEffort: 'medium',
+    orchestrator: {
+      enabled: true,
+      plannerEndpointId: null,
+      plannerModel: '',
+      workerEndpointId: null,
+      workerModel: '',
+      workerApprovalMode: 'read-only',
+      plannerInstruction: DEFAULT_ORCHESTRATOR_INSTRUCTION
+    },
+    ensemble: {
+      busEnabled: true,
+      maxAutoRelayHops: 3,
+      injectSharedBoard: true
+    },
+    mcpServers: [],
+    preventSleep: false,
+    minimizeToTray: false,
+    stepDetailLevel: 'concise',
+    language: 'system',
+    fontFamily: 'misans',
+    customFontFamily: '',
+    fontSize: 14,
+    fontWeight: 400,
+    highContrast: false,
+    accentColor: '',
+    notifications: {
+      enabled: true,
+      onlyWhenUnfocused: true,
+      soundEnabled: false,
+      volume: 80
+    },
+    shortcuts: { ...DEFAULT_SHORTCUTS },
+    permissions: {
+      allowCommandPrefixes: ['git status', 'git diff', 'git log', 'npm run typecheck', 'tsc --noEmit'],
+      denyCommandPatterns: ['rm -rf /', 'Remove-Item -Recurse -Force', 'format c:', 'diskpart', 'del /s /q', 'shutdown /s']
+    },
+    hooks: {
+      enabled: false,
+      afterFileEditCommand: '',
+      afterTurnCommand: ''
+    },
+    browser: {
+      linkOpenMode: 'builtin',
+      downloadDir: path.join(os.homedir(), 'Downloads'),
+      allowUrlPatterns: [],
+      denyUrlPatterns: ['*bank*', '*paypal*', '*stripe.com/checkout*']
+    }
+  };
+}
+
+let currentConfig: HarnessConfig = defaultConfig();
+
+function loadConfig(): HarnessConfig {
+  const file = getConfigPath();
+  const base = defaultConfig();
+
+  if (existsSync(file)) {
+    try {
+      // Automatic one-time pre-1.0.0 safety backup before schema upgrades
+      const preGaBackup = `${file}.pre-1.0.0.bak`;
+      if (!existsSync(preGaBackup)) {
+        try {
+          writeFileSync(preGaBackup, readFileSync(file));
+        } catch {
+          // ignore backup failure
+        }
+      }
+      const parsed = JSON.parse(readFileSync(file, 'utf8')) as Partial<HarnessConfig>;
+      const theme: ThemeMode =
+        parsed.theme === 'dark' || parsed.theme === 'frosted' || parsed.theme === 'liquid'
+          ? parsed.theme
+          : 'light';
+      const profiles =
+        Array.isArray(parsed.promptProfiles) && parsed.promptProfiles.length > 0
+          ? parsed.promptProfiles
+          : base.promptProfiles;
+      const rawEndpoints = Array.isArray(parsed.endpoints) ? parsed.endpoints : [];
+      let hadPlaintextSecret = false;
+      const endpoints: ApiEndpointConfig[] = rawEndpoints.map((ep) => {
+        const rawKey = typeof ep.apiKey === 'string' ? ep.apiKey : '';
+        if (rawKey.trim() && !rawKey.startsWith('enc:v1:')) {
+          hadPlaintextSecret = true;
+        }
+        return {
+          ...ep,
+          apiKey: decryptSecret(rawKey)
+        };
+      });
+      const loaded: HarnessConfig = {
+        ...base,
+        ...parsed,
+        theme,
+        defaultProjectsDir: parsed.defaultProjectsDir || base.defaultProjectsDir,
+        defaultScratchDir: parsed.defaultScratchDir || base.defaultScratchDir,
+        onboardingCompleted:
+          typeof parsed.onboardingCompleted === 'boolean'
+            ? parsed.onboardingCompleted
+            : Boolean(endpoints.length > 0),
+        promptProfiles: profiles,
+        activePromptProfileId: parsed.activePromptProfileId ?? profiles[0].id,
+        endpoints,
+        orchestrator: { ...base.orchestrator, ...(parsed.orchestrator ?? {}) },
+        ensemble: { ...base.ensemble, ...(parsed.ensemble ?? {}) },
+        mcpServers: Array.isArray(parsed.mcpServers) ? parsed.mcpServers : [],
+        notifications: { ...base.notifications, ...(parsed.notifications ?? {}) },
+        shortcuts: { ...base.shortcuts, ...(parsed.shortcuts ?? {}) },
+        permissions: { ...base.permissions, ...(parsed.permissions ?? {}) },
+        hooks: { ...base.hooks, ...(parsed.hooks ?? {}) },
+        browser: { ...base.browser, ...(parsed.browser ?? {}) }
+      };
+      if (hadPlaintextSecret && isSecretEncryptionAvailable()) {
+        saveConfig(loaded);
+      }
+      return loaded;
+    } catch {
+      return base;
+    }
+  }
+
+  // Migrate smoothly from RC2 config.json if present
+  const legacyFile = getLegacyConfigPath();
+  if (existsSync(legacyFile)) {
+    try {
+      const old = JSON.parse(readFileSync(legacyFile, 'utf8')) as {
+        theme?: ThemeMode;
+        layoutDensity?: HarnessConfig['layoutDensity'];
+        sendShortcut?: HarnessConfig['sendShortcut'];
+        queueBehavior?: HarnessConfig['queueBehavior'];
+        approvalMode?: HarnessConfig['approvalMode'];
+        workspaceDir?: string;
+        endpoints?: Array<{
+          id: string;
+          name: string;
+          kind?: 'openai' | 'anthropic';
+          apiKey: string;
+          baseUrl: string;
+          maxTokens?: number;
+          availableModels?: string[];
+          enabled?: boolean;
+        }>;
+        defaultEndpointId?: string | null;
+        defaultModel?: string;
+        mcpServers?: HarnessConfig['mcpServers'];
+        collab?: { busEnabled?: boolean; maxAutoRelayHops?: number };
+      };
+      const migratedEndpoints: ApiEndpointConfig[] = (old.endpoints ?? []).map((ep) => {
+        const protocol: ApiProtocol = ep.kind === 'anthropic' ? 'anthropic' : 'openai-responses';
+        const models: ModelConfigItem[] = (ep.availableModels ?? []).map((id) => ({
+          id,
+          enabled: true,
+          reasoningProfile: inferReasoningProfile(id, protocol)
+        }));
+        return {
+          id: ep.id,
+          name: ep.name,
+          protocol,
+          apiKey: ep.apiKey,
+          baseUrl: ep.baseUrl,
+          maxTokens: ep.maxTokens || 4096,
+          models,
+          enabled: ep.enabled !== false
+        };
+      });
+      const migrated: HarnessConfig = {
+        ...base,
+        theme: old.theme ?? 'light',
+        layoutDensity: old.layoutDensity ?? 'engineering',
+        sendShortcut: old.sendShortcut ?? 'enter',
+        queueBehavior: old.queueBehavior ?? 'queue',
+        approvalMode: old.approvalMode ?? 'ask',
+        workspaceDir: old.workspaceDir ?? '',
+        endpoints: migratedEndpoints,
+        defaultEndpointId: old.defaultEndpointId ?? migratedEndpoints[0]?.id ?? null,
+        defaultModel: old.defaultModel ?? migratedEndpoints[0]?.models[0]?.id ?? '',
+        mcpServers: Array.isArray(old.mcpServers) ? old.mcpServers : [],
+        ensemble: {
+          busEnabled: old.collab?.busEnabled ?? true,
+          maxAutoRelayHops: old.collab?.maxAutoRelayHops ?? 3,
+          injectSharedBoard: true
+        }
+      };
+      saveConfig(migrated);
+      return migrated;
+    } catch {
+      return base;
+    }
+  }
+
+  return base;
+}
+
+function saveConfig(cfg: HarnessConfig): void {
+  const file = getConfigPath();
+  mkdirSync(path.dirname(file), { recursive: true });
+  const toPersist: HarnessConfig = {
+    ...cfg,
+    endpoints: cfg.endpoints.map((ep) => ({
+      ...ep,
+      apiKey: ep.apiKey ? encryptSecret(ep.apiKey) : ''
+    }))
+  };
+  writeFileSync(file, JSON.stringify(toPersist, null, 2), 'utf8');
+}
+
+function getChromeColors(theme: ThemeMode): { bg: string; overlay: string; symbol: string } {
+  switch (theme) {
+    case 'dark':
+      return { bg: '#111114', overlay: '#111114', symbol: '#A1A1AA' };
+    case 'frosted':
+      return { bg: '#EEF2F8', overlay: '#EEF2F8', symbol: '#475569' };
+    case 'liquid':
+      return { bg: '#EBF1FC', overlay: '#EBF1FC', symbol: '#334155' };
+    default:
+      return { bg: '#F5F6F8', overlay: '#F5F6F8', symbol: '#52525B' };
+  }
+}
+
+function applyWindowChrome(theme: ThemeMode): void {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  const c = getChromeColors(theme);
+  mainWindow.setBackgroundColor(c.bg);
+}
+
+function applySystemBehaviors(cfg: HarnessConfig): void {
+  // Power save blocker ("防止休眠")
+  if (cfg.preventSleep) {
+    if (powerSaveId === null || !powerSaveBlocker.isStarted(powerSaveId)) {
+      powerSaveId = powerSaveBlocker.start('prevent-app-suspension');
+    }
+  } else if (powerSaveId !== null) {
+    if (powerSaveBlocker.isStarted(powerSaveId)) {
+      powerSaveBlocker.stop(powerSaveId);
+    }
+    powerSaveId = null;
+  }
+
+  // System Tray ("保留在托盘中")
+  if (cfg.minimizeToTray) {
+    if (!tray) {
+      const iconPath = resolveAppIconPath();
+      const icon = iconPath ? nativeImage.createFromPath(iconPath) : nativeImage.createEmpty();
+      tray = new Tray(icon);
+      tray.setToolTip('Half Harness');
+      tray.setContextMenu(
+        Menu.buildFromTemplate([
+          {
+            label: '显示 Half Harness',
+            click: () => {
+              if (!mainWindow) createWindow();
+              mainWindow?.show();
+              mainWindow?.focus();
+            }
+          },
+          { type: 'separator' },
+          {
+            label: '退出',
+            click: () => {
+              isQuitting = true;
+              app.quit();
+            }
+          }
+        ])
+      );
+      tray.on('click', () => {
+        if (!mainWindow) createWindow();
+        else if (mainWindow.isVisible()) mainWindow.focus();
+        else mainWindow.show();
+      });
+    }
+  } else if (tray) {
+    tray.destroy();
+    tray = null;
+  }
+}
+
+function buildDatedFolderName(rootDir: string, customName?: string): string {
+  const cleaned = (customName ?? '')
+    .trim()
+    .replace(/[\\/:*?"<>|]+/g, '-')
+    .replace(/^\.+|\.+$/g, '')
+    .slice(0, 64);
+
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  const baseName = cleaned || `${y}-${m}-${d}`;
+
+  if (!existsSync(path.join(rootDir, baseName))) return baseName;
+  for (let i = 2; i < 999; i++) {
+    const candidate = `${baseName}-${String(i).padStart(2, '0')}`;
+    if (!existsSync(path.join(rootDir, candidate))) return candidate;
+  }
+  return `${baseName}-${Date.now().toString(36)}`;
+}
+
+function createProjectInsideRoot(opts?: {
+  name?: string;
+  bindConversationId?: string | null;
+}): { project: ReturnType<WorkspaceStore['upsertProject']>; store: ReturnType<WorkspaceStore['getData']>; config: HarnessConfig } {
+  const rootDir = currentConfig.defaultProjectsDir || path.join(os.homedir(), 'HalfHarnessProjects');
+  mkdirSync(rootDir, { recursive: true });
+  const folderName = buildDatedFolderName(rootDir, opts?.name);
+  const fullPath = path.join(rootDir, folderName);
+  mkdirSync(fullPath, { recursive: true });
+
+  let project: ReturnType<WorkspaceStore['upsertProject']>;
+  if (opts?.bindConversationId) {
+    const bound = workspaceStore.bindConversationToProject(opts.bindConversationId, fullPath);
+    project = bound.project;
+  } else {
+    project = workspaceStore.upsertProject(fullPath);
+  }
+  currentConfig = { ...currentConfig, workspaceDir: project.path };
+  saveConfig(currentConfig);
+  return { project, store: workspaceStore.getData(), config: currentConfig };
+}
+
+const sessionManager = new SessionManager(
+  () => currentConfig,
+  mcpManager,
+  snapshotStore,
+  (event) => {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send('agent:event', event);
+    }
+  },
+  () => modelCatalog,
+  (record) => {
+    usageStore?.record(record);
+  },
+  (conversationId) => {
+    const data = workspaceStore?.getData();
+    const conv = conversationId
+      ? data?.conversations.find((c) => c.id === conversationId)
+      : data?.conversations.find((c) => c.id === data.activeConversationId);
+    const projId = conv ? conv.projectId : data?.activeProjectId ?? null;
+    const proj = projId ? data?.projects.find((p) => p.id === projId) : undefined;
+    return {
+      projectId: proj?.id ?? null,
+      projectName: proj?.name ?? '未关联项目',
+      workspaceDir: proj?.path ?? (conv ? '' : currentConfig.workspaceDir),
+      conversationId: conv?.id ?? conversationId ?? data?.activeConversationId ?? null
+    };
+  },
+  (conversationId) => {
+    const created = createProjectInsideRoot({ bindConversationId: conversationId });
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send('agent:event', {
+        type: 'project_auto_bound',
+        conversationId,
+        project: created.project,
+        store: created.store,
+        workspaceDir: created.project.path
+      });
+    }
+    return { workspaceDir: created.project.path };
+  }
+);
+
+function createWindow(): void {
+  const c = getChromeColors(currentConfig.theme);
+  const iconPath = resolveAppIconPath();
+  mainWindow = new BrowserWindow({
+    width: 1440,
+    height: 920,
+    minWidth: 960,
+    minHeight: 620,
+    backgroundColor: c.bg,
+    title: 'Half Harness 1.0.0',
+    icon: iconPath,
+    frame: false,
+    thickFrame: true,
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.cjs'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      webviewTag: true
+    }
+  });
+
+  mainWindow.on('close', (e) => {
+    if (currentConfig.minimizeToTray && !isQuitting) {
+      e.preventDefault();
+      mainWindow?.hide();
+    }
+  });
+
+  mainWindow.on('maximize', () => {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send('window:maximized', true);
+    }
+  });
+  mainWindow.on('unmaximize', () => {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send('window:maximized', false);
+    }
+  });
+
+  const devUrl = process.env.VITE_DEV_SERVER_URL;
+  if (devUrl) {
+    mainWindow.loadURL(devUrl);
+  } else {
+    mainWindow.loadFile(path.join(__dirname, '../dist/index.html'));
+  }
+
+  mainWindow.on('closed', () => {
+    mainWindow = null;
+  });
+}
+
+app.whenReady().then(async () => {
+  currentConfig = loadConfig();
+  snapshotStore.configureStorage(path.join(app.getPath('userData'), 'checkpoints'));
+  cliSessionStore.configure(path.join(app.getPath('userData'), 'cli-sessions.json'));
+  workspaceStore = new WorkspaceStore(path.join(app.getPath('userData'), 'sessions-v2.json'));
+  const startupFolder = extractStartupFolderArg(process.argv);
+  if (startupFolder) {
+    const proj = workspaceStore.upsertProject(startupFolder);
+    currentConfig = { ...currentConfig, workspaceDir: proj.path };
+    saveConfig(currentConfig);
+  }
+  modelCatalog = new ModelCatalog(path.join(app.getPath('userData'), 'model-catalog.json'));
+  usageStore = new UsageStore(path.join(app.getPath('userData'), 'usage-log.json'));
+  pluginManager = new PluginManager(path.join(app.getPath('userData'), 'plugins-v1.json'));
+  syncProgrammablePluginRuntime();
+  registerPluginCreator((opts) => {
+    const rec = pluginManager.createAndMountProgrammablePlugin(opts);
+    const panels = syncProgrammablePluginRuntime();
+    return {
+      dirPath: rec.dirPath,
+      name: rec.name,
+      panelCount: panels.filter((p) => p.pluginId === rec.id).length,
+      toolCount: rec.stats.tools ?? 0
+    };
+  });
+  registerPluginSkillsProvider(() => {
+    const b = pluginManager.getActiveBundle();
+    return { skills: b.skills, commands: b.commands };
+  });
+  registerPluginRulesProvider(() => pluginManager.getActiveBundle().rules);
+  browserController = new EmbeddedBrowserController(
+    () => currentConfig.browser,
+    (url) => {
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send('agent:event', { type: 'browser_open_url', url });
+      }
+    }
+  );
+  browserController.ensureSessionConfigured();
+  registerBrowserController(browserController);
+
+  app.on('web-contents-created', (_event, wc) => {
+    if (wc.getType() === 'webview') {
+      browserController.registerWebview(wc);
+    }
+  });
+  automationManager = new AutomationManager(
+    path.join(app.getPath('userData'), 'automations.json'),
+    () => currentConfig,
+    () => workspaceStore,
+    mcpManager,
+    snapshotStore,
+    () => modelCatalog,
+    (record) => usageStore?.record(record),
+    (ev) => {
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send('agent:event', ev);
+      }
+    },
+    (title, body) => {
+      if (currentConfig.notifications.enabled && Notification.isSupported()) {
+        const n = new Notification({ title, body, icon: resolveAppIconPath(), silent: true });
+        n.on('click', () => {
+          mainWindow?.show();
+          mainWindow?.focus();
+        });
+        n.show();
+      }
+    }
+  );
+  automationManager.start();
+  applySystemBehaviors(currentConfig);
+  createWindow();
+
+  if (currentConfig.mcpServers.length > 0 || pluginManager.getActiveBundle().mcpServers.length > 0) {
+    await syncAllMcpServers().catch(() => undefined);
+  }
+
+  app.on('activate', () => {
+    if (BrowserWindow.getAllWindows().length === 0) createWindow();
+  });
+});
+
+app.on('before-quit', () => {
+  isQuitting = true;
+  automationManager?.stop();
+  browserController?.dispose();
+  processManager.disposeAll();
+  if (powerSaveId !== null && powerSaveBlocker.isStarted(powerSaveId)) {
+    powerSaveBlocker.stop(powerSaveId);
+  }
+  tray?.destroy();
+  tray = null;
+});
+
+app.on('window-all-closed', () => {
+  if (currentConfig.minimizeToTray && !isQuitting) return;
+  terminalManager.dispose();
+  processManager.disposeAll();
+  void mcpManager.disposeAll();
+  if (process.platform !== 'darwin') app.quit();
+});
+
+// --- Window Controls IPC (Custom Frameless Titlebar) ---
+
+ipcMain.handle('window:minimize', () => {
+  mainWindow?.minimize();
+  return { ok: true };
+});
+
+ipcMain.handle('window:toggleMaximize', () => {
+  if (!mainWindow) return { maximized: false };
+  if (mainWindow.isMaximized()) mainWindow.unmaximize();
+  else mainWindow.maximize();
+  return { maximized: mainWindow.isMaximized() };
+});
+
+ipcMain.handle('window:close', () => {
+  mainWindow?.close();
+  return { ok: true };
+});
+
+ipcMain.handle('window:isMaximized', () => mainWindow?.isMaximized() ?? false);
+
+// --- Config IPC ---
+
+ipcMain.handle('config:get', () => currentConfig);
+
+ipcMain.handle('config:update', async (_event, next: Partial<HarnessConfig>) => {
+  const prevMcp = JSON.stringify(currentConfig.mcpServers);
+  const prevTheme = currentConfig.theme;
+  currentConfig = {
+    ...currentConfig,
+    ...next,
+    endpoints: next.endpoints ?? currentConfig.endpoints,
+    mcpServers: next.mcpServers ?? currentConfig.mcpServers,
+    promptProfiles: next.promptProfiles ?? currentConfig.promptProfiles,
+    orchestrator: { ...currentConfig.orchestrator, ...(next.orchestrator ?? {}) },
+    ensemble: { ...currentConfig.ensemble, ...(next.ensemble ?? {}) },
+    notifications: { ...currentConfig.notifications, ...(next.notifications ?? {}) },
+    shortcuts: { ...currentConfig.shortcuts, ...(next.shortcuts ?? {}) },
+    permissions: { ...currentConfig.permissions, ...(next.permissions ?? {}) },
+    hooks: { ...currentConfig.hooks, ...(next.hooks ?? {}) },
+    browser: { ...currentConfig.browser, ...(next.browser ?? {}) }
+  };
+  saveConfig(currentConfig);
+  applySystemBehaviors(currentConfig);
+
+  if (currentConfig.theme !== prevTheme) {
+    applyWindowChrome(currentConfig.theme);
+  }
+  if (JSON.stringify(currentConfig.mcpServers) !== prevMcp) {
+    await syncAllMcpServers();
+  }
+  return currentConfig;
+});
+
+ipcMain.handle(
+  'provider:discoverModels',
+  async (_event, opts: { protocol: ApiProtocol; baseUrl: string; apiKey: string }) => {
+    return discoverProviderModels({ ...opts, catalog: modelCatalog });
+  }
+);
+
+ipcMain.handle('cli:detect', () => detectLocalClis());
+
+ipcMain.handle('catalog:info', () => modelCatalog.getInfo());
+
+ipcMain.handle('catalog:sync', async () => modelCatalog.syncFromPublicSources());
+
+ipcMain.handle('security:status', () => ({
+  secretEncryptionAvailable: isSecretEncryptionAvailable(),
+  storageMode: 'split-files-v2'
+}));
+
+// --- Store & Workspace IPC ---
+
+ipcMain.handle('store:get', () => workspaceStore.getData());
+
+ipcMain.handle('store:addProject', async () => {
+  if (!mainWindow) return null;
+  const res = await dialog.showOpenDialog(mainWindow, {
+    properties: ['openDirectory'],
+    defaultPath: currentConfig.workspaceDir || undefined
+  });
+  if (res.canceled || res.filePaths.length === 0) return null;
+  const proj = workspaceStore.upsertProject(res.filePaths[0]);
+  currentConfig = { ...currentConfig, workspaceDir: proj.path };
+  saveConfig(currentConfig);
+  return { project: proj, store: workspaceStore.getData() };
+});
+
+ipcMain.handle(
+  'store:createProjectInRoot',
+  (_event, opts?: { name?: string; bindConversationId?: string | null }) => {
+    return createProjectInsideRoot(opts);
+  }
+);
+
+ipcMain.handle('store:bindConversationProject', async (_event, conversationId: string) => {
+  if (!mainWindow) return null;
+  const res = await dialog.showOpenDialog(mainWindow, {
+    properties: ['openDirectory'],
+    defaultPath: currentConfig.workspaceDir || currentConfig.defaultProjectsDir || undefined
+  });
+  if (res.canceled || res.filePaths.length === 0) return null;
+  const bound = workspaceStore.bindConversationToProject(conversationId, res.filePaths[0]);
+  currentConfig = { ...currentConfig, workspaceDir: bound.project.path };
+  saveConfig(currentConfig);
+  return bound;
+});
+
+ipcMain.handle(
+  'store:assignConversationProject',
+  (_event, conversationId: string, projectId: string | null) => {
+    const store = workspaceStore.assignConversationProjectId(conversationId, projectId);
+    const proj = projectId ? store.projects.find((p) => p.id === projectId) : null;
+    currentConfig = { ...currentConfig, workspaceDir: proj?.path ?? '' };
+    saveConfig(currentConfig);
+    return { store, config: currentConfig };
+  }
+);
+
+ipcMain.handle('config:pickProjectsDir', async () => {
+  if (!mainWindow) return null;
+  const res = await dialog.showOpenDialog(mainWindow, {
+    title: '选择默认项目根目录（Projects Root）',
+    properties: ['openDirectory', 'createDirectory'],
+    defaultPath: currentConfig.defaultProjectsDir || undefined
+  });
+  if (res.canceled || res.filePaths.length === 0) return null;
+  currentConfig = { ...currentConfig, defaultProjectsDir: res.filePaths[0] };
+  saveConfig(currentConfig);
+  return currentConfig;
+});
+
+ipcMain.handle('config:pickScratchDir', async () => {
+  if (!mainWindow) return null;
+  const res = await dialog.showOpenDialog(mainWindow, {
+    properties: ['openDirectory', 'createDirectory'],
+    defaultPath: currentConfig.defaultScratchDir || undefined
+  });
+  if (res.canceled || res.filePaths.length === 0) return null;
+  currentConfig = { ...currentConfig, defaultScratchDir: res.filePaths[0] };
+  saveConfig(currentConfig);
+  return currentConfig;
+});
+
+ipcMain.handle('store:deleteProject', (_event, projectId: string) => {
+  const next = workspaceStore.deleteProject(projectId);
+  const activeProj = next.projects.find((p) => p.id === next.activeProjectId);
+  currentConfig = { ...currentConfig, workspaceDir: activeProj?.path ?? '' };
+  saveConfig(currentConfig);
+  return next;
+});
+
+ipcMain.handle(
+  'store:saveConversation',
+  (_event, conv: ConversationRecord, opts?: { keepActive?: boolean }) => {
+    return workspaceStore.saveConversation(conv, opts);
+  }
+);
+
+ipcMain.handle('store:renameConversation', (_event, id: string, title: string) => {
+  return workspaceStore.renameConversation(id, title);
+});
+
+ipcMain.handle('store:togglePin', (_event, id: string) => {
+  return workspaceStore.togglePinConversation(id);
+});
+
+ipcMain.handle('store:toggleArchive', (_event, id: string) => {
+  return workspaceStore.toggleArchiveConversation(id);
+});
+
+// --- Automations Scheduler IPC ---
+
+ipcMain.handle('automations:list', () => automationManager.list());
+
+ipcMain.handle('automations:save', (_event, task: AutomationTask) =>
+  automationManager.save(task)
+);
+
+ipcMain.handle('automations:delete', (_event, id: string) => automationManager.delete(id));
+
+ipcMain.handle('automations:toggle', (_event, id: string, status: AutomationStatus) =>
+  automationManager.toggle(id, status)
+);
+
+ipcMain.handle('automations:runNow', async (_event, id: string) => automationManager.runNow(id));
+
+ipcMain.handle('store:deleteConversation', (_event, conversationId: string) => {
+  snapshotStore.deleteConversationCheckpoints(conversationId);
+  cliSessionStore.clearConversation(conversationId);
+  return workspaceStore.deleteConversation(conversationId);
+});
+
+ipcMain.handle('store:setActive', (_event, projectId: string | null, conversationId: string | null) => {
+  const next = workspaceStore.setActive(projectId, conversationId);
+  const proj = projectId ? next.projects.find((p) => p.id === projectId) : undefined;
+  const nextDir = proj?.path ?? '';
+  if (nextDir !== currentConfig.workspaceDir) {
+    currentConfig = { ...currentConfig, workspaceDir: nextDir };
+    saveConfig(currentConfig);
+  }
+  return next;
+});
+
+ipcMain.handle('shell:openFolder', async (_event, folderPath: string) => {
+  if (!folderPath) return { ok: false };
+  if (
+    !existsSync(folderPath) &&
+    (folderPath === currentConfig.defaultProjectsDir ||
+      folderPath === currentConfig.defaultScratchDir)
+  ) {
+    mkdirSync(folderPath, { recursive: true });
+  }
+  if (existsSync(folderPath)) await shell.openPath(folderPath);
+  return { ok: true };
+});
+
+// --- Embedded Browser Management IPC ---
+
+ipcMain.handle('browser:openExternal', async (_event, url: string) => {
+  if (/^https?:\/\//i.test(url)) {
+    await shell.openExternal(url);
+    return { ok: true };
+  }
+  return { ok: false };
+});
+
+ipcMain.handle('browser:pickDownloadDir', async () => {
+  if (!mainWindow) return null;
+  const res = await dialog.showOpenDialog(mainWindow, {
+    properties: ['openDirectory', 'createDirectory'],
+    defaultPath: currentConfig.browser.downloadDir || undefined
+  });
+  if (res.canceled || res.filePaths.length === 0) return null;
+  currentConfig = {
+    ...currentConfig,
+    browser: { ...currentConfig.browser, downloadDir: res.filePaths[0] }
+  };
+  saveConfig(currentConfig);
+  return currentConfig;
+});
+
+ipcMain.handle('browser:listCookies', async () => browserController.listSiteCookies());
+
+ipcMain.handle('browser:clearDomainCookies', async (_event, domain: string) =>
+  browserController.clearDomainCookies(domain)
+);
+
+ipcMain.handle('browser:clearAllData', async () => {
+  await browserController.clearAllData();
+  return { ok: true };
+});
+
+ipcMain.handle('workspace:listFiles', () => listWorkspaceFiles(currentConfig.workspaceDir));
+
+ipcMain.handle('workspace:readFile', (_event, relPath: string) => {
+  if (!currentConfig.workspaceDir) return { ok: false, error: '当前未关联工作区项目' };
+  const full = resolveWorkspacePath(currentConfig.workspaceDir, relPath);
+  if (!existsSync(full)) return { ok: false, error: '文件不存在' };
+  try {
+    const st = statSync(full);
+    if (st.size > 300_000) return { ok: false, error: '文件超过 300KB，暂不内联预览' };
+    return { ok: true, content: readFileSync(full, 'utf8'), fullPath: full };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : String(err) };
+  }
+});
+
+// --- MCP IPC ---
+
+ipcMain.handle('mcp:status', () => mcpManager.getStatus());
+
+ipcMain.handle('mcp:reconnect', async () => syncAllMcpServers());
+
+ipcMain.handle('mcp:importLocal', async () => {
+  const { servers, sources } = discoverLocalMcpServers();
+  if (servers.length === 0) {
+    return { importedCount: 0, sources: [], config: currentConfig, status: mcpManager.getStatus() };
+  }
+  const serverKey = (s: HarnessConfig['mcpServers'][number]) =>
+    s.transport === 'stdio'
+      ? `stdio:${(s.command ?? '').toLowerCase()}|${(s.args ?? []).join(' ')}`
+      : `http:${s.url.replace(/\/+$/, '').toLowerCase()}`;
+  const existingByKey = new Map(currentConfig.mcpServers.map((s) => [serverKey(s), s]));
+  for (const s of servers) {
+    existingByKey.set(serverKey(s), s);
+  }
+  const merged = Array.from(existingByKey.values());
+  currentConfig = { ...currentConfig, mcpServers: merged };
+  saveConfig(currentConfig);
+  const status = await syncAllMcpServers();
+  return { importedCount: servers.length, sources, config: currentConfig, status };
+});
+
+// --- Universal Cross-Harness Plugins IPC ---
+
+ipcMain.handle('plugins:list', () => ({
+  installed: pluginManager.listInstalled(),
+  marketplace: pluginManager.getMarketplaceCatalog(),
+  external: pluginManager.scanExternalHarnessPlugins()
+}));
+
+ipcMain.handle('plugins:installMarketplace', async (_event, marketplaceId: string) => {
+  pluginManager.installFromMarketplace(marketplaceId);
+  const mcpStatus = await syncAllMcpServers();
+  const skills = discoverSkillsAndCommands(currentConfig.workspaceDir);
+  return { installed: pluginManager.listInstalled(), mcpStatus, skills };
+});
+
+ipcMain.handle(
+  'plugins:mountDir',
+  async (_event, opts?: { dirPath?: string; source?: PluginSourceKind; name?: string }) => {
+    let dirPath = opts?.dirPath;
+    if (!dirPath) {
+      if (!mainWindow) return null;
+      const res = await dialog.showOpenDialog(mainWindow, {
+        title: '选择插件或技能目录（兼容 Antigravity / Claude Code / Codex / Cursor）',
+        properties: ['openDirectory']
+      });
+      if (res.canceled || res.filePaths.length === 0) return null;
+      dirPath = res.filePaths[0];
+    }
+    pluginManager.mountDirectory(dirPath, opts?.source ?? 'local', opts?.name);
+    const mcpStatus = await syncAllMcpServers();
+    const skills = discoverSkillsAndCommands(currentConfig.workspaceDir);
+    return { installed: pluginManager.listInstalled(), mcpStatus, skills };
+  }
+);
+
+ipcMain.handle('plugins:toggle', async (_event, pluginId: string, enabled: boolean) => {
+  const installed = pluginManager.toggle(pluginId, enabled);
+  const mcpStatus = await syncAllMcpServers();
+  const skills = discoverSkillsAndCommands(currentConfig.workspaceDir);
+  return { installed, mcpStatus, skills };
+});
+
+ipcMain.handle('plugins:uninstall', async (_event, pluginId: string) => {
+  const installed = pluginManager.uninstall(pluginId);
+  const mcpStatus = await syncAllMcpServers();
+  const skills = discoverSkillsAndCommands(currentConfig.workspaceDir);
+  return { installed, mcpStatus, skills };
+});
+
+ipcMain.handle('plugins:panels', () => pluginRuntime.getActivePanels());
+
+ipcMain.handle(
+  'plugins:invokeTool',
+  async (_event, pluginId: string, toolName: string, args: Record<string, unknown>) => {
+    const entry = toolRegistry.get(toolName);
+    if (!entry || entry.pluginId !== pluginId) {
+      return { ok: false, error: `工具 ${toolName} 未由该插件注册或未启用。` };
+    }
+    try {
+      const res = await toolRegistry.execute(toolName, args ?? {}, {
+        workspaceDir: currentConfig.workspaceDir || currentConfig.defaultScratchDir,
+        defaultScratchDir: currentConfig.defaultScratchDir,
+        paneHandle: `plugin:${pluginId}`
+      });
+      return { ok: true, output: res.output };
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) };
+    }
+  }
+);
+
+// --- Diagnostics & Portable Config Import/Export IPC ---
+
+ipcMain.handle('diagnostics:export', async () => {
+  if (!mainWindow) return { ok: false };
+  const storeData = workspaceStore.getData();
+  const activeConv = storeData.conversations.find((c) => c.id === storeData.activeConversationId) ?? null;
+  const bundle = buildSanitizedDiagnosticBundle({
+    appVersion: '1.0.0',
+    config: currentConfig,
+    plugins: pluginManager.listInstalled(),
+    mcpStatus: mcpManager.getStatus(),
+    activeConversation: activeConv
+  });
+  const res = await dialog.showSaveDialog(mainWindow, {
+    title: '导出脱敏诊断报告',
+    defaultPath: `half-harness-diagnostic-${new Date().toISOString().slice(0, 10)}.json`,
+    filters: [{ name: 'JSON 文件', extensions: ['json'] }]
+  });
+  if (res.canceled || !res.filePath) return { ok: false };
+  writeFileSync(res.filePath, JSON.stringify(bundle, null, 2), 'utf8');
+  return { ok: true, filePath: res.filePath };
+});
+
+ipcMain.handle('config:exportPortable', async () => {
+  if (!mainWindow) return { ok: false };
+  const bundle = buildPortableConfigExport(currentConfig);
+  const res = await dialog.showSaveDialog(mainWindow, {
+    title: '导出配置与提示词方案（不含 API 密钥）',
+    defaultPath: `half-harness-config-${new Date().toISOString().slice(0, 10)}.json`,
+    filters: [{ name: 'JSON 文件', extensions: ['json'] }]
+  });
+  if (res.canceled || !res.filePath) return { ok: false };
+  writeFileSync(res.filePath, JSON.stringify(bundle, null, 2), 'utf8');
+  return { ok: true, filePath: res.filePath };
+});
+
+ipcMain.handle('config:importPortable', async () => {
+  if (!mainWindow) return { ok: false, error: '窗口未就绪' };
+  const res = await dialog.showOpenDialog(mainWindow, {
+    title: '导入 Half Harness 配置包',
+    properties: ['openFile'],
+    filters: [{ name: 'JSON 文件', extensions: ['json'] }]
+  });
+  if (res.canceled || res.filePaths.length === 0) return { ok: false, canceled: true };
+  try {
+    const raw = JSON.parse(readFileSync(res.filePaths[0], 'utf8')) as unknown;
+    const merged = mergeImportedConfig(currentConfig, raw);
+    if (!merged.ok || !merged.config) return { ok: false, error: merged.error };
+    currentConfig = merged.config;
+    saveConfig(currentConfig);
+    applySystemBehaviors(currentConfig);
+    applyWindowChrome(currentConfig.theme);
+    await syncAllMcpServers();
+    return { ok: true, config: currentConfig, summary: merged.summary };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : String(err) };
+  }
+});
+
+// --- Git & Worktree IPC ---
+
+ipcMain.handle('git:status', async () => getGitStatus(currentConfig.workspaceDir));
+
+ipcMain.handle('git:diff', async (_event, relPath?: string) =>
+  getGitDiff(currentConfig.workspaceDir, relPath)
+);
+
+ipcMain.handle('git:commit', async (_event, message: string) =>
+  gitStageAndCommit(currentConfig.workspaceDir, message)
+);
+
+ipcMain.handle('git:generateCommitMessage', async () => {
+  const ep =
+    currentConfig.endpoints.find((e) => e.id === currentConfig.defaultEndpointId && e.enabled) ??
+    currentConfig.endpoints.find((e) => e.enabled && e.apiKey.trim());
+  if (!ep) return { ok: false, error: '尚未配置可用 API，无法自动生成提交信息。' };
+  const model =
+    currentConfig.defaultModel || ep.models.find((m) => m.enabled)?.id || '';
+  if (!model) return { ok: false, error: '尚未启用可用模型。' };
+  return generateAiCommitMessage({
+    workspaceDir: currentConfig.workspaceDir,
+    endpoint: ep,
+    model
+  });
+});
+
+ipcMain.handle('git:createWorktree', async (_event, branchName: string) => {
+  const res = await createGitWorktree(currentConfig.workspaceDir, branchName);
+  if (!res.ok || !res.worktreePath) return res;
+  const proj = workspaceStore.upsertProject(res.worktreePath);
+  currentConfig = { ...currentConfig, workspaceDir: proj.path };
+  saveConfig(currentConfig);
+  return { ...res, project: proj, store: workspaceStore.getData() };
+});
+
+ipcMain.handle('git:removeWorktree', async (_event, worktreePath: string) => {
+  return removeGitWorktree(currentConfig.workspaceDir, worktreePath);
+});
+
+// --- Skills & Custom Commands IPC ---
+
+ipcMain.handle('skills:list', () => discoverSkillsAndCommands(currentConfig.workspaceDir));
+
+ipcMain.handle(
+  'skills:create',
+  (
+    _event,
+    opts: {
+      kind: 'skill' | 'command';
+      scope: 'project' | 'global';
+      name: string;
+      description: string;
+      body: string;
+    }
+  ) => {
+    return createStarterSkillOrCommand({ ...opts, workspaceDir: currentConfig.workspaceDir });
+  }
+);
+
+// --- File Attachment Picker IPC (for Antigravity-style "+" context menu) ---
+
+ipcMain.handle('dialog:pickAttachments', async () => {
+  if (!mainWindow) return { images: [], files: [] };
+  const res = await dialog.showOpenDialog(mainWindow, {
+    properties: ['openFile', 'multiSelections'],
+    defaultPath: currentConfig.workspaceDir || undefined
+  });
+  if (res.canceled || res.filePaths.length === 0) return { images: [], files: [] };
+
+  const images: Array<{ id: string; name: string; mimeType: string; dataUrl: string }> = [];
+  const files: Array<{ id: string; name: string; content: string }> = [];
+  const imgExts: Record<string, string> = {
+    '.png': 'image/png',
+    '.jpg': 'image/jpeg',
+    '.jpeg': 'image/jpeg',
+    '.webp': 'image/webp',
+    '.gif': 'image/gif'
+  };
+
+  for (const fp of res.filePaths.slice(0, 8)) {
+    try {
+      const st = statSync(fp);
+      const ext = path.extname(fp).toLowerCase();
+      const name = path.basename(fp);
+      if (imgExts[ext]) {
+        if (st.size > 8 * 1024 * 1024) continue;
+        const b64 = readFileSync(fp).toString('base64');
+        images.push({
+          id: `img-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          name,
+          mimeType: imgExts[ext],
+          dataUrl: `data:${imgExts[ext]};base64,${b64}`
+        });
+      } else if (isSupportedDocumentPath(fp)) {
+        const doc = await extractDocumentText(fp, { maxChars: 24_000 });
+        if (doc.ok) {
+          files.push({
+            id: `doc-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+            name: `${name} (${doc.summary})`,
+            content: doc.content
+          });
+        }
+      } else {
+        if (st.size > 256_000) continue;
+        const text = readFileSync(fp, 'utf8');
+        if (text.includes('\u0000')) continue;
+        files.push({
+          id: `file-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          name,
+          content: text.slice(0, 24_000)
+        });
+      }
+    } catch {
+      // ignore unreadable file
+    }
+  }
+  return { images, files };
+});
+
+// --- Multi-Pane & Ensemble IPC ---
+
+ipcMain.handle(
+  'pane:sync',
+  (_event, descriptor: PaneDescriptor, conversationId?: string | null) => {
+    sessionManager.syncPaneDescriptor(descriptor, conversationId);
+    return { ok: true };
+  }
+);
+
+ipcMain.handle('pane:remove', (_event, paneId: string) => {
+  sessionManager.removePane(paneId);
+  return { ok: true };
+});
+
+ipcMain.handle(
+  'pane:run',
+  async (
+    _event,
+    paneId: string,
+    descriptor: PaneDescriptor,
+    history: LlmMessage[],
+    relayDepth = 0,
+    userMessageId?: string,
+    conversationId?: string | null
+  ) => {
+    void sessionManager.runPane(
+      paneId,
+      descriptor,
+      history,
+      relayDepth,
+      userMessageId,
+      conversationId
+    );
+    return { ok: true };
+  }
+);
+
+ipcMain.handle('pane:abort', (_event, paneId: string) => {
+  sessionManager.abortPane(paneId);
+  return { ok: true };
+});
+
+ipcMain.handle('pane:clear', (_event, paneId: string) => {
+  sessionManager.clearPaneHistory(paneId);
+  return { ok: true };
+});
+
+ipcMain.handle(
+  'pane:compact',
+  async (_event, paneId: string, descriptor: PaneDescriptor, history: LlmMessage[]) => {
+    return sessionManager.compactPane(paneId, descriptor, history);
+  }
+);
+
+// --- Project Rules & Memory IPC ---
+
+ipcMain.handle('project:context', () => {
+  return loadProjectContext(currentConfig.workspaceDir).snapshot;
+});
+
+ipcMain.handle('project:saveMemory', (_event, content: string) => {
+  return saveProjectMemory(currentConfig.workspaceDir, content, 'replace');
+});
+
+ipcMain.handle('project:appendMemory', (_event, snippet: string) => {
+  return saveProjectMemory(currentConfig.workspaceDir, snippet, 'append');
+});
+
+// --- Notifications, White-Box Context Inspector & Markdown Export IPC ---
+
+ipcMain.handle(
+  'notify:show',
+  (_event, opts: { title: string; body: string; conversationId?: string | null }) => {
+    if (!currentConfig.notifications.enabled) return { ok: false };
+    const onlyUnfocused = currentConfig.notifications.onlyWhenUnfocused !== false;
+    if (onlyUnfocused && mainWindow && mainWindow.isFocused()) return { ok: false };
+    if (Notification.isSupported()) {
+      const iconPath = resolveAppIconPath();
+      const n = new Notification({
+        title: opts.title,
+        body: opts.body,
+        icon: iconPath,
+        silent: true
+      });
+      n.on('click', () => {
+        if (mainWindow) {
+          if (mainWindow.isMinimized()) mainWindow.restore();
+          mainWindow.show();
+          mainWindow.focus();
+          if (opts.conversationId) {
+            mainWindow.webContents.send('agent:event', {
+              type: 'focus_conversation',
+              conversationId: opts.conversationId
+            });
+          }
+        }
+      });
+      n.show();
+      return { ok: true };
+    }
+    return { ok: false };
+  }
+);
+
+ipcMain.handle(
+  'context:inspect',
+  (_event, descriptor: PaneDescriptor, history: LlmMessage[]): ContextInspectionResult => {
+    const profile =
+      currentConfig.promptProfiles.find((p) => p.id === descriptor.promptProfileId) ??
+      currentConfig.promptProfiles.find((p) => p.id === currentConfig.activePromptProfileId) ??
+      currentConfig.promptProfiles[0] ??
+      DEFAULT_PROMPT_PROFILES[0];
+
+    const mcpTools = mcpManager.getTools();
+    const collabTools = [
+      ...COLLAB_TOOLS,
+      ...(descriptor.role === 'orchestrator' && currentConfig.orchestrator.enabled
+        ? ORCHESTRATOR_TOOLS
+        : [])
+    ];
+    const allTools = [...BUILTIN_TOOLS, ...collabTools, ...mcpTools];
+
+    const assembledSystemPrompt = buildSystemPrompt({
+      profile,
+      workspaceDir: currentConfig.workspaceDir,
+      defaultScratchDir: currentConfig.defaultScratchDir,
+      approvalMode: descriptor.approvalMode,
+      executionMode: descriptor.executionMode ?? 'execute',
+      paneHandle: descriptor.handle,
+      paneRole: descriptor.role,
+      peers: sessionManager.listPanes(),
+      sharedBoard: sessionManager.getSharedBoard(),
+      ensemble: currentConfig.ensemble,
+      orchestrator: currentConfig.orchestrator,
+      tools: allTools
+    });
+
+    const projCtx = loadProjectContext(currentConfig.workspaceDir);
+    const rulesChars = projCtx.snapshot.rules
+      .filter((r) => r.kind === 'rule')
+      .reduce((s, r) => s + r.size, 0);
+    const memoryChars = projCtx.snapshot.memoryContent.length;
+    const skillsSnap = discoverSkillsAndCommands(currentConfig.workspaceDir);
+    const skillsChars = skillsSnap.skills.reduce((s, sk) => s + sk.name.length + sk.description.length + 12, 0);
+    const corePromptChars = Math.max(0, assembledSystemPrompt.length - rulesChars - memoryChars - skillsChars);
+    const toolsChars = JSON.stringify(
+      allTools.map((t) => ({ name: t.name, desc: t.description, schema: t.inputSchema }))
+    ).length;
+    const historyChars = history.reduce(
+      (s, m) => s + (m.content?.length ?? 0) + (m.images?.length ? m.images.length * 4000 : 0),
+      0
+    );
+
+    const toTok = (c: number) => Math.round(c / 3.2);
+    const sections = [
+      { id: 'core', label: '内置/自定义系统提示词', chars: corePromptChars, tokens: toTok(corePromptChars), color: '#3b82f6' },
+      { id: 'rules', label: '项目规则 (AGENTS/CLAUDE.md)', chars: rulesChars, tokens: toTok(rulesChars), color: '#8b5cf6' },
+      { id: 'memory', label: '项目记忆 (MEMORY.md)', chars: memoryChars, tokens: toTok(memoryChars), color: '#ec4899' },
+      { id: 'skills', label: 'Skills 技能索引', chars: skillsChars, tokens: toTok(skillsChars), color: '#14b8a6' },
+      { id: 'tools', label: `工具 Schema (${allTools.length} 个)`, chars: toolsChars, tokens: toTok(toolsChars), color: '#f59e0b' },
+      { id: 'history', label: `对话历史 (${history.length} 条)`, chars: historyChars, tokens: toTok(historyChars), color: '#10b981' }
+    ];
+
+    const ep = currentConfig.endpoints.find((e) => e.id === descriptor.endpointId);
+    const modelMeta = ep?.models.find((m) => m.id === descriptor.model);
+    const catMeta = modelCatalog?.lookup(descriptor.model, descriptor.protocol);
+    const contextWindow = modelMeta?.contextWindow || catMeta?.contextWindow || 200_000;
+
+    return {
+      totalTokens: sections.reduce((s, x) => s + x.tokens, 0),
+      contextWindow,
+      model: descriptor.model || '(未选择模型)',
+      sections,
+      assembledSystemPrompt
+    };
+  }
+);
+
+ipcMain.handle(
+  'dialog:exportMarkdown',
+  async (_event, opts: { defaultName: string; content: string }) => {
+    if (!mainWindow) return { ok: false };
+    const safeName = opts.defaultName.replace(/[\\/:*?"<>|]+/g, '-').slice(0, 60) || 'conversation';
+    const res = await dialog.showSaveDialog(mainWindow, {
+      title: '导出对话为 Markdown',
+      defaultPath: `${safeName}.md`,
+      filters: [{ name: 'Markdown 文件', extensions: ['md'] }]
+    });
+    if (res.canceled || !res.filePath) return { ok: false };
+    writeFileSync(res.filePath, opts.content, 'utf8');
+    return { ok: true, filePath: res.filePath };
+  }
+);
+
+registerRuntimeIpc({
+  getConfig: () => currentConfig,
+  getMainWindow: () => mainWindow,
+  terminalManager,
+  processManager,
+  snapshotStore,
+  getUsageStore: () => usageStore
+});
+
+ipcMain.handle(
+  'pane:approve',
+  (_event, paneId: string, requestId: string, decision: ApprovalDecision) => {
+    sessionManager.resolveApproval(paneId, requestId, decision);
+    return { ok: true };
+  }
+);
+
+ipcMain.handle(
+  'pane:forward',
+  async (
+    _event,
+    opts: { fromHandle: string; targetPaneId: string; content: string; autoRun: boolean }
+  ) => {
+    await sessionManager.humanForward(opts);
+    return { ok: true };
+  }
+);
+
+ipcMain.handle('board:get', () => sessionManager.getSharedBoard());
+
+ipcMain.handle('board:set', (_event, content: string) => {
+  sessionManager.setSharedBoard(content);
+  return { ok: true };
+});

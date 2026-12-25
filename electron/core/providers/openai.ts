@@ -1,0 +1,308 @@
+import type {
+  ApiEndpointConfig,
+  LlmMessage,
+  LlmTurnResult,
+  ReasoningEffort,
+  ToolDefinition
+} from '../types';
+import { resolveApiUrl } from './url';
+import { fetchWithRetry, type RetryNotice } from './retry';
+
+interface OpenAiToolCallAcc {
+  id: string;
+  name: string;
+  argsJson: string;
+}
+
+/**
+ * OpenAI-compatible Chat Completions client with 2026 reasoning support:
+ * - Passes `reasoning_effort` (`none`/`minimal`/`low`/`medium`/`high`/`xhigh`/`max`)
+ * - For DeepSeek V4/V4.1 models, also passes `thinking: { type: "enabled"|"disabled" }`
+ *   and preserves `reasoning_content` across multi-turn tool calling loops
+ * - Gracefully degrades on HTTP 400 if a relay rejects optional reasoning params
+ */
+export async function runOpenAiChatTurn(opts: {
+  endpoint: ApiEndpointConfig;
+  model: string;
+  reasoningEffort: ReasoningEffort;
+  systemPrompt: string;
+  messages: LlmMessage[];
+  tools: ToolDefinition[];
+  onTextDelta: (delta: string) => void;
+  onReasoningDelta?: (delta: string) => void;
+  onRetry?: (info: RetryNotice) => void;
+  signal: AbortSignal;
+}): Promise<LlmTurnResult> {
+  const {
+    endpoint,
+    model,
+    reasoningEffort,
+    systemPrompt,
+    messages,
+    tools,
+    onTextDelta,
+    onReasoningDelta,
+    onRetry,
+    signal
+  } = opts;
+  if (!endpoint.apiKey.trim()) {
+    throw new Error(`提供商「${endpoint.name}」尚未填写 API Key，请在设置中配置。`);
+  }
+
+  const url = resolveApiUrl(endpoint.baseUrl, 'https://api.openai.com/v1', 'chat/completions');
+  const isDeepSeek = /deepseek/i.test(model) || /deepseek\.com/i.test(endpoint.baseUrl);
+
+  const apiMessages: Array<Record<string, unknown>> = [];
+  if (systemPrompt.trim()) {
+    apiMessages.push({ role: 'system', content: systemPrompt });
+  }
+
+  for (const m of messages) {
+    if (m.role === 'user') {
+      if (m.images && m.images.length > 0) {
+        const parts: Array<Record<string, unknown>> = [
+          { type: 'text', text: m.content || '请分析以上图片。' },
+          ...m.images.map((img) => ({
+            type: 'image_url',
+            image_url: { url: img.dataUrl }
+          }))
+        ];
+        apiMessages.push({ role: 'user', content: parts });
+      } else {
+        apiMessages.push({ role: 'user', content: m.content });
+      }
+    } else if (m.role === 'assistant') {
+      const msg: Record<string, unknown> = {
+        role: 'assistant',
+        content: m.content || null
+      };
+      if (isDeepSeek && m.reasoningContent) {
+        msg.reasoning_content = m.reasoningContent;
+      }
+      if (m.toolCalls && m.toolCalls.length > 0) {
+        msg.tool_calls = m.toolCalls.map((tc) => ({
+          id: tc.id,
+          type: 'function',
+          function: {
+            name: tc.name,
+            arguments: JSON.stringify(tc.args ?? {})
+          }
+        }));
+      }
+      apiMessages.push(msg);
+    } else if (m.role === 'tool') {
+      apiMessages.push({
+        role: 'tool',
+        tool_call_id: m.toolCallId,
+        content: m.content
+      });
+    }
+  }
+
+  const makeBody = (includeReasoning: boolean, includeDeepSeekThinking: boolean): Record<string, unknown> => {
+    const body: Record<string, unknown> = {
+      model,
+      messages: apiMessages,
+      stream: true,
+      max_tokens: endpoint.maxTokens || 8192
+    };
+    if (includeReasoning && reasoningEffort !== 'off') {
+      body.reasoning_effort = reasoningEffort;
+    }
+    if (includeDeepSeekThinking && isDeepSeek) {
+      body.thinking = { type: reasoningEffort === 'off' ? 'disabled' : 'enabled' };
+    }
+    if (tools.length > 0) {
+      body.tools = tools.map((t) => ({
+        type: 'function',
+        function: {
+          name: t.name,
+          description: t.description,
+          parameters: t.inputSchema
+        }
+      }));
+    }
+    return body;
+  };
+
+  const headers = {
+    'Content-Type': 'application/json',
+    Accept: 'text/event-stream',
+    'User-Agent': 'Half-Harness/1.0.0',
+    Authorization: `Bearer ${endpoint.apiKey.trim()}`
+  };
+
+  const attempts: Array<[boolean, boolean]> =
+    reasoningEffort === 'off' && !isDeepSeek
+      ? [[false, false]]
+      : [
+          [true, isDeepSeek],
+          [true, false],
+          [false, false]
+        ];
+
+  let res: Response | null = null;
+  let lastErr = '';
+  for (let i = 0; i < attempts.length; i++) {
+    const [incReason, incDs] = attempts[i];
+    res = await fetchWithRetry(
+      url,
+      {
+        method: 'POST',
+        headers,
+        body: JSON.stringify(makeBody(incReason, incDs)),
+        signal
+      },
+      { signal, onRetry }
+    );
+    if (res.ok) break;
+    lastErr = await res.text().catch(() => '');
+    const canFallback =
+      res.status === 400 &&
+      i < attempts.length - 1 &&
+      /reasoning_effort|thinking|unsupported|unknown|invalid/i.test(lastErr);
+    if (!canFallback) {
+      throw new Error(`OpenAI Chat API HTTP ${res.status}: ${lastErr.slice(0, 420)}`);
+    }
+  }
+
+  if (!res || !res.ok) {
+    throw new Error(`OpenAI Chat API HTTP ${res?.status ?? 0}: ${lastErr.slice(0, 420)}`);
+  }
+
+  if (!res.body) {
+    throw new Error('OpenAI Chat API returned an empty stream.');
+  }
+
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+  let fullText = '';
+  let fullReasoning = '';
+  let inputTokens = 0;
+  let outputTokens = 0;
+  let cachedInputTokens = 0;
+  const toolAcc = new Map<number, OpenAiToolCallAcc>();
+
+  while (true) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+
+    const lines = buffer.split(/\r?\n/);
+    buffer = lines.pop() ?? '';
+
+    for (const rawLine of lines) {
+      const line = rawLine.trim();
+      if (!line.startsWith('data:')) continue;
+      const data = line.slice(5).trim();
+      if (!data || data === '[DONE]') continue;
+
+      let parsed: {
+        usage?: {
+          prompt_tokens?: number;
+          completion_tokens?: number;
+          prompt_cache_hit_tokens?: number;
+          prompt_tokens_details?: { cached_tokens?: number };
+        };
+        choices?: Array<{
+          delta?: {
+            content?: string | null;
+            reasoning_content?: string | null;
+            reasoning?: string | null;
+            tool_calls?: Array<{
+              index?: number;
+              id?: string;
+              function?: { name?: string; arguments?: string };
+            }>;
+          };
+        }>;
+      };
+      try {
+        parsed = JSON.parse(data);
+      } catch {
+        continue;
+      }
+
+      if (parsed.usage) {
+        if (typeof parsed.usage.prompt_tokens === 'number') inputTokens = parsed.usage.prompt_tokens;
+        if (typeof parsed.usage.completion_tokens === 'number') {
+          outputTokens = parsed.usage.completion_tokens;
+        }
+        const cached =
+          parsed.usage.prompt_tokens_details?.cached_tokens ??
+          parsed.usage.prompt_cache_hit_tokens;
+        if (typeof cached === 'number' && cached > 0) cachedInputTokens = cached;
+      }
+
+      const delta = parsed.choices?.[0]?.delta;
+      if (!delta) continue;
+
+      const rChunk =
+        typeof delta.reasoning_content === 'string' && delta.reasoning_content.length > 0
+          ? delta.reasoning_content
+          : typeof delta.reasoning === 'string' && delta.reasoning.length > 0
+            ? delta.reasoning
+            : '';
+      if (rChunk) {
+        fullReasoning += rChunk;
+        onReasoningDelta?.(rChunk);
+      }
+
+      if (typeof delta.content === 'string' && delta.content.length > 0) {
+        fullText += delta.content;
+        onTextDelta(delta.content);
+      }
+
+      if (Array.isArray(delta.tool_calls)) {
+        for (const tc of delta.tool_calls) {
+          const idx = tc.index ?? 0;
+          const existing = toolAcc.get(idx) ?? {
+            id: tc.id ?? `call_${idx}_${Date.now()}`,
+            name: '',
+            argsJson: ''
+          };
+          if (tc.id) existing.id = tc.id;
+          if (tc.function?.name) existing.name += tc.function.name;
+          if (tc.function?.arguments) existing.argsJson += tc.function.arguments;
+          toolAcc.set(idx, existing);
+        }
+      }
+    }
+  }
+
+  const toolCalls = Array.from(toolAcc.entries())
+    .sort((a, b) => a[0] - b[0])
+    .map(([, acc]) => {
+      let args: Record<string, unknown> = {};
+      try {
+        args = acc.argsJson.trim() ? JSON.parse(acc.argsJson) : {};
+      } catch {
+        args = { _raw: acc.argsJson };
+      }
+      return { id: acc.id, name: acc.name, args };
+    });
+
+  if (inputTokens === 0) {
+    const promptChars = systemPrompt.length + messages.reduce((s, m) => s + m.content.length, 0);
+    inputTokens = Math.max(1, Math.round(promptChars / 3.5));
+  }
+  if (outputTokens === 0) {
+    const outChars =
+      fullText.length +
+      fullReasoning.length +
+      toolCalls.reduce((s, t) => s + JSON.stringify(t.args).length, 0);
+    outputTokens = Math.max(1, Math.round(outChars / 3.5));
+  }
+
+  return {
+    text: fullText,
+    reasoningContent: fullReasoning || undefined,
+    toolCalls,
+    usage: {
+      inputTokens,
+      outputTokens,
+      cachedInputTokens: cachedInputTokens || undefined
+    }
+  };
+}

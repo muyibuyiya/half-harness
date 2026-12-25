@@ -1,0 +1,260 @@
+import React, { useEffect, useState } from 'react';
+import {
+  Activity,
+  ArrowLeft,
+  ArrowRight,
+  Copy,
+  GitBranch,
+  Minus,
+  PanelLeft,
+  PanelRight,
+  Plus,
+  Search,
+  Square,
+  X
+} from 'lucide-react';
+import { useI18n } from '../i18n';
+import { BrandLogo } from './BrandLogo';
+
+export type CenterViewMode = 'chat' | 'trajectory' | 'context' | 'ensemble' | 'automations' | 'plugins';
+
+export const TopTitleBar: React.FC<{
+  title: string;
+  gitBranch?: string;
+  gitDirtyCount?: number;
+  canGoBack: boolean;
+  canGoForward: boolean;
+  sidebarOpen: boolean;
+  rightDrawerOpen: boolean;
+  centerView: CenterViewMode;
+  paneCount: number;
+  runningCount: number;
+  onGoBack: () => void;
+  onGoForward: () => void;
+  onToggleSidebar: () => void;
+  onToggleRightDrawer: () => void;
+  onOpenSearch: () => void;
+  onOpenGitPanel: () => void;
+  onSelectCenterView: (view: CenterViewMode) => void;
+  onOpenCollabDrawer: () => void;
+  onAddSplitPane: () => void;
+}> = ({
+  title,
+  gitBranch,
+  gitDirtyCount = 0,
+  canGoBack,
+  canGoForward,
+  sidebarOpen,
+  rightDrawerOpen,
+  centerView,
+  paneCount,
+  runningCount,
+  onGoBack,
+  onGoForward,
+  onToggleSidebar,
+  onToggleRightDrawer,
+  onOpenSearch,
+  onOpenGitPanel,
+  onSelectCenterView,
+  onOpenCollabDrawer,
+  onAddSplitPane
+}) => {
+  const { t } = useI18n();
+  const [maximized, setMaximized] = useState(false);
+
+  useEffect(() => {
+    void window.halfHarness.isWindowMaximized().then(setMaximized).catch(() => undefined);
+    return window.halfHarness.onWindowMaximizedChange(setMaximized);
+  }, []);
+
+  return (
+    <header className="drag-region flex h-[40px] w-full shrink-0 select-none items-center justify-between pl-3 pr-0">
+      {/* Left: Brand Fluid Arch H + Sidebar + Back/Forward + Search */}
+      <div className="no-drag flex min-w-0 items-center gap-1">
+        <div className="flex items-center gap-2 pr-1">
+          <BrandLogo size={18} className="shrink-0" />
+          <span className="text-[13px] font-semibold tracking-tight" style={{ color: 'var(--hh-fg)' }}>
+            Half Harness
+          </span>
+          <span
+            className="hh-code-font hidden rounded-full px-1.5 py-0.5 text-[9.5px] font-medium xl:inline"
+            style={{ backgroundColor: 'var(--hh-muted)', color: 'var(--hh-fg-muted)' }}
+          >
+            1.0.0
+          </span>
+        </div>
+
+        <span className="mx-0.5 h-3.5 w-px" style={{ backgroundColor: 'var(--hh-divider)' }} />
+
+        <button
+          type="button"
+          onClick={onToggleSidebar}
+          data-active={sidebarOpen}
+          title={t('top.toggleSidebar')}
+          className="hh-btn-icon"
+        >
+          <PanelLeft className="h-4 w-4" />
+        </button>
+
+        <button
+          type="button"
+          disabled={!canGoBack}
+          onClick={onGoBack}
+          title={`${t('top.back')} (Alt+←)`}
+          className="hh-btn-icon disabled:opacity-30"
+        >
+          <ArrowLeft className="h-3.5 w-3.5" />
+        </button>
+
+        <button
+          type="button"
+          disabled={!canGoForward}
+          onClick={onGoForward}
+          title={`${t('top.forward')} (Alt+→)`}
+          className="hh-btn-icon disabled:opacity-30"
+        >
+          <ArrowRight className="h-3.5 w-3.5" />
+        </button>
+
+        <button
+          type="button"
+          onClick={onOpenSearch}
+          title={`${t('top.search')} (Ctrl+K)`}
+          className="hh-btn-icon"
+        >
+          <Search className="h-3.5 w-3.5" />
+        </button>
+      </div>
+
+      {/* Center: Conversation Title + Crisp Segmented View Switch */}
+      <div className="no-drag flex min-w-0 items-center gap-3">
+        <span
+          className="hidden max-w-[190px] truncate text-[12.5px] font-medium md:inline"
+          style={{ color: 'var(--hh-fg-secondary)' }}
+        >
+          {title || t('top.newChat')}
+        </span>
+
+        <nav className="hh-segmented text-[11.5px]">
+          {(
+            [
+              ['chat', t('top.chat')],
+              ['trajectory', t('top.trajectory')],
+              ['context', t('top.context')],
+              ['ensemble', paneCount > 1 ? `${t('top.ensemble')} (${paneCount})` : t('top.ensemble')]
+            ] as const
+          ).map(([id, label]) => (
+            <button
+              key={id}
+              type="button"
+              data-active={centerView === id}
+              onClick={() => onSelectCenterView(id)}
+              className="hh-segmented-item px-2.5 py-[3px]"
+            >
+              {label}
+            </button>
+          ))}
+        </nav>
+      </div>
+
+      {/* Right: Git Branch / Status / Add Pane / Fixed Right-Drawer Toggle + Window Controls */}
+      <div className="no-drag flex shrink-0 items-center">
+        <div className="flex items-center gap-1.5 pr-2">
+          {gitBranch && (
+            <button
+              type="button"
+              onClick={onOpenGitPanel}
+              title={`当前 Git 分支：${gitBranch}${gitDirtyCount ? `（${gitDirtyCount} 个未提交改动）` : ''}`}
+              className="hh-btn-secondary hidden max-w-[150px] px-2.5 py-1 text-[11px] lg:inline-flex"
+            >
+              <GitBranch className="h-3 w-3 shrink-0" style={{ color: 'var(--hh-accent)' }} />
+              <span className="hh-code-font truncate">{gitBranch}</span>
+              {gitDirtyCount > 0 && (
+                <span
+                  className="tabular-nums rounded-full px-1 text-[10px]"
+                  style={{ backgroundColor: 'var(--hh-amber-bg)', color: 'var(--hh-amber)' }}
+                >
+                  {gitDirtyCount}
+                </span>
+              )}
+            </button>
+          )}
+
+          {(runningCount > 0 || paneCount > 1) && (
+            <button
+              type="button"
+              onClick={onOpenCollabDrawer}
+              className="hh-btn-secondary px-2.5 py-1 text-[11px]"
+              style={
+                runningCount > 0
+                  ? {
+                      backgroundColor: 'var(--hh-accent-soft)',
+                      borderColor: 'transparent',
+                      color: 'var(--hh-accent)'
+                    }
+                  : undefined
+              }
+            >
+              <Activity className={`h-3 w-3 ${runningCount > 0 ? 'animate-pulse' : ''}`} />
+              <span>
+                {runningCount > 0
+                  ? `${runningCount} ${t('top.running')}`
+                  : `${t('top.ensemble')} ${paneCount} ${t('top.seats')}`}
+              </span>
+            </button>
+          )}
+
+          {centerView === 'ensemble' && paneCount < 4 && (
+            <button
+              type="button"
+              onClick={onAddSplitPane}
+              className="hh-btn-secondary px-2.5 py-1 text-[11px]"
+            >
+              <Plus className="h-3 w-3" />
+              {t('top.addPane')}
+            </button>
+          )}
+
+          <button
+            type="button"
+            onClick={onToggleRightDrawer}
+            data-active={rightDrawerOpen}
+            title={t('top.toggleDrawer')}
+            className="hh-btn-icon"
+          >
+            <PanelRight className="h-4 w-4" />
+          </button>
+        </div>
+
+        <span className="h-4 w-px" style={{ backgroundColor: 'var(--hh-divider)' }} />
+
+        <div className="flex items-center">
+          <button
+            type="button"
+            aria-label="最小化"
+            onClick={() => void window.halfHarness.minimizeWindow()}
+            className="hh-win-btn"
+          >
+            <Minus className="h-3.5 w-3.5" />
+          </button>
+          <button
+            type="button"
+            aria-label={maximized ? '还原窗口' : '最大化'}
+            onClick={() => void window.halfHarness.toggleMaximizeWindow()}
+            className="hh-win-btn"
+          >
+            {maximized ? <Copy className="h-3 w-3" /> : <Square className="h-3 w-3" />}
+          </button>
+          <button
+            type="button"
+            aria-label="关闭窗口"
+            onClick={() => void window.halfHarness.closeWindow()}
+            className="hh-win-btn hh-win-close"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+      </div>
+    </header>
+  );
+};

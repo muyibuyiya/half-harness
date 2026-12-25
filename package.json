@@ -1,0 +1,49 @@
+{
+  "name": "half-harness",
+  "productName": "Half Harness",
+  "version": "1.0.0",
+  "description": "Half Harness 1.0.0 — Modern Local AI Coding & Knowledge Workbench with Multi-Protocol Engines, Orchestrator & Ensemble Split Panes, Persistent Checkpoints, ConPTY Terminal, Ripgrep Search, Programmable Plugins (Creator Mode), and Document Parsing.",
+  "main": "dist-electron/main.cjs",
+  "scripts": {
+    "build:electron": "node scripts/build-electron.mjs",
+    "dev:vite": "vite --port 5173 --strictPort",
+    "dev": "npm run build:electron && concurrently -k -n vite,electron \"npm run dev:vite\" \"wait-on http://127.0.0.1:5173 && cross-env VITE_DEV_SERVER_URL=http://127.0.0.1:5173 node scripts/launch-electron.mjs\"",
+    "build": "vite build && npm run build:electron",
+    "start": "npm run build && node scripts/launch-electron.mjs",
+    "package": "npm run build && node scripts/package-release.mjs",
+    "package:installer": "npm run package && node scripts/build-installer.mjs",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit && tsc -p tsconfig.node.json --noEmit"
+  },
+  "dependencies": {
+    "@lydell/node-pty": "^1.2.0-beta.19",
+    "@vscode/ripgrep": "^1.18.0",
+    "@xterm/addon-fit": "^0.11.0",
+    "@xterm/xterm": "^6.0.0",
+    "lucide-react": "^0.511.0",
+    "mammoth": "^1.13.1",
+    "react": "^19.1.0",
+    "react-dom": "^19.1.0",
+    "react-markdown": "^10.1.0",
+    "remark-gfm": "^4.0.1",
+    "unpdf": "^3.1.0",
+    "xlsx": "^0.18.5"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "^4.1.7",
+    "@types/node": "^22.15.21",
+    "@types/react": "^19.1.4",
+    "@types/react-dom": "^19.1.5",
+    "@vitejs/plugin-react": "^4.5.0",
+    "concurrently": "^9.1.2",
+    "cross-env": "^7.0.3",
+    "electron": "^35.4.0",
+    "esbuild": "^0.25.4",
+    "rcedit": "^5.0.2",
+    "tailwindcss": "^4.1.7",
+    "typescript": "^5.8.3",
+    "vite": "^6.3.5",
+    "vitest": "^5.1.2",
+    "wait-on": "^8.0.3"
+  }
+}

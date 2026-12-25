@@ -1,0 +1,358 @@
+import { contextBridge, ipcRenderer } from 'electron';
+import type {
+  AgentEvent,
+  ApiProtocol,
+  ApprovalDecision,
+  AutomationStatus,
+  AutomationTask,
+  BackgroundProcessInfo,
+  BrowserSiteCookieSummary,
+  CatalogSyncResult,
+  ContextInspectionResult,
+  ConversationRecord,
+  DetectedCliInfo,
+  ExternalPluginCandidate,
+  FileSnapshotItem,
+  GitStatusSnapshot,
+  HarnessConfig,
+  ImageAttachment,
+  InstalledPluginRecord,
+  LlmMessage,
+  MarketplacePluginItem,
+  McpImportResult,
+  McpStatusItem,
+  ModelDiscoveryResult,
+  PaneDescriptor,
+  PluginPanelDescriptor,
+  PluginSourceKind,
+  ProjectContextSnapshot,
+  ProjectRecord,
+  SkillsSnapshot,
+  TextFileAttachment,
+  UsageRecord,
+  WorkspaceStoreData
+} from './core/types';
+
+export interface HalfHarnessApi {
+  minimizeWindow: () => Promise<{ ok: boolean }>;
+  toggleMaximizeWindow: () => Promise<{ maximized: boolean }>;
+  closeWindow: () => Promise<{ ok: boolean }>;
+  isWindowMaximized: () => Promise<boolean>;
+  onWindowMaximizedChange: (handler: (maximized: boolean) => void) => () => void;
+  getConfig: () => Promise<HarnessConfig>;
+  updateConfig: (next: Partial<HarnessConfig>) => Promise<HarnessConfig>;
+  discoverModels: (opts: {
+    protocol: ApiProtocol;
+    baseUrl: string;
+    apiKey: string;
+  }) => Promise<ModelDiscoveryResult>;
+  detectLocalClis: () => Promise<DetectedCliInfo[]>;
+  getCatalogInfo: () => Promise<{ count: number; updatedAt: number | null; source: string | null }>;
+  syncCatalog: () => Promise<CatalogSyncResult>;
+  getSecurityStatus: () => Promise<{ secretEncryptionAvailable: boolean; storageMode: string }>;
+  getStore: () => Promise<WorkspaceStoreData>;
+  addProject: () => Promise<{ project: ProjectRecord; store: WorkspaceStoreData } | null>;
+  createProjectInRoot: (opts?: {
+    name?: string;
+    bindConversationId?: string | null;
+  }) => Promise<{ project: ProjectRecord; store: WorkspaceStoreData; config: HarnessConfig }>;
+  bindConversationProject: (
+    conversationId: string
+  ) => Promise<{ project: ProjectRecord; store: WorkspaceStoreData } | null>;
+  assignConversationProject: (
+    conversationId: string,
+    projectId: string | null
+  ) => Promise<{ store: WorkspaceStoreData; config: HarnessConfig }>;
+  pickProjectsDir: () => Promise<HarnessConfig | null>;
+  pickScratchDir: () => Promise<HarnessConfig | null>;
+  deleteProject: (projectId: string) => Promise<WorkspaceStoreData>;
+  saveConversation: (
+    conv: ConversationRecord,
+    opts?: { keepActive?: boolean }
+  ) => Promise<WorkspaceStoreData>;
+  renameConversation: (id: string, title: string) => Promise<WorkspaceStoreData>;
+  togglePinConversation: (id: string) => Promise<WorkspaceStoreData>;
+  toggleArchiveConversation: (id: string) => Promise<WorkspaceStoreData>;
+  deleteConversation: (conversationId: string) => Promise<WorkspaceStoreData>;
+  setActive: (projectId: string | null, conversationId: string | null) => Promise<WorkspaceStoreData>;
+  openFolder: (folderPath: string) => Promise<{ ok: boolean }>;
+  openExternalUrl: (url: string) => Promise<{ ok: boolean }>;
+  pickBrowserDownloadDir: () => Promise<HarnessConfig | null>;
+  listBrowserCookies: () => Promise<BrowserSiteCookieSummary[]>;
+  clearBrowserDomainCookies: (domain: string) => Promise<BrowserSiteCookieSummary[]>;
+  clearBrowserAllData: () => Promise<{ ok: boolean }>;
+  listWorkspaceFiles: () => Promise<string[]>;
+  readWorkspaceFile: (relPath: string) => Promise<{ ok: boolean; content?: string; fullPath?: string; error?: string }>;
+  getMcpStatus: () => Promise<McpStatusItem[]>;
+  reconnectMcp: () => Promise<McpStatusItem[]>;
+  importLocalMcp: () => Promise<McpImportResult>;
+  syncPane: (descriptor: PaneDescriptor, conversationId?: string | null) => Promise<{ ok: boolean }>;
+  removePane: (paneId: string) => Promise<{ ok: boolean }>;
+  runPane: (
+    paneId: string,
+    descriptor: PaneDescriptor,
+    history: LlmMessage[],
+    relayDepth?: number,
+    userMessageId?: string,
+    conversationId?: string | null
+  ) => Promise<{ ok: boolean }>;
+  abortPane: (paneId: string) => Promise<{ ok: boolean }>;
+  clearPane: (paneId: string) => Promise<{ ok: boolean }>;
+  compactPane: (
+    paneId: string,
+    descriptor: PaneDescriptor,
+    history: LlmMessage[]
+  ) => Promise<{ ok: boolean; summaryText?: string; compactedCount?: number; error?: string }>;
+  getProjectContext: () => Promise<ProjectContextSnapshot>;
+  saveProjectMemory: (content: string) => Promise<ProjectContextSnapshot>;
+  appendProjectMemory: (snippet: string) => Promise<ProjectContextSnapshot>;
+  showNotification: (opts: {
+    title: string;
+    body: string;
+    conversationId?: string | null;
+  }) => Promise<{ ok: boolean }>;
+  inspectContext: (
+    descriptor: PaneDescriptor,
+    history: LlmMessage[]
+  ) => Promise<ContextInspectionResult>;
+  exportMarkdown: (opts: {
+    defaultName: string;
+    content: string;
+  }) => Promise<{ ok: boolean; filePath?: string }>;
+  ensureTerminal: () => Promise<{ running: boolean; cwd: string; mode?: 'pty' | 'pipe' }>;
+  writeTerminal: (command: string) => Promise<{ ok: boolean }>;
+  writeTerminalRaw: (data: string) => Promise<{ ok: boolean }>;
+  resizeTerminal: (cols: number, rows: number) => Promise<{ ok: boolean }>;
+  interruptTerminal: () => Promise<{ running: boolean; cwd: string; mode?: 'pty' | 'pipe' }>;
+  restartTerminal: () => Promise<{ running: boolean; cwd: string; mode?: 'pty' | 'pipe' }>;
+  getTerminalStatus: () => Promise<{ running: boolean; cwd: string; mode?: 'pty' | 'pipe' }>;
+  listBackgroundProcesses: () => Promise<BackgroundProcessInfo[]>;
+  readBackgroundProcessOutput: (id: string, tailChars?: number) => Promise<{
+    ok: boolean;
+    id: string;
+    label?: string;
+    status?: 'running' | 'exited' | 'stopped';
+    exitCode?: number | null;
+    uptimeSec?: number;
+    output?: string;
+    error?: string;
+  }>;
+  stopBackgroundProcess: (id: string) => Promise<{ ok: boolean; message: string }>;
+  listUsage: () => Promise<UsageRecord[]>;
+  clearUsage: () => Promise<UsageRecord[]>;
+  exportUsageCsv: () => Promise<{ ok: boolean; filePath?: string }>;
+  getGitStatus: () => Promise<GitStatusSnapshot>;
+  getGitDiff: (relPath?: string) => Promise<{ ok: boolean; diff: string; error?: string }>;
+  gitCommit: (message: string) => Promise<{ ok: boolean; message: string }>;
+  generateCommitMessage: () => Promise<{ ok: boolean; message?: string; error?: string }>;
+  createGitWorktree: (
+    branchName: string
+  ) => Promise<{
+    ok: boolean;
+    worktreePath?: string;
+    branch?: string;
+    project?: ProjectRecord;
+    store?: WorkspaceStoreData;
+    error?: string;
+  }>;
+  removeGitWorktree: (worktreePath: string) => Promise<{ ok: boolean; error?: string }>;
+  listSkills: () => Promise<SkillsSnapshot>;
+  listPlugins: () => Promise<{
+    installed: InstalledPluginRecord[];
+    marketplace: MarketplacePluginItem[];
+    external: ExternalPluginCandidate[];
+  }>;
+  installMarketplacePlugin: (marketplaceId: string) => Promise<{
+    installed: InstalledPluginRecord[];
+    mcpStatus: McpStatusItem[];
+    skills: SkillsSnapshot;
+  }>;
+  mountPluginDirectory: (opts?: {
+    dirPath?: string;
+    source?: PluginSourceKind;
+    name?: string;
+  }) => Promise<{
+    installed: InstalledPluginRecord[];
+    mcpStatus: McpStatusItem[];
+    skills: SkillsSnapshot;
+  } | null>;
+  togglePlugin: (
+    pluginId: string,
+    enabled: boolean
+  ) => Promise<{
+    installed: InstalledPluginRecord[];
+    mcpStatus: McpStatusItem[];
+    skills: SkillsSnapshot;
+  }>;
+  uninstallPlugin: (pluginId: string) => Promise<{
+    installed: InstalledPluginRecord[];
+    mcpStatus: McpStatusItem[];
+    skills: SkillsSnapshot;
+  }>;
+  listPluginPanels: () => Promise<PluginPanelDescriptor[]>;
+  invokePluginTool: (
+    pluginId: string,
+    toolName: string,
+    args: Record<string, unknown>
+  ) => Promise<{ ok: boolean; output?: string; error?: string }>;
+  exportDiagnostics: () => Promise<{ ok: boolean; filePath?: string }>;
+  exportPortableConfig: () => Promise<{ ok: boolean; filePath?: string }>;
+  importPortableConfig: () => Promise<{
+    ok: boolean;
+    canceled?: boolean;
+    config?: HarnessConfig;
+    summary?: string;
+    error?: string;
+  }>;
+  createSkillOrCommand: (opts: {
+    kind: 'skill' | 'command';
+    scope: 'project' | 'global';
+    name: string;
+    description: string;
+    body: string;
+  }) => Promise<{ filePath: string; snapshot: SkillsSnapshot }>;
+  pickAttachments: () => Promise<{ images: ImageAttachment[]; files: TextFileAttachment[] }>;
+  listAutomations: () => Promise<AutomationTask[]>;
+  saveAutomation: (task: AutomationTask) => Promise<AutomationTask[]>;
+  deleteAutomation: (id: string) => Promise<AutomationTask[]>;
+  toggleAutomation: (id: string, status: AutomationStatus) => Promise<AutomationTask[]>;
+  runAutomationNow: (id: string) => Promise<{ ok: boolean; conversationId?: string; error?: string }>;
+  resolveApproval: (
+    paneId: string,
+    requestId: string,
+    decision: ApprovalDecision
+  ) => Promise<{ ok: boolean }>;
+  forwardToPane: (opts: {
+    fromHandle: string;
+    targetPaneId: string;
+    content: string;
+    autoRun: boolean;
+  }) => Promise<{ ok: boolean }>;
+  getSharedBoard: () => Promise<string>;
+  setSharedBoard: (content: string) => Promise<{ ok: boolean }>;
+  listSnapshots: () => Promise<FileSnapshotItem[]>;
+  undoSnapshot: (snapshotId?: string) => Promise<{ ok: boolean; message: string }>;
+  previewTurnRevert: (turnMessageIds: string[]) => Promise<{
+    hasCheckpoint: boolean;
+    files: Array<{ relPath: string; status: 'modified' | 'added' | 'deleted' }>;
+  }>;
+  undoByTurns: (turnMessageIds: string[]) => Promise<{ ok: boolean; count: number; message: string }>;
+  onAgentEvent: (handler: (event: AgentEvent) => void) => () => void;
+}
+
+const api: HalfHarnessApi = {
+  minimizeWindow: () => ipcRenderer.invoke('window:minimize'),
+  toggleMaximizeWindow: () => ipcRenderer.invoke('window:toggleMaximize'),
+  closeWindow: () => ipcRenderer.invoke('window:close'),
+  isWindowMaximized: () => ipcRenderer.invoke('window:isMaximized'),
+  onWindowMaximizedChange: (handler) => {
+    const listener = (_event: Electron.IpcRendererEvent, maximized: boolean) => handler(maximized);
+    ipcRenderer.on('window:maximized', listener);
+    return () => ipcRenderer.removeListener('window:maximized', listener);
+  },
+  getConfig: () => ipcRenderer.invoke('config:get'),
+  updateConfig: (next) => ipcRenderer.invoke('config:update', next),
+  discoverModels: (opts) => ipcRenderer.invoke('provider:discoverModels', opts),
+  detectLocalClis: () => ipcRenderer.invoke('cli:detect'),
+  getCatalogInfo: () => ipcRenderer.invoke('catalog:info'),
+  syncCatalog: () => ipcRenderer.invoke('catalog:sync'),
+  getSecurityStatus: () => ipcRenderer.invoke('security:status'),
+  getStore: () => ipcRenderer.invoke('store:get'),
+  addProject: () => ipcRenderer.invoke('store:addProject'),
+  createProjectInRoot: (opts) => ipcRenderer.invoke('store:createProjectInRoot', opts),
+  bindConversationProject: (conversationId) =>
+    ipcRenderer.invoke('store:bindConversationProject', conversationId),
+  assignConversationProject: (conversationId, projectId) =>
+    ipcRenderer.invoke('store:assignConversationProject', conversationId, projectId),
+  pickProjectsDir: () => ipcRenderer.invoke('config:pickProjectsDir'),
+  pickScratchDir: () => ipcRenderer.invoke('config:pickScratchDir'),
+  deleteProject: (projectId) => ipcRenderer.invoke('store:deleteProject', projectId),
+  saveConversation: (conv, opts) => ipcRenderer.invoke('store:saveConversation', conv, opts),
+  renameConversation: (id, title) => ipcRenderer.invoke('store:renameConversation', id, title),
+  togglePinConversation: (id) => ipcRenderer.invoke('store:togglePin', id),
+  toggleArchiveConversation: (id) => ipcRenderer.invoke('store:toggleArchive', id),
+  deleteConversation: (conversationId) => ipcRenderer.invoke('store:deleteConversation', conversationId),
+  setActive: (projectId, conversationId) => ipcRenderer.invoke('store:setActive', projectId, conversationId),
+  openFolder: (folderPath) => ipcRenderer.invoke('shell:openFolder', folderPath),
+  openExternalUrl: (url) => ipcRenderer.invoke('browser:openExternal', url),
+  pickBrowserDownloadDir: () => ipcRenderer.invoke('browser:pickDownloadDir'),
+  listBrowserCookies: () => ipcRenderer.invoke('browser:listCookies'),
+  clearBrowserDomainCookies: (domain) => ipcRenderer.invoke('browser:clearDomainCookies', domain),
+  clearBrowserAllData: () => ipcRenderer.invoke('browser:clearAllData'),
+  listWorkspaceFiles: () => ipcRenderer.invoke('workspace:listFiles'),
+  readWorkspaceFile: (relPath) => ipcRenderer.invoke('workspace:readFile', relPath),
+  getMcpStatus: () => ipcRenderer.invoke('mcp:status'),
+  reconnectMcp: () => ipcRenderer.invoke('mcp:reconnect'),
+  importLocalMcp: () => ipcRenderer.invoke('mcp:importLocal'),
+  syncPane: (descriptor, conversationId) =>
+    ipcRenderer.invoke('pane:sync', descriptor, conversationId),
+  removePane: (paneId) => ipcRenderer.invoke('pane:remove', paneId),
+  runPane: (paneId, descriptor, history, relayDepth, userMessageId, conversationId) =>
+    ipcRenderer.invoke('pane:run', paneId, descriptor, history, relayDepth, userMessageId, conversationId),
+  abortPane: (paneId) => ipcRenderer.invoke('pane:abort', paneId),
+  clearPane: (paneId) => ipcRenderer.invoke('pane:clear', paneId),
+  compactPane: (paneId, descriptor, history) =>
+    ipcRenderer.invoke('pane:compact', paneId, descriptor, history),
+  getProjectContext: () => ipcRenderer.invoke('project:context'),
+  saveProjectMemory: (content) => ipcRenderer.invoke('project:saveMemory', content),
+  appendProjectMemory: (snippet) => ipcRenderer.invoke('project:appendMemory', snippet),
+  showNotification: (opts) => ipcRenderer.invoke('notify:show', opts),
+  inspectContext: (descriptor, history) => ipcRenderer.invoke('context:inspect', descriptor, history),
+  exportMarkdown: (opts) => ipcRenderer.invoke('dialog:exportMarkdown', opts),
+  ensureTerminal: () => ipcRenderer.invoke('terminal:ensure'),
+  writeTerminal: (command) => ipcRenderer.invoke('terminal:write', command),
+  writeTerminalRaw: (data) => ipcRenderer.invoke('terminal:writeRaw', data),
+  resizeTerminal: (cols, rows) => ipcRenderer.invoke('terminal:resize', cols, rows),
+  interruptTerminal: () => ipcRenderer.invoke('terminal:interrupt'),
+  restartTerminal: () => ipcRenderer.invoke('terminal:restart'),
+  getTerminalStatus: () => ipcRenderer.invoke('terminal:status'),
+  listBackgroundProcesses: () => ipcRenderer.invoke('process:list'),
+  readBackgroundProcessOutput: (id, tailChars) =>
+    ipcRenderer.invoke('process:readOutput', id, tailChars),
+  stopBackgroundProcess: (id) => ipcRenderer.invoke('process:stop', id),
+  listUsage: () => ipcRenderer.invoke('usage:list'),
+  clearUsage: () => ipcRenderer.invoke('usage:clear'),
+  exportUsageCsv: () => ipcRenderer.invoke('usage:exportCsv'),
+  getGitStatus: () => ipcRenderer.invoke('git:status'),
+  getGitDiff: (relPath) => ipcRenderer.invoke('git:diff', relPath),
+  gitCommit: (message) => ipcRenderer.invoke('git:commit', message),
+  generateCommitMessage: () => ipcRenderer.invoke('git:generateCommitMessage'),
+  createGitWorktree: (branchName) => ipcRenderer.invoke('git:createWorktree', branchName),
+  removeGitWorktree: (worktreePath) => ipcRenderer.invoke('git:removeWorktree', worktreePath),
+  listSkills: () => ipcRenderer.invoke('skills:list'),
+  listPlugins: () => ipcRenderer.invoke('plugins:list'),
+  installMarketplacePlugin: (marketplaceId) =>
+    ipcRenderer.invoke('plugins:installMarketplace', marketplaceId),
+  mountPluginDirectory: (opts) => ipcRenderer.invoke('plugins:mountDir', opts),
+  togglePlugin: (pluginId, enabled) => ipcRenderer.invoke('plugins:toggle', pluginId, enabled),
+  uninstallPlugin: (pluginId) => ipcRenderer.invoke('plugins:uninstall', pluginId),
+  listPluginPanels: () => ipcRenderer.invoke('plugins:panels'),
+  invokePluginTool: (pluginId, toolName, args) =>
+    ipcRenderer.invoke('plugins:invokeTool', pluginId, toolName, args),
+  exportDiagnostics: () => ipcRenderer.invoke('diagnostics:export'),
+  exportPortableConfig: () => ipcRenderer.invoke('config:exportPortable'),
+  importPortableConfig: () => ipcRenderer.invoke('config:importPortable'),
+  createSkillOrCommand: (opts) => ipcRenderer.invoke('skills:create', opts),
+  pickAttachments: () => ipcRenderer.invoke('dialog:pickAttachments'),
+  listAutomations: () => ipcRenderer.invoke('automations:list'),
+  saveAutomation: (task) => ipcRenderer.invoke('automations:save', task),
+  deleteAutomation: (id) => ipcRenderer.invoke('automations:delete', id),
+  toggleAutomation: (id, status) => ipcRenderer.invoke('automations:toggle', id, status),
+  runAutomationNow: (id) => ipcRenderer.invoke('automations:runNow', id),
+  resolveApproval: (paneId, requestId, decision) =>
+    ipcRenderer.invoke('pane:approve', paneId, requestId, decision),
+  forwardToPane: (opts) => ipcRenderer.invoke('pane:forward', opts),
+  getSharedBoard: () => ipcRenderer.invoke('board:get'),
+  setSharedBoard: (content) => ipcRenderer.invoke('board:set', content),
+  listSnapshots: () => ipcRenderer.invoke('snapshots:list'),
+  undoSnapshot: (snapshotId) => ipcRenderer.invoke('snapshots:undo', snapshotId),
+  previewTurnRevert: (turnMessageIds) => ipcRenderer.invoke('snapshots:previewTurnRevert', turnMessageIds),
+  undoByTurns: (turnMessageIds) => ipcRenderer.invoke('snapshots:undoByTurns', turnMessageIds),
+  onAgentEvent: (handler) => {
+    const listener = (_event: Electron.IpcRendererEvent, payload: AgentEvent) => handler(payload);
+    ipcRenderer.on('agent:event', listener);
+    return () => ipcRenderer.removeListener('agent:event', listener);
+  }
+};
+
+contextBridge.exposeInMainWorld('halfHarness', api);

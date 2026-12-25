@@ -1,0 +1,2277 @@
+import React, { useEffect, useRef, useState } from 'react';
+import { AutomationsView } from './components/AutomationsView';
+import { ChatPane } from './components/ChatPane';
+import { CommandPalette } from './components/CommandPalette';
+import { ContextInspectorView } from './components/ContextInspectorView';
+import { CreateProjectModal } from './components/CreateProjectModal';
+import { ErrorBoundary } from './components/ErrorBoundary';
+import { EMPTY_COMPOSER_DRAFT, type ComposerDraft } from './components/FloatingComposer';
+import { ImageLightboxModal } from './components/ImageLightboxModal';
+import { OnboardingModal } from './components/OnboardingModal';
+import { PluginsView } from './components/PluginsView';
+import { RevertDialog } from './components/RevertDialog';
+import { RightDrawer, type RightDrawerTab, type TerminalChunk } from './components/RightDrawer';
+import { SettingsModal, type SettingsTab } from './components/SettingsModal';
+import { Sidebar } from './components/Sidebar';
+import { TopTitleBar, type CenterViewMode } from './components/TopTitleBar';
+import { TrajectoryView } from './components/TrajectoryView';
+import type {
+  AgentEvent,
+  ArtifactItem,
+  AutomationTask,
+  BackgroundProcessInfo,
+  ChatMessage,
+  CollabBusMessage,
+  ConversationRecord,
+  EnsembleConfig,
+  FileChangeItem,
+  FileSnapshotItem,
+  GitStatusSnapshot,
+  HarnessConfig,
+  ImageAttachment,
+  LlmMessage,
+  McpStatusItem,
+  PaneDescriptor,
+  PaneState,
+  PluginPanelDescriptor,
+  ProjectContextSnapshot,
+  SavedPaneRecord,
+  SkillsSnapshot,
+  ThemeMode,
+  WorkspaceStoreData
+} from './types';
+import { I18nProvider } from './i18n';
+import { clampEffortForProfile, inferReasoningProfile } from './utils/reasoning';
+import { matchesShortcut } from './utils/shortcuts';
+import { playNotificationChime } from './utils/sound';
+
+type CenterView = CenterViewMode;
+
+const THEME_CYCLE: ThemeMode[] = ['light', 'frosted', 'liquid', 'dark'];
+
+function toDescriptor(p: PaneState): PaneDescriptor {
+  return {
+    id: p.id,
+    handle: p.handle,
+    title: p.title,
+    endpointId: p.endpointId,
+    protocol: p.protocol,
+    model: p.model,
+    reasoningEffort: p.reasoningEffort,
+    approvalMode: p.approvalMode,
+    executionMode: p.executionMode ?? 'execute',
+    promptProfileId: p.promptProfileId,
+    role: p.role,
+    running: p.running
+  };
+}
+
+function toSavedPane(p: PaneState): SavedPaneRecord {
+  return {
+    id: p.id,
+    handle: p.handle,
+    title: p.title,
+    endpointId: p.endpointId,
+    protocol: p.protocol,
+    model: p.model,
+    reasoningEffort: p.reasoningEffort,
+    approvalMode: p.approvalMode,
+    executionMode: p.executionMode ?? 'execute',
+    promptProfileId: p.promptProfileId,
+    role: p.role,
+    messages: p.messages
+  };
+}
+
+const LEGACY_PROMPT_ID_MAP: Record<string, string> = {
+  'claude-engineer': 'engineering',
+  'architect-reviewer': 'code-review',
+  'minimal-raw': 'minimal'
+};
+
+function normalizePromptProfileId(id: string | undefined, cfg: HarnessConfig): string {
+  const mapped = id ? LEGACY_PROMPT_ID_MAP[id] ?? id : '';
+  if (mapped && cfg.promptProfiles.some((p) => p.id === mapped)) return mapped;
+  return cfg.activePromptProfileId || cfg.promptProfiles[0]?.id || 'engineering';
+}
+
+function fromSavedPane(s: SavedPaneRecord, cfg: HarnessConfig): PaneState {
+  return {
+    ...s,
+    endpointId: s.endpointId ?? cfg.defaultEndpointId,
+    protocol: s.protocol ?? 'openai-responses',
+    reasoningEffort: s.reasoningEffort ?? cfg.defaultReasoningEffort,
+    executionMode: s.executionMode ?? 'execute',
+    promptProfileId: normalizePromptProfileId(s.promptProfileId, cfg),
+    running: false,
+    focus: null,
+    pendingApproval: null,
+    hasPausedInbox: false,
+    queuedPrompts: [],
+    plan: null
+  };
+}
+
+function createInitialPane(cfg: HarnessConfig): PaneState {
+  const defaultEp =
+    cfg.endpoints.find((e) => e.id === cfg.defaultEndpointId && e.enabled) ??
+    cfg.endpoints.find((e) => e.enabled && e.models.some((m) => m.enabled)) ??
+    null;
+  const firstModel =
+    (defaultEp?.models.some((m) => m.enabled && m.id === cfg.defaultModel)
+      ? cfg.defaultModel
+      : defaultEp?.models.find((m) => m.enabled)?.id) ?? '';
+  const profile = firstModel
+    ? defaultEp?.models.find((m) => m.id === firstModel)?.reasoningProfile ??
+      inferReasoningProfile(firstModel, defaultEp?.protocol ?? 'openai-responses')
+    : 'none';
+
+  return {
+    id: `pane-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+    handle: 'lead',
+    title: 'Primary',
+    endpointId: defaultEp?.id ?? null,
+    protocol: defaultEp?.protocol ?? 'openai-responses',
+    model: firstModel,
+    reasoningEffort: clampEffortForProfile(cfg.defaultReasoningEffort, profile),
+    approvalMode: cfg.approvalMode,
+    executionMode: 'execute',
+    promptProfileId: normalizePromptProfileId(cfg.activePromptProfileId, cfg),
+    role: 'standard',
+    running: false,
+    messages: [],
+    focus: null,
+    pendingApproval: null,
+    hasPausedInbox: false,
+    queuedPrompts: [],
+    plan: null
+  };
+}
+
+export const App: React.FC = () => {
+  const [config, setConfig] = useState<HarnessConfig | null>(null);
+  const [store, setStore] = useState<WorkspaceStoreData | null>(null);
+  const [activeConvId, setActiveConvId] = useState<string | null>(null);
+  const [panes, setPanes] = useState<PaneState[]>([]);
+  const [centerView, setCenterView] = useState<CenterView>('chat');
+  const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [rightDrawerOpen, setRightDrawerOpen] = useState(false);
+  const [rightTab, setRightTab] = useState<RightDrawerTab>('review');
+  const [focusedFile, setFocusedFile] = useState<FileChangeItem | null>(null);
+
+  const [workspaceFiles, setWorkspaceFiles] = useState<string[]>([]);
+  const [projectContext, setProjectContext] = useState<ProjectContextSnapshot>({
+    rules: [],
+    memoryContent: '',
+    memoryPath: ''
+  });
+  const [gitStatus, setGitStatus] = useState<GitStatusSnapshot>({
+    isRepo: false,
+    branch: '',
+    files: [],
+    worktrees: []
+  });
+  const [skillsSnapshot, setSkillsSnapshot] = useState<SkillsSnapshot>({
+    skills: [],
+    commands: []
+  });
+  const [automations, setAutomations] = useState<AutomationTask[]>([]);
+  const [pluginsInstalledCount, setPluginsInstalledCount] = useState(0);
+  const [terminalLogs, setTerminalLogs] = useState<TerminalChunk[]>([]);
+  const [terminalStatus, setTerminalStatus] = useState<{
+    running: boolean;
+    cwd: string;
+    mode?: 'pty' | 'pipe';
+  }>({
+    running: false,
+    cwd: ''
+  });
+  const [backgroundProcesses, setBackgroundProcesses] = useState<BackgroundProcessInfo[]>([]);
+  const [pluginPanels, setPluginPanels] = useState<PluginPanelDescriptor[]>([]);
+  const [activePluginPanelId, setActivePluginPanelId] = useState<string | null>(null);
+  const [browserUrl, setBrowserUrl] = useState('');
+  const termChunkIdRef = useRef(1);
+  const [artifacts, setArtifacts] = useState<ArtifactItem[]>([]);
+  const [mcpStatus, setMcpStatus] = useState<McpStatusItem[]>([]);
+  const [busMessages, setBusMessages] = useState<CollabBusMessage[]>([]);
+  const [sharedBoard, setSharedBoard] = useState('');
+  const [snapshots, setSnapshots] = useState<FileSnapshotItem[]>([]);
+  const [toast, setToast] = useState<string | null>(null);
+  const [settingsModal, setSettingsModal] = useState<{ open: boolean; tab: SettingsTab }>({
+    open: false,
+    tab: 'general'
+  });
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const [manualOnboardingOpen, setManualOnboardingOpen] = useState(false);
+  const [revertTarget, setRevertTarget] = useState<{ paneId: string; message: ChatMessage } | null>(
+    null
+  );
+  const [revertPreview, setRevertPreview] = useState<{
+    hasCheckpoint: boolean;
+    files: Array<{ relPath: string; status: 'modified' | 'added' | 'deleted' }>;
+  } | null>(null);
+  const [revertPreviewLoading, setRevertPreviewLoading] = useState(false);
+  const [paneDrafts, setPaneDrafts] = useState<Record<string, { text: string; nonce: number }>>({});
+  const [composerDrafts, setComposerDrafts] = useState<Record<string, ComposerDraft>>({});
+  const [draftProjectId, setDraftProjectId] = useState<string | null>(null);
+  const [createProjectModal, setCreateProjectModal] = useState<{
+    open: boolean;
+    bindCurrent: boolean;
+  }>({ open: false, bindCurrent: false });
+  const [lightboxState, setLightboxState] = useState<{
+    images: ImageAttachment[];
+    index: number;
+  } | null>(null);
+  const [navStack, setNavStack] = useState<string[]>([]);
+  const [navIndex, setNavIndex] = useState(-1);
+  const [runningConvIds, setRunningConvIds] = useState<Set<string>>(() => new Set());
+  const [approvalConvIds, setApprovalConvIds] = useState<Set<string>>(() => new Set());
+
+  const panesRef = useRef<PaneState[]>([]);
+  panesRef.current = panes;
+  const livePanesByConvRef = useRef<Map<string, PaneState[]>>(new Map());
+  const configRef = useRef<HarnessConfig | null>(null);
+  configRef.current = config;
+  const activeConvIdRef = useRef<string | null>(null);
+  activeConvIdRef.current = activeConvId;
+  const draftProjectIdRef = useRef<string | null>(null);
+  draftProjectIdRef.current = draftProjectId;
+  const draftPanesRef = useRef<PaneState[] | null>(null);
+  const composerDraftsRef = useRef<Record<string, ComposerDraft>>({});
+  composerDraftsRef.current = composerDrafts;
+  const storeRef = useRef<WorkspaceStoreData | null>(null);
+  storeRef.current = store;
+  const sharedBoardRef = useRef<string>('');
+  sharedBoardRef.current = sharedBoard;
+  const navStackRef = useRef<string[]>([]);
+  navStackRef.current = navStack;
+  const navIndexRef = useRef<number>(-1);
+  navIndexRef.current = navIndex;
+
+  const getDraftKey = (convId: string | null, pane: PaneState): string =>
+    convId ? `${convId}:${pane.id}` : `draft:${pane.handle}`;
+
+  const updateComposerDraft = (
+    key: string,
+    updater: (prev: ComposerDraft) => ComposerDraft
+  ) => {
+    setComposerDrafts((prev) => {
+      const cur = prev[key] ?? EMPTY_COMPOSER_DRAFT;
+      const next = updater(cur);
+      return { ...prev, [key]: next };
+    });
+  };
+
+  const showToast = (msg: string) => {
+    setToast(msg);
+    setTimeout(() => setToast((cur) => (cur === msg ? null : cur)), 3000);
+  };
+
+  const refreshWorkspaceMeta = async () => {
+    const [files, projCtx, git, sk] = await Promise.all([
+      window.halfHarness.listWorkspaceFiles(),
+      window.halfHarness.getProjectContext(),
+      window.halfHarness.getGitStatus(),
+      window.halfHarness.listSkills()
+    ]);
+    setWorkspaceFiles(files);
+    setProjectContext(projCtx);
+    setGitStatus(git);
+    setSkillsSnapshot(sk);
+  };
+
+  useEffect(() => {
+    if (!config) return;
+    const root = document.documentElement;
+    root.setAttribute('data-theme', config.theme);
+    root.setAttribute('data-contrast', config.highContrast ? 'high' : 'default');
+    root.style.setProperty('--hh-font-size', `${config.fontSize || 14}px`);
+    root.style.setProperty('--hh-font-weight', String(config.fontWeight || 400));
+
+    if (config.fontFamily === 'mono') {
+      root.style.setProperty(
+        '--hh-font-sans',
+        '"SF Mono", "JetBrains Mono", "Cascadia Code", Consolas, "PingFang SC", monospace'
+      );
+    } else if (config.fontFamily === 'system') {
+      root.style.setProperty(
+        '--hh-font-sans',
+        'system-ui, "Segoe UI", "PingFang SC", "Microsoft YaHei UI", sans-serif'
+      );
+    } else if (config.fontFamily === 'custom' && config.customFontFamily?.trim()) {
+      root.style.setProperty(
+        '--hh-font-sans',
+        `"${config.customFontFamily.trim()}", "MiSans VF", "PingFang SC", sans-serif`
+      );
+    } else if (config.fontFamily === 'inter') {
+      root.style.setProperty(
+        '--hh-font-sans',
+        '"Inter", "MiSans VF", "PingFang SC", "Microsoft YaHei UI", sans-serif'
+      );
+    } else {
+      root.style.setProperty(
+        '--hh-font-sans',
+        '"MiSans VF", "MiSans", "Inter", "Segoe UI", "PingFang SC", "Microsoft YaHei UI", sans-serif'
+      );
+    }
+
+    if (/^#[0-9a-fA-F]{6}$/.test(config.accentColor || '')) {
+      const hex = config.accentColor;
+      const r = parseInt(hex.slice(1, 3), 16);
+      const g = parseInt(hex.slice(3, 5), 16);
+      const b = parseInt(hex.slice(5, 7), 16);
+      root.style.setProperty('--hh-accent', hex);
+      root.style.setProperty('--hh-accent-soft', `rgba(${r}, ${g}, ${b}, 0.13)`);
+    } else {
+      root.style.removeProperty('--hh-accent');
+      root.style.removeProperty('--hh-accent-soft');
+    }
+  }, [
+    config?.theme,
+    config?.highContrast,
+    config?.fontSize,
+    config?.fontWeight,
+    config?.fontFamily,
+    config?.customFontFamily,
+    config?.accentColor
+  ]);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const cfg = configRef.current;
+      if (!cfg) return;
+      const sc = cfg.shortcuts;
+      if (matchesShortcut(e, sc.search)) {
+        e.preventDefault();
+        setPaletteOpen((v) => !v);
+      } else if (matchesShortcut(e, sc.settings)) {
+        e.preventDefault();
+        setSettingsModal({ open: true, tab: 'general' });
+      } else if (matchesShortcut(e, sc.newChat)) {
+        e.preventDefault();
+        void startNewConversation(storeRef.current?.activeProjectId ?? null);
+      } else if (matchesShortcut(e, sc.toggleSidebar)) {
+        e.preventDefault();
+        setSidebarOpen((v) => !v);
+      } else if (matchesShortcut(e, sc.toggleTerminal)) {
+        e.preventDefault();
+        setRightDrawerOpen((open) => {
+          if (open && rightTab === 'terminal') return false;
+          setRightTab('terminal');
+          return true;
+        });
+      } else if (matchesShortcut(e, sc.navBack)) {
+        e.preventDefault();
+        void navigateHistory(-1);
+      } else if (matchesShortcut(e, sc.navForward)) {
+        e.preventDefault();
+        void navigateHistory(1);
+      } else if (matchesShortcut(e, sc.prevConv) || matchesShortcut(e, sc.nextConv)) {
+        const list = storeRef.current?.conversations ?? [];
+        if (list.length < 2) return;
+        e.preventDefault();
+        const curIdx = list.findIndex((c) => c.id === activeConvIdRef.current);
+        const dir = matchesShortcut(e, sc.prevConv) ? -1 : 1;
+        const nextIdx = (curIdx + dir + list.length) % list.length;
+        void loadConversationIntoView(list[nextIdx], cfg);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [rightTab]);
+
+  const syncLiveStatusIndicators = () => {
+    const running = new Set<string>();
+    const awaitingApproval = new Set<string>();
+    for (const [cid, list] of livePanesByConvRef.current.entries()) {
+      if (list.some((p) => p.running)) running.add(cid);
+      if (list.some((p) => Boolean(p.pendingApproval))) awaitingApproval.add(cid);
+    }
+    setRunningConvIds(running);
+    setApprovalConvIds(awaitingApproval);
+  };
+
+  const persistConversationById = async (
+    convId: string,
+    nextPanes: PaneState[],
+    opts?: { boardOverride?: string; keepActive?: boolean }
+  ) => {
+    const st = storeRef.current;
+    if (!st || !convId) return;
+    const existing = st.conversations.find((c) => c.id === convId);
+    const projectId = existing ? existing.projectId : st.activeProjectId;
+
+    const firstUserMsg = nextPanes[0]?.messages.find((m) => m.role === 'user')?.content;
+    const isDefaultTitle = !existing?.title || existing.title === '新对话';
+    const derivedTitle =
+      isDefaultTitle && firstUserMsg && firstUserMsg.trim().length > 0
+        ? firstUserMsg.trim().replace(/\s+/g, ' ').slice(0, 36)
+        : existing?.title || '新对话';
+
+    const conv: ConversationRecord = {
+      id: convId,
+      projectId,
+      title: derivedTitle,
+      pinned: existing?.pinned,
+      archived: existing?.archived,
+      createdAt: existing?.createdAt ?? Date.now(),
+      updatedAt: Date.now(),
+      sharedBoard:
+        opts?.boardOverride ??
+        (convId === activeConvIdRef.current
+          ? sharedBoardRef.current
+          : existing?.sharedBoard ?? ''),
+      panes: nextPanes.map(toSavedPane)
+    };
+    const updatedStore = await window.halfHarness.saveConversation(conv, {
+      keepActive: opts?.keepActive
+    });
+    setStore(updatedStore);
+    storeRef.current = updatedStore;
+  };
+
+  const persistCurrentConversation = async (nextPanes: PaneState[], boardOverride?: string) => {
+    const convId = activeConvIdRef.current;
+    if (!convId) return;
+    livePanesByConvRef.current.set(convId, nextPanes);
+    await persistConversationById(convId, nextPanes, { boardOverride });
+  };
+
+  const updateConvPanes = (
+    targetConvId: string | null | undefined,
+    updater: (prev: PaneState[]) => PaneState[],
+    opts?: { persist?: boolean }
+  ): PaneState[] => {
+    const cid = targetConvId ?? activeConvIdRef.current;
+    const isActive = cid === activeConvIdRef.current;
+    if (isActive) {
+      const next = updater(panesRef.current);
+      panesRef.current = next;
+      if (cid) livePanesByConvRef.current.set(cid, next);
+      setPanes(next);
+      if (opts?.persist && cid) {
+        void persistConversationById(cid, next);
+      }
+      syncLiveStatusIndicators();
+      return next;
+    }
+    if (!cid) return [];
+    const cur = livePanesByConvRef.current.get(cid);
+    if (!cur) return [];
+    const next = updater(cur);
+    livePanesByConvRef.current.set(cid, next);
+    if (opts?.persist) {
+      void persistConversationById(cid, next, { keepActive: true });
+    }
+    syncLiveStatusIndicators();
+    return next;
+  };
+
+  const loadConversationIntoView = async (
+    conv: ConversationRecord,
+    cfg: HarnessConfig,
+    opts?: { skipNavPush?: boolean }
+  ) => {
+    // Save current view's live panes (including any running background agents) WITHOUT aborting them!
+    if (activeConvIdRef.current === null && panesRef.current.length > 0) {
+      draftPanesRef.current = panesRef.current;
+    } else if (activeConvIdRef.current && panesRef.current.length > 0) {
+      livePanesByConvRef.current.set(activeConvIdRef.current, panesRef.current);
+    }
+
+    const existingLive = livePanesByConvRef.current.get(conv.id);
+    let hydrated: PaneState[];
+    if (existingLive && existingLive.length > 0) {
+      hydrated = existingLive;
+    } else {
+      let seenOrch = false;
+      hydrated = (
+        conv.panes.length > 0
+          ? conv.panes.map((s) => fromSavedPane(s, cfg))
+          : [createInitialPane(cfg)]
+      ).map((p) => {
+        if (p.role === 'orchestrator') {
+          if (seenOrch) return { ...p, role: 'standard' as const };
+          seenOrch = true;
+        }
+        return p;
+      });
+      livePanesByConvRef.current.set(conv.id, hydrated);
+    }
+
+    setActiveConvId(conv.id);
+    activeConvIdRef.current = conv.id;
+    if (!opts?.skipNavPush) {
+      const curStack = navStackRef.current.slice(0, navIndexRef.current + 1);
+      if (curStack[curStack.length - 1] !== conv.id) {
+        const nextStack = [...curStack, conv.id].slice(-40);
+        setNavStack(nextStack);
+        setNavIndex(nextStack.length - 1);
+      }
+    }
+    panesRef.current = hydrated;
+    setPanes(hydrated);
+    setSharedBoard(conv.sharedBoard || '');
+    await window.halfHarness.setSharedBoard(conv.sharedBoard || '');
+    for (const p of hydrated) {
+      await window.halfHarness.syncPane(toDescriptor(p), conv.id);
+    }
+    setCenterView(hydrated.length > 1 ? 'ensemble' : 'chat');
+    const updatedStore = await window.halfHarness.setActive(conv.projectId, conv.id);
+    setStore(updatedStore);
+    storeRef.current = updatedStore;
+    const updatedCfg = await window.halfHarness.getConfig();
+    setConfig(updatedCfg);
+    syncLiveStatusIndicators();
+    await refreshWorkspaceMeta();
+  };
+
+  const navigateHistory = async (delta: -1 | 1) => {
+    const cfg = configRef.current;
+    const st = storeRef.current;
+    if (!cfg || !st) return;
+    const nextIdx = navIndexRef.current + delta;
+    if (nextIdx < 0 || nextIdx >= navStackRef.current.length) return;
+    const targetId = navStackRef.current[nextIdx];
+    const conv = st.conversations.find((c) => c.id === targetId);
+    if (!conv) return;
+    setNavIndex(nextIdx);
+    await loadConversationIntoView(conv, cfg, { skipNavPush: true });
+  };
+
+  /**
+   * Enters the singleton Draft New-Chat view without creating an empty row in the sidebar.
+   * Preserves any unsent draft text/images/config if the user switched away and came back.
+   */
+  const startNewConversation = async (
+    projectIdOverride?: string | null,
+    cfgOverride?: HarnessConfig,
+    opts?: { explicitProject?: boolean }
+  ) => {
+    const cfg = cfgOverride ?? configRef.current ?? config;
+    const st = storeRef.current;
+    if (!cfg || !st) return;
+
+    const existingLeadDraft = composerDraftsRef.current['draft:lead'];
+    const hasUnsentDraft = Boolean(
+      existingLeadDraft &&
+        (existingLeadDraft.text.trim() ||
+          existingLeadDraft.images.length > 0 ||
+          existingLeadDraft.attachedFiles.length > 0)
+    );
+
+    const targetProjectId = opts?.explicitProject
+      ? projectIdOverride ?? null
+      : hasUnsentDraft && draftPanesRef.current
+        ? draftProjectIdRef.current
+        : projectIdOverride !== undefined
+          ? projectIdOverride
+          : st.activeProjectId;
+
+    // Preserve current conversation's running panes in background instead of aborting them!
+    if (activeConvIdRef.current && panesRef.current.length > 0) {
+      livePanesByConvRef.current.set(activeConvIdRef.current, panesRef.current);
+    }
+
+    const nextPanes =
+      draftPanesRef.current && draftPanesRef.current.length > 0
+        ? draftPanesRef.current
+        : [createInitialPane(cfg)];
+
+    draftPanesRef.current = nextPanes;
+    setDraftProjectId(targetProjectId);
+    draftProjectIdRef.current = targetProjectId;
+    setActiveConvId(null);
+    activeConvIdRef.current = null;
+    panesRef.current = nextPanes;
+    setPanes(nextPanes);
+    setSharedBoard('');
+    setBusMessages([]);
+    setArtifacts([]);
+    setFocusedFile(null);
+
+    const updatedStore = await window.halfHarness.setActive(targetProjectId, null);
+    setStore(updatedStore);
+    storeRef.current = updatedStore;
+    const updatedCfg = await window.halfHarness.getConfig();
+    setConfig(updatedCfg);
+    await window.halfHarness.setSharedBoard('');
+    for (const p of nextPanes) {
+      await window.halfHarness.syncPane(toDescriptor(p), null);
+    }
+    setCenterView(nextPanes.length > 1 ? 'ensemble' : 'chat');
+    syncLiveStatusIndicators();
+    await refreshWorkspaceMeta();
+  };
+
+  useEffect(() => {
+    void (async () => {
+      const [cfg, st, status, snaps, autoList, pluginList, panelsRes] = await Promise.all([
+        window.halfHarness.getConfig(),
+        window.halfHarness.getStore(),
+        window.halfHarness.getMcpStatus(),
+        window.halfHarness.listSnapshots(),
+        window.halfHarness.listAutomations(),
+        window.halfHarness.listPlugins().catch(() => ({ installed: [], marketplace: [], external: [] })),
+        window.halfHarness.listPluginPanels().catch(() => [])
+      ]);
+      setConfig(cfg);
+      setStore(st);
+      storeRef.current = st;
+      setMcpStatus(status);
+      setPluginPanels(panelsRes);
+      setSnapshots(snaps);
+      setAutomations(autoList);
+      setPluginsInstalledCount(pluginList.installed.filter((p) => p.enabled).length);
+
+      const activeConv =
+        st.conversations.find((c) => c.id === st.activeConversationId) ?? st.conversations[0];
+      if (activeConv) {
+        await loadConversationIntoView(activeConv, cfg);
+      } else {
+        await startNewConversation(st.activeProjectId, cfg);
+      }
+    })();
+  }, []);
+
+  useEffect(() => {
+    const off = window.halfHarness.onAgentEvent((ev: AgentEvent) => {
+      switch (ev.type) {
+        case 'run_start':
+          updateConvPanes(ev.conversationId, (prev) =>
+            prev.map((p) =>
+              p.id === ev.paneId
+                ? {
+                    ...p,
+                    running: true,
+                    hasPausedInbox: false,
+                    messages: [
+                      ...p.messages,
+                      {
+                        id: ev.messageId,
+                        role: 'assistant',
+                        content: '',
+                        toolCalls: [],
+                        createdAt: Date.now(),
+                        endpointId: ev.endpointId,
+                        protocol: ev.protocol,
+                        model: ev.model,
+                        reasoningEffort: ev.reasoningEffort
+                      }
+                    ]
+                  }
+                : p
+            )
+          );
+          break;
+
+        case 'focus':
+          updateConvPanes(ev.conversationId, (prev) =>
+            prev.map((p) => (p.id === ev.paneId ? { ...p, focus: ev.focus } : p))
+          );
+          break;
+
+        case 'reasoning_delta':
+          updateConvPanes(ev.conversationId, (prev) =>
+            prev.map((p) =>
+              p.id === ev.paneId
+                ? {
+                    ...p,
+                    messages: p.messages.map((m) =>
+                      m.id === ev.messageId
+                        ? { ...m, reasoning: (m.reasoning ?? '') + ev.delta }
+                        : m
+                    )
+                  }
+                : p
+            )
+          );
+          break;
+
+        case 'compacted':
+          updateConvPanes(
+            ev.conversationId,
+            (prev) =>
+              prev.map((p) => {
+                if (p.id !== ev.paneId) return p;
+                const keepTail = Math.min(4, Math.max(1, p.messages.length - ev.compactedCount));
+                const tail = p.messages.slice(-keepTail);
+                const summaryMsg: ChatMessage = {
+                  id: `compact-${Date.now()}`,
+                  role: 'assistant',
+                  content: ev.summaryText,
+                  isCompactionSummary: true,
+                  createdAt: Date.now()
+                };
+                return { ...p, messages: [summaryMsg, ...tail] };
+              }),
+            { persist: true }
+          );
+          showToast(
+            `已压缩 ${ev.compactedCount} 条早期消息（约 ${ev.estimatedBefore.toLocaleString()} → ${ev.estimatedAfter.toLocaleString()} tok）`
+          );
+          break;
+
+        case 'terminal_data':
+          setTerminalLogs((prev) => {
+            const next = [
+              ...prev,
+              { id: termChunkIdRef.current++, text: ev.data, stream: ev.stream }
+            ];
+            return next.length > 600 ? next.slice(-600) : next;
+          });
+          break;
+
+        case 'terminal_status':
+          setTerminalStatus({ running: ev.running, cwd: ev.cwd, mode: ev.mode });
+          break;
+
+        case 'processes_updated':
+          setBackgroundProcesses(ev.processes);
+          break;
+
+        case 'plugins_updated':
+          setPluginPanels(ev.panels);
+          if (ev.panels.length > 0) {
+            setActivePluginPanelId((cur) =>
+              cur && ev.panels.some((p) => p.id === cur) ? cur : ev.panels[ev.panels.length - 1].id
+            );
+          }
+          break;
+
+        case 'plan_updated':
+          updateConvPanes(ev.conversationId, (prev) =>
+            prev.map((p) =>
+              p.id === ev.paneId ? { ...p, plan: { title: ev.title, steps: ev.steps } } : p
+            )
+          );
+          break;
+
+        case 'automations_updated':
+          setAutomations(ev.tasks);
+          break;
+
+        case 'automation_triggered':
+          setStore(ev.store);
+          storeRef.current = ev.store;
+          showToast('自动化任务已执行完成并生成结果对话');
+          break;
+
+        case 'project_auto_bound':
+          setStore(ev.store);
+          storeRef.current = ev.store;
+          setConfig((prev) => (prev ? { ...prev, workspaceDir: ev.workspaceDir } : prev));
+          setDraftProjectId(ev.project.id);
+          draftProjectIdRef.current = ev.project.id;
+          void refreshWorkspaceMeta();
+          showToast(`已自动在默认目录新建项目「${ev.project.name}」并关联当前对话`);
+          break;
+
+        case 'focus_conversation': {
+          const targetConv = storeRef.current?.conversations.find(
+            (c) => c.id === ev.conversationId
+          );
+          if (targetConv && configRef.current) {
+            void loadConversationIntoView(targetConv, configRef.current);
+          }
+          break;
+        }
+
+        case 'browser_open_url':
+          setBrowserUrl(ev.url);
+          setRightTab('browser');
+          setRightDrawerOpen(true);
+          break;
+
+        case 'text_delta':
+          updateConvPanes(ev.conversationId, (prev) =>
+            prev.map((p) =>
+              p.id === ev.paneId
+                ? {
+                    ...p,
+                    messages: p.messages.map((m) =>
+                      m.id === ev.messageId ? { ...m, content: m.content + ev.delta } : m
+                    )
+                  }
+                : p
+            )
+          );
+          break;
+
+        case 'tool_start':
+          updateConvPanes(ev.conversationId, (prev) =>
+            prev.map((p) =>
+              p.id === ev.paneId
+                ? {
+                    ...p,
+                    messages: p.messages.map((m) =>
+                      m.id === ev.messageId
+                        ? { ...m, toolCalls: [...(m.toolCalls ?? []), ev.toolCall] }
+                        : m
+                    )
+                  }
+                : p
+            )
+          );
+          break;
+
+        case 'tool_update':
+          updateConvPanes(ev.conversationId, (prev) =>
+            prev.map((p) =>
+              p.id === ev.paneId
+                ? {
+                    ...p,
+                    messages: p.messages.map((m) =>
+                      m.id === ev.messageId
+                        ? {
+                            ...m,
+                            toolCalls: (m.toolCalls ?? []).map((t) =>
+                              t.id === ev.toolCall.id ? ev.toolCall : t
+                            )
+                          }
+                        : m
+                    )
+                  }
+                : p
+            )
+          );
+          break;
+
+        case 'approval_request': {
+          const targetCid = ev.conversationId ?? activeConvIdRef.current;
+          updateConvPanes(targetCid, (prev) =>
+            prev.map((p) => (p.id === ev.paneId ? { ...p, pendingApproval: ev.request } : p))
+          );
+          if (configRef.current?.notifications.soundEnabled) {
+            playNotificationChime(configRef.current.notifications.volume, 'alert');
+          }
+          const st = storeRef.current;
+          const curConv = st?.conversations.find((c) => c.id === targetCid);
+          const curProj = st?.projects.find((p) => p.id === (curConv?.projectId ?? draftProjectIdRef.current));
+          const scopeName = curProj?.name || curConv?.title || '当前会话';
+          const req = ev.request;
+          const actionLabel =
+            req.toolName === 'run_command'
+              ? '运行终端命令'
+              : req.toolName === 'edit_file'
+                ? '修改文件'
+                : req.toolName === 'write_file'
+                  ? '写入文件'
+                  : req.toolName === 'delete_file'
+                    ? '删除文件'
+                    : req.toolName.startsWith('mcp_')
+                      ? '调用 MCP 工具'
+                      : `执行工具 (${req.toolName})`;
+          let humanBody = `「${scopeName}」请求${actionLabel}，点击返回查看详情。`;
+          if (req.toolName === 'run_command') {
+            if (req.matchedDenyRule) {
+              humanBody = `「${scopeName}」请求执行终端命令（触发安全规则：${req.matchedDenyRule.trim()}），点击返回查看详情并审批。`;
+            } else {
+              const rawCmd = String(req.args?.command ?? '').trim();
+              const shortCmd = rawCmd.split(/[\r\n;]+/)[0].slice(0, 36);
+              humanBody = `「${scopeName}」请求执行命令${shortCmd ? `（${shortCmd}${rawCmd.length > 36 ? '…' : ''}）` : ''}，点击返回审批。`;
+            }
+          } else if (req.filePath) {
+            const base = req.filePath.split(/[\\/]/).pop() || req.filePath;
+            humanBody = `「${scopeName}」请求改动 ${base}，点击查看差异并决定是否允许。`;
+          }
+          if (targetCid && targetCid !== activeConvIdRef.current) {
+            showToast(`后台会话「${curConv?.title || scopeName}」等待执行审批`);
+          }
+          void window.halfHarness.showNotification({
+            title: `等待审批 · ${actionLabel}`,
+            body: humanBody,
+            conversationId: targetCid
+          });
+          break;
+        }
+
+        case 'approval_resolved':
+          updateConvPanes(ev.conversationId, (prev) =>
+            prev.map((p) =>
+              p.id === ev.paneId && p.pendingApproval?.requestId === ev.requestId
+                ? { ...p, pendingApproval: null }
+                : p
+            )
+          );
+          break;
+
+        case 'artifact':
+          setArtifacts((prev) => [
+            ...prev,
+            {
+              id: `art-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+              paneId: ev.paneId,
+              title: ev.title,
+              kind: ev.kind,
+              content: ev.content,
+              filePath: ev.filePath,
+              createdAt: Date.now()
+            }
+          ]);
+          break;
+
+        case 'bus_message':
+          setBusMessages((prev) => [...prev, ev.message]);
+          break;
+
+        case 'board_updated':
+          setSharedBoard(ev.content);
+          void persistCurrentConversation(panesRef.current, ev.content);
+          break;
+
+        case 'snapshots_updated':
+          setSnapshots(ev.snapshots);
+          break;
+
+        case 'pane_spawned':
+          updateConvPanes(
+            ev.conversationId,
+            (prev) => {
+              if (prev.some((p) => p.id === ev.pane.id)) return prev;
+              return [
+                ...prev,
+                {
+                  ...ev.pane,
+                  messages: ev.initialMessage ? [ev.initialMessage] : [],
+                  focus: null,
+                  pendingApproval: null,
+                  hasPausedInbox: false,
+                  queuedPrompts: []
+                }
+              ];
+            },
+            { persist: true }
+          );
+          if ((ev.conversationId ?? activeConvIdRef.current) === activeConvIdRef.current) {
+            setCenterView('ensemble');
+          }
+          showToast(`编排器已创建执行席位 @${ev.pane.handle}`);
+          break;
+
+        case 'pane_incoming':
+          updateConvPanes(
+            ev.conversationId,
+            (prev) =>
+              prev.map((p) =>
+                p.id === ev.paneId
+                  ? {
+                      ...p,
+                      messages: [...p.messages, ev.message],
+                      hasPausedInbox: !ev.autoRun
+                    }
+                  : p
+              ),
+            { persist: true }
+          );
+          break;
+
+        case 'run_end': {
+          const targetCid = ev.conversationId ?? activeConvIdRef.current;
+          const isBackground = Boolean(targetCid && targetCid !== activeConvIdRef.current);
+          let queuedNext: string | null = null;
+          updateConvPanes(
+            targetCid,
+            (prev) =>
+              prev.map((p) => {
+                if (p.id !== ev.paneId) return p;
+                if (!ev.error && !ev.aborted && !isBackground && p.queuedPrompts.length > 0) {
+                  queuedNext = p.queuedPrompts[0];
+                }
+                return {
+                  ...p,
+                  running: false,
+                  focus: null,
+                  pendingApproval: null,
+                  queuedPrompts: queuedNext ? p.queuedPrompts.slice(1) : p.queuedPrompts,
+                  messages: p.messages.map((m) =>
+                    m.id === ev.messageId
+                      ? {
+                          ...m,
+                          usage: ev.usage ?? m.usage,
+                          reasoningDurationMs: ev.reasoningDurationMs ?? m.reasoningDurationMs,
+                          changedFiles:
+                            ev.changedFiles && ev.changedFiles.length > 0
+                              ? ev.changedFiles
+                              : m.changedFiles,
+                          error: ev.error ?? m.error
+                        }
+                      : m
+                  )
+                };
+              }),
+            { persist: true }
+          );
+
+          if (queuedNext) {
+            const promptToRun = queuedNext;
+            setTimeout(() => void handleSend(ev.paneId, promptToRun), 50);
+          } else if (!ev.aborted) {
+            if (configRef.current?.notifications.soundEnabled) {
+              playNotificationChime(
+                configRef.current.notifications.volume,
+                ev.error ? 'alert' : 'done'
+              );
+            }
+            const targetTitle =
+              storeRef.current?.conversations.find((c) => c.id === targetCid)?.title || '当前会话';
+            const secs = ev.usage ? Math.max(1, Math.round(ev.usage.durationMs / 1000)) : null;
+            if (isBackground) {
+              showToast(
+                ev.error
+                  ? `后台会话「${targetTitle}」执行出错`
+                  : `后台会话「${targetTitle}」已完成`
+              );
+            }
+            void window.halfHarness.showNotification({
+              title: ev.error ? '执行遇到问题' : '任务已完成',
+              body: ev.error
+                ? `「${targetTitle}」执行中断，点击返回查看错误信息。`
+                : `「${targetTitle}」已回复完毕${ev.usage ? `（${ev.usage.steps} 步 · ${secs}s）` : ''}。`,
+              conversationId: targetCid
+            });
+          }
+          if (ev.changedFiles && ev.changedFiles.length > 0) {
+            void window.halfHarness.getGitStatus().then(setGitStatus).catch(() => undefined);
+          }
+          break;
+        }
+      }
+    });
+    return off;
+  }, []);
+
+  const updatePartialConfig = async (patch: Partial<HarnessConfig>) => {
+    const next = await window.halfHarness.updateConfig(patch);
+    setConfig(next);
+
+    // Automatically bind first valid enabled model if active pane has none or its endpoint changed protocol
+    setPanes((prev) =>
+      prev.map((p) => {
+        const matchedEp = next.endpoints.find((e) => e.id === p.endpointId && e.enabled);
+        if (matchedEp && matchedEp.models.some((m) => m.enabled && m.id === p.model)) {
+          return { ...p, protocol: matchedEp.protocol };
+        }
+        const fallbackEp =
+          next.endpoints.find((e) => e.id === next.defaultEndpointId && e.enabled) ??
+          next.endpoints.find((e) => e.enabled && e.models.some((m) => m.enabled));
+        if (!fallbackEp) return p;
+        const fallbackModel =
+          (fallbackEp.models.some((m) => m.enabled && m.id === next.defaultModel)
+            ? next.defaultModel
+            : fallbackEp.models.find((m) => m.enabled)?.id) ?? '';
+        const profile = fallbackModel
+          ? fallbackEp.models.find((m) => m.id === fallbackModel)?.reasoningProfile ??
+            inferReasoningProfile(fallbackModel, fallbackEp.protocol)
+          : 'none';
+        return {
+          ...p,
+          endpointId: fallbackEp.id,
+          protocol: fallbackEp.protocol,
+          model: fallbackModel,
+          reasoningEffort: clampEffortForProfile(p.reasoningEffort, profile)
+        };
+      })
+    );
+
+    if (patch.activePromptProfileId && panesRef.current.length === 1) {
+      handleUpdatePane(panesRef.current[0].id, { promptProfileId: patch.activePromptProfileId });
+    }
+
+    const status = await window.halfHarness.getMcpStatus();
+    setMcpStatus(status);
+  };
+
+  const handleUpdatePane = (paneId: string, patch: Partial<PaneState>) => {
+    setPanes((prev) => {
+      const next = prev.map((p) => {
+        if (p.id !== paneId) return p;
+        const updated = { ...p, ...patch };
+        void window.halfHarness.syncPane(toDescriptor(updated));
+        return updated;
+      });
+      if (activeConvIdRef.current === null) {
+        draftPanesRef.current = next;
+      } else {
+        void persistCurrentConversation(next);
+      }
+      return next;
+    });
+  };
+
+  /**
+   * Enforces Single-Orchestrator exclusivity across all open panes on screen:
+   * promoting one pane automatically demotes any previous Orchestrator to standard.
+   */
+  const handleToggleOrchestrator = (paneId: string) => {
+    const target = panesRef.current.find((p) => p.id === paneId);
+    if (!target) return;
+    const promoting = target.role !== 'orchestrator';
+
+    setPanes((prev) => {
+      const next = prev.map((p) => {
+        const nextRole: PaneState['role'] =
+          p.id === paneId ? (promoting ? 'orchestrator' : 'standard') : promoting ? 'standard' : p.role;
+        if (nextRole === p.role) return p;
+        const updated = { ...p, role: nextRole };
+        void window.halfHarness.syncPane(toDescriptor(updated));
+        return updated;
+      });
+      void persistCurrentConversation(next);
+      return next;
+    });
+
+    showToast(
+      promoting
+        ? `已将唯一总控移交至 @${target.handle}`
+        : `已取消 @${target.handle} 的总控身份（恢复平等协奏）`
+    );
+  };
+
+  const handleApprovePlan = (paneId: string) => {
+    handleUpdatePane(paneId, { executionMode: 'execute' });
+    setTimeout(() => {
+      void handleSend(
+        paneId,
+        '我已批准上述计划，请切换到执行模式按步骤依次落地，并在每步完成后调用 update_plan 更新进度。'
+      );
+    }, 60);
+  };
+
+  const handleForkFromMessage = async (paneId: string, messageId: string) => {
+    const cfg = configRef.current;
+    const st = storeRef.current;
+    const curConv = st?.conversations.find((c) => c.id === activeConvIdRef.current);
+    const sourcePane = panesRef.current.find((p) => p.id === paneId);
+    if (!cfg || !st || !sourcePane) return;
+
+    const msgIdx = sourcePane.messages.findIndex((m) => m.id === messageId);
+    if (msgIdx === -1) return;
+
+    const forkedMessages = structuredClone(sourcePane.messages.slice(0, msgIdx + 1));
+    const forkedPane: SavedPaneRecord = {
+      ...toSavedPane(sourcePane),
+      id: `pane-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+      messages: forkedMessages
+    };
+    const newConv: ConversationRecord = {
+      id: `conv-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      projectId: curConv?.projectId ?? st.activeProjectId,
+      title: `${curConv?.title || '新对话'} (Fork)`,
+      createdAt: Date.now(),
+      updatedAt: Date.now(),
+      sharedBoard: sharedBoardRef.current,
+      panes: [forkedPane]
+    };
+    const updatedStore = await window.halfHarness.saveConversation(newConv);
+    setStore(updatedStore);
+    storeRef.current = updatedStore;
+    await loadConversationIntoView(newConv, cfg);
+    showToast(`已创建分支对话：${newConv.title}`);
+  };
+
+  const handleFeedbackMessage = (
+    paneId: string,
+    messageId: string,
+    feedback: 'up' | 'down' | null
+  ) => {
+    setPanes((prev) => {
+      const next = prev.map((p) =>
+        p.id === paneId
+          ? {
+              ...p,
+              messages: p.messages.map((m) => (m.id === messageId ? { ...m, feedback } : m))
+            }
+          : p
+      );
+      void persistCurrentConversation(next);
+      return next;
+    });
+  };
+
+  const handleRegenerateMessage = async (paneId: string, messageId: string) => {
+    const target = panesRef.current.find((p) => p.id === paneId);
+    if (!target || target.running) return;
+    const idx = target.messages.findIndex((m) => m.id === messageId);
+    if (idx <= 0) return;
+
+    const kept = target.messages.slice(0, idx);
+    const lastUser = [...kept].reverse().find((m) => m.role === 'user');
+    if (!lastUser) return;
+
+    const nextPanes = panesRef.current.map((p) =>
+      p.id === paneId ? { ...p, messages: kept } : p
+    );
+    setPanes(nextPanes);
+    void persistCurrentConversation(nextPanes);
+
+    const llmHistory: LlmMessage[] = kept
+      .filter((m) => m.content.trim().length > 0 || (m.images && m.images.length > 0))
+      .map((m) => ({
+        role: m.isCompactionSummary ? 'user' : m.role,
+        content: m.isCompactionSummary ? `[Compacted Context Summary]\n${m.content}` : m.content,
+        images: m.images
+      }));
+
+    await window.halfHarness.runPane(
+      paneId,
+      toDescriptor(target),
+      llmHistory,
+      0,
+      lastUser.id,
+      activeConvIdRef.current
+    );
+  };
+
+  const handleSaveToMemory = async (content: string) => {
+    try {
+      const snippet = `### Note (${new Date().toLocaleDateString()})\n${content.trim().slice(0, 1200)}`;
+      const snap = await window.halfHarness.appendProjectMemory(snippet);
+      setProjectContext(snap);
+      showToast('已追加存入项目记忆 (.halfharness/MEMORY.md)');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : '保存项目记忆失败');
+    }
+  };
+
+  const handleBindCurrentConversation = async () => {
+    const convId = activeConvIdRef.current;
+    if (!convId) {
+      // Draft mode: pick existing folder and assign to draftProjectId
+      const res = await window.halfHarness.addProject();
+      if (!res) return;
+      setStore(res.store);
+      storeRef.current = res.store;
+      setDraftProjectId(res.project.id);
+      draftProjectIdRef.current = res.project.id;
+      const updatedCfg = await window.halfHarness.getConfig();
+      setConfig(updatedCfg);
+      await refreshWorkspaceMeta();
+      showToast(`已关联项目「${res.project.name}」`);
+      return;
+    }
+    const res = await window.halfHarness.bindConversationProject(convId);
+    if (!res) return;
+    setStore(res.store);
+    storeRef.current = res.store;
+    const updatedCfg = await window.halfHarness.getConfig();
+    setConfig(updatedCfg);
+    await refreshWorkspaceMeta();
+    showToast(`已将当前对话关联至项目「${res.project.name}」`);
+  };
+
+  const handleSelectProjectForCurrentView = async (projectId: string | null) => {
+    const convId = activeConvIdRef.current;
+    if (!convId) {
+      setDraftProjectId(projectId);
+      draftProjectIdRef.current = projectId;
+      const updatedStore = await window.halfHarness.setActive(projectId, null);
+      setStore(updatedStore);
+      storeRef.current = updatedStore;
+      const updatedCfg = await window.halfHarness.getConfig();
+      setConfig(updatedCfg);
+      await refreshWorkspaceMeta();
+      return;
+    }
+    const res = await window.halfHarness.assignConversationProject(convId, projectId);
+    setStore(res.store);
+    storeRef.current = res.store;
+    setConfig(res.config);
+    await refreshWorkspaceMeta();
+  };
+
+  const handleCreateProjectInRoot = async (folderName?: string, bindCurrent = true) => {
+    const convId = bindCurrent ? activeConvIdRef.current : null;
+    const res = await window.halfHarness.createProjectInRoot({
+      name: folderName,
+      bindConversationId: convId
+    });
+    setStore(res.store);
+    storeRef.current = res.store;
+    setConfig(res.config);
+    if (activeConvIdRef.current === null) {
+      setDraftProjectId(res.project.id);
+      draftProjectIdRef.current = res.project.id;
+      await window.halfHarness.setActive(res.project.id, null);
+    } else if (!bindCurrent) {
+      await startNewConversation(res.project.id, res.config, { explicitProject: true });
+    }
+    await refreshWorkspaceMeta();
+    showToast(`已新建项目目录「${res.project.name}」`);
+  };
+
+  const handleIgnoreDenyRule = async (paneId: string, rule: string, requestId: string) => {
+    const cfg = configRef.current;
+    if (cfg) {
+      const nextDeny = (cfg.permissions?.denyCommandPatterns ?? []).filter((p) => p !== rule);
+      await updatePartialConfig({
+        permissions: {
+          allowCommandPrefixes: cfg.permissions?.allowCommandPrefixes ?? [],
+          denyCommandPatterns: nextDeny
+        }
+      });
+    }
+    await window.halfHarness.resolveApproval(paneId, requestId, 'approve');
+    showToast(`已移除拦截规则「${rule.trim()}」并放行本次执行`);
+  };
+
+  const handleExportConversation = async (conv: ConversationRecord) => {
+    const sections: string[] = [`# ${conv.title || '新对话'}\n`];
+    for (const p of conv.panes) {
+      if (conv.panes.length > 1) {
+        sections.push(`\n## @${p.handle} (${p.model || 'default'})\n`);
+      }
+      for (const m of p.messages) {
+        const who = m.role === 'user' ? '### User' : `### Assistant${m.model ? ` (${m.model})` : ''}`;
+        sections.push(`${who}\n\n${m.content || ''}\n`);
+      }
+    }
+    const res = await window.halfHarness.exportMarkdown({
+      defaultName: conv.title || 'conversation',
+      content: sections.join('\n')
+    });
+    if (res.ok && res.filePath) {
+      showToast(`已导出 Markdown：${res.filePath}`);
+    }
+  };
+
+  const addSplitPane = (opts?: Partial<PaneDescriptor>) => {
+    if (!config) return;
+    if (panes.length >= 4) {
+      showToast('同屏最多打开 4 个协奏席位');
+      return;
+    }
+    const used = new Set(panes.map((p) => p.handle));
+    const altEp =
+      config.endpoints.find(
+        (e) => e.enabled && e.models.some((m) => m.enabled) && e.id !== panes[panes.length - 1]?.endpointId
+      ) ??
+      config.endpoints.find((e) => e.enabled && e.models.some((m) => m.enabled)) ??
+      null;
+    const baseHandle = opts?.handle ?? 'peer';
+    let handle = baseHandle;
+    let i = 2;
+    while (used.has(handle)) handle = `${baseHandle}-${i++}`;
+
+    const modelId = opts?.model ?? altEp?.models.find((m) => m.enabled)?.id ?? config.defaultModel ?? '';
+    const profile = modelId
+      ? altEp?.models.find((m) => m.id === modelId)?.reasoningProfile ??
+        inferReasoningProfile(modelId, altEp?.protocol ?? 'openai-responses')
+      : 'none';
+
+    const newPane: PaneState = {
+      id: `pane-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+      handle,
+      title: opts?.title ?? handle,
+      endpointId: opts?.endpointId ?? altEp?.id ?? null,
+      protocol: opts?.protocol ?? altEp?.protocol ?? 'openai-responses',
+      model: modelId,
+      reasoningEffort: clampEffortForProfile(
+        opts?.reasoningEffort ?? config.defaultReasoningEffort,
+        profile
+      ),
+      approvalMode: opts?.approvalMode ?? 'read-only',
+      promptProfileId: opts?.promptProfileId ?? 'code-review',
+      role: opts?.role ?? 'standard',
+      running: false,
+      messages: [],
+      focus: null,
+      pendingApproval: null,
+      hasPausedInbox: false,
+      queuedPrompts: []
+    };
+
+    const next = [...panes, newPane];
+    setPanes(next);
+    void window.halfHarness.syncPane(toDescriptor(newPane), activeConvIdRef.current);
+    void persistCurrentConversation(next);
+    setCenterView('ensemble');
+  };
+
+  const openEnsembleView = () => {
+    if (panes.length < 2) {
+      addSplitPane({
+        handle: 'reviewer',
+        approvalMode: 'read-only',
+        promptProfileId: 'code-review'
+      });
+    } else {
+      setCenterView('ensemble');
+    }
+    setSidebarOpen(false);
+  };
+
+  const handleClosePane = async (paneId: string) => {
+    if (panes.length <= 1) return;
+    await window.halfHarness.removePane(paneId);
+    const next = panes.filter((p) => p.id !== paneId);
+    setPanes(next);
+    if (next.length === 1) setCenterView('chat');
+    void persistCurrentConversation(next);
+  };
+
+  const handleUndo = async (snapshotId?: string) => {
+    const res = await window.halfHarness.undoSnapshot(snapshotId);
+    showToast(res.message);
+  };
+
+  const pushDraftToPane = (paneId: string, text: string) => {
+    setPaneDrafts((prev) => ({
+      ...prev,
+      [paneId]: { text, nonce: Date.now() + Math.random() }
+    }));
+  };
+
+  const handleConfirmRevert = async (rollbackFiles: boolean) => {
+    if (!revertTarget) return;
+    const { paneId, message } = revertTarget;
+    const targetPane = panesRef.current.find((p) => p.id === paneId);
+    if (!targetPane) {
+      setRevertTarget(null);
+      return;
+    }
+
+    const idx = targetPane.messages.findIndex((m) => m.id === message.id);
+    if (idx === -1) {
+      setRevertTarget(null);
+      return;
+    }
+
+    const removedMessages = targetPane.messages.slice(idx);
+    const keptMessages = targetPane.messages.slice(0, idx);
+
+    if (rollbackFiles) {
+      const turnIds = removedMessages.map((m) => m.id);
+      const res = await window.halfHarness.undoByTurns(turnIds);
+      showToast(res.message);
+      void window.halfHarness.getGitStatus().then(setGitStatus).catch(() => undefined);
+      void window.halfHarness.listWorkspaceFiles().then(setWorkspaceFiles).catch(() => undefined);
+    } else {
+      showToast('已撤回对话并回填到输入框');
+    }
+
+    const nextPanes = panesRef.current.map((p) =>
+      p.id === paneId ? { ...p, messages: keptMessages } : p
+    );
+    setPanes(nextPanes);
+    void persistCurrentConversation(nextPanes);
+    pushDraftToPane(paneId, message.content);
+    setRevertTarget(null);
+  };
+
+  const handleSend = async (paneId: string, raw: string, images?: ImageAttachment[]) => {
+    const target = panesRef.current.find((p) => p.id === paneId);
+    if (!target || !config) return;
+
+    if (raw.startsWith('/')) {
+      const [cmd, ...restParts] = raw.trim().split(/\s+/);
+      const arg = restParts[0];
+      const argLine = restParts.join(' ');
+
+      if (cmd === '/plan') {
+        const nextMode = (target.executionMode ?? 'execute') === 'plan' ? 'execute' : 'plan';
+        handleUpdatePane(paneId, { executionMode: nextMode });
+        showToast(nextMode === 'plan' ? '已进入规划模式（Plan Mode · 只读）' : '已切回执行模式');
+        if (argLine.trim()) {
+          setTimeout(() => void handleSend(paneId, argLine.trim(), images), 40);
+        }
+        return;
+      }
+      if (cmd === '/compact') {
+        const llmHistory: LlmMessage[] = target.messages
+          .filter((m) => m.content.trim().length > 0)
+          .map((m) => ({ role: m.role, content: m.content }));
+        showToast('正在压缩上下文…');
+        const res = await window.halfHarness.compactPane(paneId, toDescriptor(target), llmHistory);
+        if (!res.ok && res.error) showToast(res.error);
+        return;
+      }
+      if (cmd === '/clear') {
+        await window.halfHarness.clearPane(paneId);
+        const next = panesRef.current.map((p) =>
+          p.id === paneId
+            ? { ...p, messages: [], plan: null, running: false, focus: null, pendingApproval: null, hasPausedInbox: false }
+            : p
+        );
+        setPanes(next);
+        void persistCurrentConversation(next);
+        return;
+      }
+      if (cmd === '/undo') {
+        await handleUndo();
+        return;
+      }
+      if (cmd === '/settings') {
+        setSettingsModal({ open: true, tab: 'general' });
+        return;
+      }
+      if (cmd === '/mcp') {
+        const status = await window.halfHarness.reconnectMcp();
+        setMcpStatus(status);
+        showToast('已重连所有 MCP Server');
+        return;
+      }
+      if (cmd === '/orchestrator') {
+        handleToggleOrchestrator(paneId);
+        return;
+      }
+      if (
+        cmd === '/mode' &&
+        (arg === 'ask' || arg === 'auto' || arg === 'unrestricted' || arg === 'read-only')
+      ) {
+        handleUpdatePane(paneId, { approvalMode: arg });
+        return;
+      }
+
+      // Check custom slash commands from .halfharness/commands/*.md
+      const customCmd = skillsSnapshot.commands.find((c) => c.cmd === cmd.toLowerCase());
+      if (customCmd) {
+        const expanded = customCmd.template.includes('$ARGUMENTS')
+          ? customCmd.template.replace(/\$ARGUMENTS/g, argLine)
+          : argLine
+            ? `${customCmd.template}\n\n${argLine}`
+            : customCmd.template;
+        raw = expanded;
+      }
+    }
+
+    const userMsg: ChatMessage = {
+      id: `user-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+      role: 'user',
+      content: raw,
+      images: images && images.length > 0 ? images : undefined,
+      createdAt: Date.now()
+    };
+
+    const nextPanes = panesRef.current.map((p) =>
+      p.id === paneId
+        ? { ...p, messages: [...p.messages, userMsg], hasPausedInbox: false }
+        : p
+    );
+    setPanes(nextPanes);
+
+    // Lazy conversation materialization: only enters sidebar on first sent message!
+    if (activeConvIdRef.current === null) {
+      const newConvId = `conv-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+      const derivedTitle =
+        raw.trim().length > 0
+          ? raw.trim().replace(/\s+/g, ' ').slice(0, 36)
+          : images && images.length > 0
+            ? '图片对话'
+            : '新对话';
+      const newConv: ConversationRecord = {
+        id: newConvId,
+        projectId: draftProjectIdRef.current,
+        title: derivedTitle,
+        createdAt: Date.now(),
+        updatedAt: Date.now(),
+        sharedBoard: sharedBoardRef.current,
+        panes: nextPanes.map(toSavedPane)
+      };
+      activeConvIdRef.current = newConvId;
+      setActiveConvId(newConvId);
+      draftPanesRef.current = null;
+      // Clear singleton new-chat draft slots so next "+ New Chat" starts fresh
+      setComposerDrafts((prev) => {
+        const cleaned: Record<string, ComposerDraft> = {};
+        for (const [k, v] of Object.entries(prev)) {
+          if (!k.startsWith('draft:')) cleaned[k] = v;
+        }
+        return cleaned;
+      });
+      const curStack = navStackRef.current.slice(0, navIndexRef.current + 1);
+      const nextStack = [...curStack, newConvId].slice(-40);
+      setNavStack(nextStack);
+      setNavIndex(nextStack.length - 1);
+
+      const updatedStore = await window.halfHarness.saveConversation(newConv);
+      setStore(updatedStore);
+      storeRef.current = updatedStore;
+      livePanesByConvRef.current.set(newConvId, nextPanes);
+      await window.halfHarness.setActive(newConv.projectId, newConvId);
+    } else {
+      livePanesByConvRef.current.set(activeConvIdRef.current, nextPanes);
+      void persistCurrentConversation(nextPanes);
+    }
+
+    const updatedPane = nextPanes.find((p) => p.id === paneId)!;
+    const llmHistory: LlmMessage[] = updatedPane.messages
+      .filter((m) => m.content.trim().length > 0 || (m.images && m.images.length > 0))
+      .map((m) => ({
+        role: m.isCompactionSummary ? 'user' : m.role,
+        content: m.isCompactionSummary ? `[Compacted Context Summary]\n${m.content}` : m.content,
+        images: m.images
+      }));
+
+    await window.halfHarness.runPane(
+      paneId,
+      toDescriptor(updatedPane),
+      llmHistory,
+      0,
+      userMsg.id,
+      activeConvIdRef.current
+    );
+  };
+
+  const handleResumePausedInbox = async (paneId: string) => {
+    const target = panesRef.current.find((p) => p.id === paneId);
+    if (!target) return;
+    setPanes((prev) => prev.map((p) => (p.id === paneId ? { ...p, hasPausedInbox: false } : p)));
+    const llmHistory: LlmMessage[] = target.messages
+      .filter((m) => m.content.trim().length > 0)
+      .map((m) => ({ role: m.role, content: m.content }));
+    await window.halfHarness.runPane(
+      paneId,
+      toDescriptor(target),
+      llmHistory,
+      0,
+      undefined,
+      activeConvIdRef.current
+    );
+  };
+
+  const handleReviewFile = (file?: FileChangeItem) => {
+    if (file) setFocusedFile(file);
+    setRightTab('review');
+    setRightDrawerOpen(true);
+  };
+
+  const handleOpenLink = (url: string) => {
+    const mode = configRef.current?.browser?.linkOpenMode ?? 'builtin';
+    if (mode === 'external') {
+      void window.halfHarness.openExternalUrl(url);
+    } else {
+      setBrowserUrl(url);
+      setRightTab('browser');
+      setRightDrawerOpen(true);
+    }
+  };
+
+  useEffect(() => {
+    if (!revertTarget) {
+      setRevertPreview(null);
+      setRevertPreviewLoading(false);
+      return;
+    }
+    const targetPane = panesRef.current.find((p) => p.id === revertTarget.paneId);
+    if (!targetPane) {
+      setRevertPreview({ hasCheckpoint: false, files: [] });
+      return;
+    }
+    const idx = targetPane.messages.findIndex((m) => m.id === revertTarget.message.id);
+    if (idx === -1) {
+      setRevertPreview({ hasCheckpoint: false, files: [] });
+      return;
+    }
+    const turnIds = targetPane.messages.slice(idx).map((m) => m.id);
+    let cancelled = false;
+    setRevertPreviewLoading(true);
+    void window.halfHarness
+      .previewTurnRevert(turnIds)
+      .then((res) => {
+        if (!cancelled) setRevertPreview(res);
+      })
+      .catch(() => {
+        if (!cancelled) setRevertPreview({ hasCheckpoint: false, files: [] });
+      })
+      .finally(() => {
+        if (!cancelled) setRevertPreviewLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [revertTarget]);
+
+  const activeConv = store?.conversations.find((c) => c.id === activeConvId);
+  const runningCount = Array.from(livePanesByConvRef.current.values()).reduce(
+    (sum, list) => sum + list.filter((p) => p.running).length,
+    0
+  );
+  const mcpToolCount = mcpStatus.reduce((s, m) => s + m.toolCount, 0);
+
+  return (
+    <I18nProvider language={config?.language}>
+    <div
+      className="hh-shell-backdrop flex h-screen w-screen flex-col overflow-hidden"
+      style={{ color: 'var(--hh-fg)' }}
+    >
+      {/* Unified Full-Width Transparent Top Title Bar — Zero Window-Control Overlap */}
+      <TopTitleBar
+        title={activeConv?.title || '新对话'}
+        gitBranch={gitStatus.isRepo ? gitStatus.branch : undefined}
+        gitDirtyCount={gitStatus.isRepo ? gitStatus.files.length : 0}
+        canGoBack={navIndex > 0}
+        canGoForward={navIndex >= 0 && navIndex < navStack.length - 1}
+        sidebarOpen={sidebarOpen}
+        rightDrawerOpen={rightDrawerOpen}
+        centerView={centerView}
+        paneCount={panes.length}
+        runningCount={runningCount}
+        onGoBack={() => void navigateHistory(-1)}
+        onGoForward={() => void navigateHistory(1)}
+        onToggleSidebar={() => setSidebarOpen((v) => !v)}
+        onToggleRightDrawer={() => setRightDrawerOpen((v) => !v)}
+        onOpenSearch={() => setPaletteOpen(true)}
+        onOpenGitPanel={() => {
+          setRightTab('review');
+          setRightDrawerOpen(true);
+          void window.halfHarness.getGitStatus().then(setGitStatus);
+        }}
+        onSelectCenterView={(id) => {
+          if (id === 'ensemble' && panes.length < 2) openEnsembleView();
+          else setCenterView(id);
+        }}
+        onOpenCollabDrawer={() => {
+          setRightTab('collab');
+          setRightDrawerOpen(true);
+        }}
+        onAddSplitPane={() => addSplitPane()}
+      />
+
+      {/* Three-Column Workspace Below Top Title Bar (Perfectly Aligned Top Edge) */}
+      <div className="flex min-h-0 flex-1 overflow-hidden">
+        {sidebarOpen && store && config && (
+          <Sidebar
+            projects={store.projects}
+            conversations={store.conversations}
+            activeProjectId={store.activeProjectId}
+            activeConversationId={activeConvId}
+            runningConversationIds={runningConvIds}
+            approvalConversationIds={approvalConvIds}
+            automationsActiveCount={automations.filter((t) => t.status === 'active').length}
+            isAutomationsOpen={centerView === 'automations'}
+            pluginsInstalledCount={pluginsInstalledCount}
+            isPluginsOpen={centerView === 'plugins'}
+            theme={config.theme}
+            mcpToolCount={mcpToolCount}
+            onNewConversation={(projId) =>
+              void startNewConversation(projId, undefined, {
+                explicitProject: projId !== undefined && projId !== store.activeProjectId
+              })
+            }
+            onSelectConversation={(conv) => void loadConversationIntoView(conv, config)}
+            onRenameConversation={(id, title) =>
+              void window.halfHarness.renameConversation(id, title).then((s) => setStore(s))
+            }
+            onTogglePinConversation={(id) =>
+              void window.halfHarness.togglePinConversation(id).then((s) => setStore(s))
+            }
+            onToggleArchiveConversation={(id) =>
+              void window.halfHarness.toggleArchiveConversation(id).then((s) => {
+                setStore(s);
+                showToast('已更新对话归档状态');
+              })
+            }
+            onExportConversation={(conv) => void handleExportConversation(conv)}
+            onDeleteConversation={(id) =>
+              void (async () => {
+                const liveList = livePanesByConvRef.current.get(id) ?? [];
+                for (const p of liveList) {
+                  await window.halfHarness.removePane(p.id);
+                }
+                livePanesByConvRef.current.delete(id);
+                syncLiveStatusIndicators();
+                const nextStore = await window.halfHarness.deleteConversation(id);
+                setStore(nextStore);
+                storeRef.current = nextStore;
+                if (id === activeConvId) {
+                  const fallback = nextStore.conversations[0];
+                  if (fallback) await loadConversationIntoView(fallback, config);
+                  else await startNewConversation(nextStore.activeProjectId);
+                }
+              })()
+            }
+            onAddProject={() => setCreateProjectModal({ open: true, bindCurrent: false })}
+            onOpenProjectFolder={(p) => void window.halfHarness.openFolder(p)}
+            onDeleteProject={(id) =>
+              void window.halfHarness.deleteProject(id).then(async (s) => {
+                setStore(s);
+                storeRef.current = s;
+                await refreshWorkspaceMeta();
+                showToast('已从列表中移除该项目');
+              })
+            }
+            onOpenSettings={(tab) => setSettingsModal({ open: true, tab: tab ?? 'general' })}
+            onOpenAutomations={() => setCenterView('automations')}
+            onOpenPlugins={() => setCenterView('plugins')}
+            onOpenSplitCollab={openEnsembleView}
+            onCycleTheme={() => {
+              const idx = THEME_CYCLE.indexOf(config.theme);
+              const next = THEME_CYCLE[(idx + 1) % THEME_CYCLE.length];
+              void updatePartialConfig({ theme: next });
+              showToast(`主题已切换为 ${next}`);
+            }}
+          />
+        )}
+
+        <div className={`flex min-w-0 flex-1 gap-2 px-2 pb-2 pt-0 ${sidebarOpen ? 'pl-0' : ''}`}>
+          <div
+            className={`flex min-w-0 flex-1 flex-col overflow-hidden rounded-[14px] ${
+              centerView === 'ensemble' ? '' : 'hh-sheet-surface'
+            }`}
+          >
+            {config && store && centerView === 'chat' && panes[0] && (
+              <ChatPane
+                pane={panes[0]}
+                peers={panes}
+                config={config}
+                projects={store.projects}
+                boundProjectId={activeConv ? activeConv.projectId : draftProjectId}
+                draft={composerDrafts[getDraftKey(activeConvId, panes[0])] ?? EMPTY_COMPOSER_DRAFT}
+                workspaceFiles={workspaceFiles}
+                customCommands={skillsSnapshot.commands}
+                sharedBoard={sharedBoard}
+                projectMemory={projectContext.memoryContent}
+                isSplitMode={false}
+                canClose={false}
+                externalDraft={paneDrafts[panes[0].id] ?? null}
+                onDraftChange={(updater) =>
+                  updateComposerDraft(getDraftKey(activeConvId, panes[0]), updater)
+                }
+                onSelectProject={(projId) => void handleSelectProjectForCurrentView(projId)}
+                onOpenCreateProject={() => setCreateProjectModal({ open: true, bindCurrent: true })}
+                onQuickCreateDatedProject={() => void handleCreateProjectInRoot(undefined, true)}
+                onPreviewImages={(imgs, idx) => setLightboxState({ images: imgs, index: idx })}
+                onIgnoreDenyRule={(rule, reqId) =>
+                  void handleIgnoreDenyRule(panes[0].id, rule, reqId)
+                }
+                onUpdatePane={handleUpdatePane}
+                onToggleOrchestrator={handleToggleOrchestrator}
+                onApprovePlan={handleApprovePlan}
+                onForkFromMessage={(pId, mId) => void handleForkFromMessage(pId, mId)}
+                onFeedbackMessage={handleFeedbackMessage}
+                onRegenerateMessage={(pId, mId) => void handleRegenerateMessage(pId, mId)}
+                onSaveToMemory={(txt) => void handleSaveToMemory(txt)}
+                onClosePane={(id) => void handleClosePane(id)}
+                onSend={(id, txt, imgs) => void handleSend(id, txt, imgs)}
+                onQueuePrompt={(id, txt) =>
+                  setPanes((prev) =>
+                    prev.map((p) =>
+                      p.id === id ? { ...p, queuedPrompts: [...p.queuedPrompts, txt] } : p
+                    )
+                  )
+                }
+                onClearQueueItem={(id, idx) =>
+                  setPanes((prev) =>
+                    prev.map((p) =>
+                      p.id === id
+                        ? { ...p, queuedPrompts: p.queuedPrompts.filter((_, i) => i !== idx) }
+                        : p
+                    )
+                  )
+                }
+                onAbort={(id) => void window.halfHarness.abortPane(id)}
+                onDecideApproval={(id, reqId, d) =>
+                  void window.halfHarness.resolveApproval(id, reqId, d)
+                }
+                onForward={(fromHandle, targetId, content) =>
+                  void window.halfHarness.forwardToPane({
+                    fromHandle,
+                    targetPaneId: targetId,
+                    content,
+                    autoRun: true
+                  })
+                }
+                onResumePausedInbox={(id) => void handleResumePausedInbox(id)}
+                onRequestRevert={(paneId, message) => setRevertTarget({ paneId, message })}
+                onQuoteToComposer={pushDraftToPane}
+                onReviewFile={handleReviewFile}
+                onUndo={() => void handleUndo()}
+                onOpenApiSettings={() => setSettingsModal({ open: true, tab: 'models' })}
+                onAddProject={() => void handleBindCurrentConversation()}
+                onBindWorkspace={() => void handleBindCurrentConversation()}
+                onOpenMcpDrawer={() => {
+                  setRightTab('mcp');
+                  setRightDrawerOpen(true);
+                }}
+                onOpenMcpSettings={() => setSettingsModal({ open: true, tab: 'mcp' })}
+                onOpenLink={handleOpenLink}
+              />
+            )}
+
+            {centerView === 'trajectory' && (
+              <div className="min-h-0 flex-1 overflow-y-auto">
+                <TrajectoryView
+                  panes={panes}
+                  onJumpToMessage={(paneId, messageId) => {
+                    setCenterView(panes.length > 1 ? 'ensemble' : 'chat');
+                    setTimeout(() => {
+                      document
+                        .getElementById(`msg-${paneId}-${messageId}`)
+                        ?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                    }, 80);
+                  }}
+                />
+              </div>
+            )}
+
+            {centerView === 'context' && panes[0] && (
+              <div className="min-h-0 flex-1 overflow-y-auto">
+                <ContextInspectorView
+                  pane={panes[0]}
+                  descriptor={toDescriptor(panes[0])}
+                  onCompactNow={() => void handleSend(panes[0].id, '/compact')}
+                />
+              </div>
+            )}
+
+            {centerView === 'plugins' && (
+              <div className="min-h-0 flex-1 overflow-y-auto">
+                <PluginsView
+                  onPluginsUpdated={(res) => {
+                    setPluginsInstalledCount(res.installed.filter((p) => p.enabled).length);
+                    setMcpStatus(res.mcpStatus);
+                    setSkillsSnapshot(res.skills);
+                    void window.halfHarness.listPluginPanels().then(setPluginPanels).catch(() => undefined);
+                  }}
+                  onOpenPluginPanel={(pluginId) => {
+                    const match = pluginPanels.find((p) => p.pluginId === pluginId);
+                    if (match) setActivePluginPanelId(match.id);
+                    setRightTab('plugins');
+                    setRightDrawerOpen(true);
+                  }}
+                  onOpenFolder={(p) => void window.halfHarness.openFolder(p)}
+                  onOpenMcpSettings={() => setSettingsModal({ open: true, tab: 'mcp' })}
+                  onToast={showToast}
+                />
+              </div>
+            )}
+
+            {centerView === 'automations' && config && store && (
+              <div className="min-h-0 flex-1 overflow-y-auto">
+                <AutomationsView
+                  tasks={automations}
+                  projects={store.projects}
+                  config={config}
+                  onSaveTask={async (task) => {
+                    const next = await window.halfHarness.saveAutomation(task);
+                    setAutomations(next);
+                    showToast(`已保存自动化任务「${task.name}」`);
+                  }}
+                  onDeleteTask={async (id) => {
+                    const next = await window.halfHarness.deleteAutomation(id);
+                    setAutomations(next);
+                    showToast('已删除自动化任务');
+                  }}
+                  onToggleTask={async (id, status) => {
+                    const next = await window.halfHarness.toggleAutomation(id, status);
+                    setAutomations(next);
+                    showToast(status === 'active' ? '已开启自动化任务' : '已暂停自动化任务');
+                  }}
+                  onRunNow={async (id) => {
+                    const res = await window.halfHarness.runAutomationNow(id);
+                    if (!res.ok && res.error) showToast(res.error);
+                  }}
+                  onOpenConversation={(convId) => {
+                    const conv = storeRef.current?.conversations.find((c) => c.id === convId);
+                    if (conv && configRef.current) {
+                      void loadConversationIntoView(conv, configRef.current);
+                    }
+                  }}
+                />
+              </div>
+            )}
+
+            {config && store && centerView === 'ensemble' && (
+              <div className="flex min-h-0 flex-1 gap-2 overflow-x-auto">
+                {panes.map((pane) => (
+                  <ChatPane
+                    key={pane.id}
+                    pane={pane}
+                    peers={panes}
+                    config={config}
+                    projects={store.projects}
+                    boundProjectId={activeConv ? activeConv.projectId : draftProjectId}
+                    draft={composerDrafts[getDraftKey(activeConvId, pane)] ?? EMPTY_COMPOSER_DRAFT}
+                    workspaceFiles={workspaceFiles}
+                    customCommands={skillsSnapshot.commands}
+                    sharedBoard={sharedBoard}
+                    projectMemory={projectContext.memoryContent}
+                    isSplitMode={true}
+                    canClose={panes.length > 1}
+                    externalDraft={paneDrafts[pane.id] ?? null}
+                    onDraftChange={(updater) =>
+                      updateComposerDraft(getDraftKey(activeConvId, pane), updater)
+                    }
+                    onSelectProject={(projId) => void handleSelectProjectForCurrentView(projId)}
+                    onOpenCreateProject={() =>
+                      setCreateProjectModal({ open: true, bindCurrent: true })
+                    }
+                    onQuickCreateDatedProject={() => void handleCreateProjectInRoot(undefined, true)}
+                    onPreviewImages={(imgs, idx) => setLightboxState({ images: imgs, index: idx })}
+                    onIgnoreDenyRule={(rule, reqId) =>
+                      void handleIgnoreDenyRule(pane.id, rule, reqId)
+                    }
+                    onUpdatePane={handleUpdatePane}
+                    onToggleOrchestrator={handleToggleOrchestrator}
+                    onApprovePlan={handleApprovePlan}
+                    onForkFromMessage={(pId, mId) => void handleForkFromMessage(pId, mId)}
+                    onFeedbackMessage={handleFeedbackMessage}
+                    onRegenerateMessage={(pId, mId) => void handleRegenerateMessage(pId, mId)}
+                    onSaveToMemory={(txt) => void handleSaveToMemory(txt)}
+                    onClosePane={(id) => void handleClosePane(id)}
+                    onSend={(id, txt, imgs) => void handleSend(id, txt, imgs)}
+                    onQueuePrompt={(id, txt) =>
+                      setPanes((prev) =>
+                        prev.map((p) =>
+                          p.id === id ? { ...p, queuedPrompts: [...p.queuedPrompts, txt] } : p
+                        )
+                      )
+                    }
+                    onClearQueueItem={(id, idx) =>
+                      setPanes((prev) =>
+                        prev.map((p) =>
+                          p.id === id
+                            ? { ...p, queuedPrompts: p.queuedPrompts.filter((_, i) => i !== idx) }
+                            : p
+                        )
+                      )
+                    }
+                    onAbort={(id) => void window.halfHarness.abortPane(id)}
+                    onDecideApproval={(id, reqId, d) =>
+                      void window.halfHarness.resolveApproval(id, reqId, d)
+                    }
+                    onForward={(fromHandle, targetId, content) =>
+                      void window.halfHarness.forwardToPane({
+                        fromHandle,
+                        targetPaneId: targetId,
+                        content,
+                        autoRun: true
+                      })
+                    }
+                    onResumePausedInbox={(id) => void handleResumePausedInbox(id)}
+                    onRequestRevert={(paneId, message) => setRevertTarget({ paneId, message })}
+                    onQuoteToComposer={pushDraftToPane}
+                    onReviewFile={handleReviewFile}
+                    onUndo={() => void handleUndo()}
+                    onOpenApiSettings={() => setSettingsModal({ open: true, tab: 'models' })}
+                    onAddProject={() => void handleBindCurrentConversation()}
+                    onBindWorkspace={() => void handleBindCurrentConversation()}
+                    onOpenMcpDrawer={() => {
+                      setRightTab('mcp');
+                      setRightDrawerOpen(true);
+                    }}
+                    onOpenMcpSettings={() => setSettingsModal({ open: true, tab: 'mcp' })}
+                    onOpenLink={handleOpenLink}
+                  />
+                ))}
+              </div>
+            )}
+          </div>
+
+          {rightDrawerOpen && config && (
+            <ErrorBoundary areaName="右侧工作抽屉">
+            <RightDrawer
+              activeTab={rightTab}
+              onTabChange={setRightTab}
+              focusedFile={focusedFile}
+              artifacts={artifacts}
+              workspaceFiles={workspaceFiles}
+              projectContext={projectContext}
+              gitStatus={gitStatus}
+              terminalLogs={terminalLogs}
+              terminalStatus={terminalStatus}
+              backgroundProcesses={backgroundProcesses}
+              pluginPanels={pluginPanels}
+              activePluginPanelId={activePluginPanelId}
+              onSelectPluginPanel={setActivePluginPanelId}
+              themeNonce={`${config.theme}:${config.accentColor}:${config.highContrast}`}
+              onPluginSendToChat={(text) => {
+                const targetPane = panes[0];
+                if (targetPane) {
+                  setCenterView('chat');
+                  pushDraftToPane(targetPane.id, text);
+                }
+              }}
+              browserUrl={browserUrl}
+              onBrowserUrlChange={setBrowserUrl}
+              onOpenBrowserSettings={() => setSettingsModal({ open: true, tab: 'browser' })}
+              busMessages={busMessages}
+              sharedBoard={sharedBoard}
+              ensembleConfig={config.ensemble}
+              snapshots={snapshots}
+              mcpStatus={mcpStatus}
+              onSelectArtifact={(art) =>
+                setFocusedFile({
+                  filePath: art.filePath ?? art.title,
+                  relPath: art.title,
+                  additions: 0,
+                  deletions: 0,
+                  diff: art.content
+                })
+              }
+              onInsertFileRef={(relPath) => {
+                const targetPane = panes[0];
+                if (targetPane) pushDraftToPane(targetPane.id, `@${relPath} `);
+              }}
+              onSaveProjectMemory={async (content) => {
+                const snap = await window.halfHarness.saveProjectMemory(content);
+                setProjectContext(snap);
+                showToast('已保存项目记忆至 .halfharness/MEMORY.md');
+              }}
+              onRefreshGit={async () => {
+                const st = await window.halfHarness.getGitStatus();
+                setGitStatus(st);
+              }}
+              onCreateWorktree={async (branchName) => {
+                const res = await window.halfHarness.createGitWorktree(branchName);
+                if (!res.ok) {
+                  showToast(res.error ?? '创建 Worktree 失败');
+                  return;
+                }
+                if (res.store) {
+                  setStore(res.store);
+                  storeRef.current = res.store;
+                }
+                if (res.project) {
+                  await startNewConversation(res.project.id);
+                }
+                showToast(`已创建隔离 Worktree 分支 ${res.branch} 并切换到新工作区`);
+              }}
+              onRemoveWorktree={async (wtPath) => {
+                const res = await window.halfHarness.removeGitWorktree(wtPath);
+                if (!res.ok) {
+                  showToast(res.error ?? '移除 Worktree 失败');
+                  return;
+                }
+                const st = await window.halfHarness.getGitStatus();
+                setGitStatus(st);
+                showToast('已移除该 Git Worktree');
+              }}
+              onToast={showToast}
+              onClearTerminal={() => setTerminalLogs([])}
+              onUpdateBoard={(content) => {
+                setSharedBoard(content);
+                void window.halfHarness.setSharedBoard(content);
+              }}
+              onUpdateEnsemble={(patch: Partial<EnsembleConfig>) =>
+                void updatePartialConfig({ ensemble: { ...config.ensemble, ...patch } })
+              }
+              onUndoSnapshot={(id) => void handleUndo(id)}
+              onReconnectMcp={() =>
+                void window.halfHarness.reconnectMcp().then((s) => {
+                  setMcpStatus(s);
+                  showToast('已重连所有 MCP Server');
+                })
+              }
+            />
+            </ErrorBoundary>
+          )}
+        </div>
+      </div>
+
+      {toast && (
+        <div
+          className="pointer-events-none fixed bottom-6 left-1/2 z-50 -translate-x-1/2 rounded-full px-4 py-1.5 text-[12px] font-medium"
+          style={{
+            backgroundColor: 'var(--hh-fg)',
+            color: 'var(--hh-sheet)',
+            boxShadow: 'var(--hh-popover-shadow)'
+          }}
+        >
+          {toast}
+        </div>
+      )}
+
+      {settingsModal.open && config && store && (
+        <ErrorBoundary areaName="设置面板">
+        <SettingsModal
+          config={config}
+          projects={store.projects}
+          initialTab={settingsModal.tab}
+          onUpdateConfig={updatePartialConfig}
+          onImportLocalMcp={async () => {
+            const res = await window.halfHarness.importLocalMcp();
+            setConfig(res.config);
+            setMcpStatus(res.status);
+            return { importedCount: res.importedCount, sources: res.sources };
+          }}
+          onSkillsChanged={setSkillsSnapshot}
+          onOpenProjectFolder={(p) => void window.halfHarness.openFolder(p)}
+          onReopenOnboarding={() => setManualOnboardingOpen(true)}
+          onClose={() => setSettingsModal((s) => ({ ...s, open: false }))}
+        />
+        </ErrorBoundary>
+      )}
+
+      {paletteOpen && store && config && (
+        <CommandPalette
+          projects={store.projects}
+          conversations={store.conversations}
+          onSelectConversation={(conv) => void loadConversationIntoView(conv, config)}
+          onNewConversation={(projId) => void startNewConversation(projId)}
+          onOpenSettings={(tab) => setSettingsModal({ open: true, tab: tab ?? 'general' })}
+          onClose={() => setPaletteOpen(false)}
+        />
+      )}
+
+      {revertTarget && (
+        <RevertDialog
+          messagePreview={revertTarget.message.content}
+          preview={revertPreview}
+          loadingPreview={revertPreviewLoading}
+          onConfirm={(rollbackFiles) => void handleConfirmRevert(rollbackFiles)}
+          onCancel={() => setRevertTarget(null)}
+        />
+      )}
+
+      {config && createProjectModal.open && (
+        <CreateProjectModal
+          defaultProjectsDir={config.defaultProjectsDir || '~/HalfHarnessProjects'}
+          onCreateInRoot={async (folderName) => {
+            await handleCreateProjectInRoot(folderName, createProjectModal.bindCurrent);
+          }}
+          onPickExistingFolder={async () => {
+            if (createProjectModal.bindCurrent) {
+              await handleBindCurrentConversation();
+            } else {
+              const res = await window.halfHarness.addProject();
+              if (!res) return;
+              setStore(res.store);
+              storeRef.current = res.store;
+              await startNewConversation(res.project.id, undefined, { explicitProject: true });
+            }
+          }}
+          onSkip={
+            createProjectModal.bindCurrent
+              ? () => void handleSelectProjectForCurrentView(null)
+              : undefined
+          }
+          onClose={() => setCreateProjectModal({ open: false, bindCurrent: false })}
+        />
+      )}
+
+      {lightboxState && (
+        <ImageLightboxModal
+          images={lightboxState.images}
+          initialIndex={lightboxState.index}
+          onClose={() => setLightboxState(null)}
+        />
+      )}
+
+      {config &&
+        store &&
+        (manualOnboardingOpen ||
+          (!config.onboardingCompleted &&
+            config.endpoints.length === 0 &&
+            store.projects.length === 0)) && (
+          <OnboardingModal
+            config={config}
+            projectCount={store.projects.length}
+            onUpdateConfig={updatePartialConfig}
+            onAddProject={async () => {
+              await handleBindCurrentConversation();
+            }}
+            onFinish={(openModels) => {
+              setManualOnboardingOpen(false);
+              void updatePartialConfig({ onboardingCompleted: true });
+              if (openModels) {
+                setSettingsModal({ open: true, tab: 'models' });
+              }
+            }}
+          />
+        )}
+    </div>
+    </I18nProvider>
+  );
+};

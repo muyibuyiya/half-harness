@@ -1,0 +1,335 @@
+import type {
+  ApiEndpointConfig,
+  LlmMessage,
+  LlmTurnResult,
+  ReasoningEffort,
+  ToolDefinition
+} from '../types';
+import { resolveApiUrl } from './url';
+import { fetchWithRetry, type RetryNotice } from './retry';
+
+interface ResponsesToolAcc {
+  callId: string;
+  name: string;
+  argsJson: string;
+}
+
+/**
+ * Native OpenAI Responses API (`/v1/responses`) streaming client.
+ * Supports Codex-compatible relays, GPT-5/6 reasoning models, and function tool calling.
+ */
+export async function runOpenAiResponsesTurn(opts: {
+  endpoint: ApiEndpointConfig;
+  model: string;
+  reasoningEffort: ReasoningEffort;
+  systemPrompt: string;
+  messages: LlmMessage[];
+  tools: ToolDefinition[];
+  onTextDelta: (delta: string) => void;
+  onReasoningDelta?: (delta: string) => void;
+  onRetry?: (info: RetryNotice) => void;
+  signal: AbortSignal;
+}): Promise<LlmTurnResult> {
+  const {
+    endpoint,
+    model,
+    reasoningEffort,
+    systemPrompt,
+    messages,
+    tools,
+    onTextDelta,
+    onReasoningDelta,
+    onRetry,
+    signal
+  } = opts;
+  if (!endpoint.apiKey.trim()) {
+    throw new Error(`提供商「${endpoint.name}」尚未填写 API Key，请在设置中配置。`);
+  }
+
+  const url = resolveApiUrl(endpoint.baseUrl, 'https://api.openai.com/v1', 'responses');
+
+  // Convert unified conversation history into canonical OpenAI Responses API `input` items
+  const inputItems: Array<Record<string, unknown>> = [];
+  for (const m of messages) {
+    if (m.role === 'user') {
+      const parts: Array<Record<string, unknown>> = [
+        { type: 'input_text', text: m.content || (m.images?.length ? '请分析以上图片。' : '') }
+      ];
+      if (m.images && m.images.length > 0) {
+        for (const img of m.images) {
+          parts.push({ type: 'input_image', image_url: img.dataUrl });
+        }
+      }
+      inputItems.push({ type: 'message', role: 'user', content: parts });
+    } else if (m.role === 'assistant') {
+      if (m.content) {
+        inputItems.push({
+          type: 'message',
+          role: 'assistant',
+          content: [{ type: 'output_text', text: m.content }]
+        });
+      }
+      for (const tc of m.toolCalls ?? []) {
+        inputItems.push({
+          type: 'function_call',
+          call_id: tc.id,
+          name: tc.name,
+          arguments: JSON.stringify(tc.args ?? {})
+        });
+      }
+    } else if (m.role === 'tool') {
+      inputItems.push({
+        type: 'function_call_output',
+        call_id: m.toolCallId,
+        output: m.content
+      });
+    }
+  }
+
+  const makeBody = (
+    reasoningMode: 'with_summary' | 'effort_only' | 'none',
+    includeStore: boolean
+  ): Record<string, unknown> => {
+    const body: Record<string, unknown> = {
+      model,
+      input: inputItems,
+      stream: true,
+      max_output_tokens: endpoint.maxTokens || 8192
+    };
+    if (includeStore) {
+      body.store = false;
+    }
+    if (systemPrompt.trim()) {
+      body.instructions = systemPrompt;
+    }
+    if (reasoningMode === 'with_summary' && reasoningEffort !== 'off') {
+      body.reasoning = { effort: reasoningEffort, summary: 'auto' };
+    } else if (reasoningMode === 'effort_only' && reasoningEffort !== 'off') {
+      body.reasoning = { effort: reasoningEffort };
+    }
+    if (tools.length > 0) {
+      body.parallel_tool_calls = true;
+      body.tools = tools.map((t) => ({
+        type: 'function',
+        name: t.name,
+        description: t.description,
+        parameters: t.inputSchema
+      }));
+    }
+    return body;
+  };
+
+  const headers = {
+    'Content-Type': 'application/json',
+    Accept: 'text/event-stream',
+    'User-Agent': 'Half-Harness/1.0.0',
+    Authorization: `Bearer ${endpoint.apiKey.trim()}`
+  };
+
+  const modes: Array<['with_summary' | 'effort_only' | 'none', boolean]> =
+    reasoningEffort === 'off'
+      ? [
+          ['none', true],
+          ['none', false]
+        ]
+      : [
+          ['with_summary', true],
+          ['effort_only', true],
+          ['none', false]
+        ];
+
+  let res: Response | null = null;
+  let lastErr = '';
+  for (let i = 0; i < modes.length; i++) {
+    const [rMode, incStore] = modes[i];
+    res = await fetchWithRetry(
+      url,
+      {
+        method: 'POST',
+        headers,
+        body: JSON.stringify(makeBody(rMode, incStore)),
+        signal
+      },
+      { signal, onRetry }
+    );
+    if (res.ok) break;
+    lastErr = await res.text().catch(() => '');
+    const canFallback =
+      res.status === 400 &&
+      i < modes.length - 1 &&
+      /reasoning|summary|effort|store|parallel_tool_calls|unsupported|xhigh|max|minimal|invalid/i.test(
+        lastErr
+      );
+    if (!canFallback) {
+      throw new Error(`Responses API HTTP ${res.status}: ${lastErr.slice(0, 420)}`);
+    }
+  }
+
+  if (!res || !res.ok) {
+    throw new Error(`Responses API HTTP ${res?.status ?? 0}: ${lastErr.slice(0, 420)}`);
+  }
+
+  if (!res.body) {
+    throw new Error('Responses API returned an empty stream.');
+  }
+
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+  let fullText = '';
+  let fullReasoning = '';
+  let inputTokens = 0;
+  let outputTokens = 0;
+  let cachedInputTokens = 0;
+  const toolsByKey = new Map<string, ResponsesToolAcc>();
+  const orderedKeys: string[] = [];
+
+  const ensureAcc = (key: string): ResponsesToolAcc => {
+    let acc = toolsByKey.get(key);
+    if (!acc) {
+      acc = { callId: key, name: '', argsJson: '' };
+      toolsByKey.set(key, acc);
+      orderedKeys.push(key);
+    }
+    return acc;
+  };
+
+  while (true) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+
+    const lines = buffer.split(/\r?\n/);
+    buffer = lines.pop() ?? '';
+
+    for (const rawLine of lines) {
+      const line = rawLine.trim();
+      if (!line.startsWith('data:')) continue;
+      const data = line.slice(5).trim();
+      if (!data || data === '[DONE]') continue;
+
+      let parsed: {
+        type?: string;
+        delta?: string;
+        item_id?: string;
+        output_index?: number;
+        arguments?: string;
+        item?: {
+          id?: string;
+          type?: string;
+          call_id?: string;
+          name?: string;
+          arguments?: string;
+        };
+        response?: {
+          usage?: {
+            input_tokens?: number;
+            output_tokens?: number;
+            input_tokens_details?: { cached_tokens?: number };
+          };
+          error?: { message?: string };
+        };
+        error?: { message?: string };
+      };
+
+      try {
+        parsed = JSON.parse(data);
+      } catch {
+        continue;
+      }
+
+      if (parsed.type === 'error' && parsed.error?.message) {
+        throw new Error(parsed.error.message);
+      }
+      if (parsed.type === 'response.failed' && parsed.response?.error?.message) {
+        throw new Error(parsed.response.error.message);
+      }
+
+      if (
+        (parsed.type === 'response.reasoning_summary_text.delta' ||
+          parsed.type === 'response.reasoning_text.delta') &&
+        typeof parsed.delta === 'string'
+      ) {
+        fullReasoning += parsed.delta;
+        onReasoningDelta?.(parsed.delta);
+      } else if (parsed.type === 'response.output_text.delta' && typeof parsed.delta === 'string') {
+        fullText += parsed.delta;
+        onTextDelta(parsed.delta);
+      } else if (
+        parsed.type === 'response.output_item.added' &&
+        parsed.item?.type === 'function_call'
+      ) {
+        const key = parsed.item.id || parsed.item.call_id || `idx_${parsed.output_index ?? orderedKeys.length}`;
+        const acc = ensureAcc(key);
+        if (parsed.item.call_id) acc.callId = parsed.item.call_id;
+        if (parsed.item.name) acc.name = parsed.item.name;
+        if (parsed.item.arguments) acc.argsJson = parsed.item.arguments;
+      } else if (
+        parsed.type === 'response.function_call_arguments.delta' &&
+        typeof parsed.delta === 'string'
+      ) {
+        const key = parsed.item_id || `idx_${parsed.output_index ?? 0}`;
+        const acc = ensureAcc(key);
+        acc.argsJson += parsed.delta;
+      } else if (
+        parsed.type === 'response.function_call_arguments.done' &&
+        typeof parsed.arguments === 'string'
+      ) {
+        const key = parsed.item_id || `idx_${parsed.output_index ?? 0}`;
+        const acc = ensureAcc(key);
+        acc.argsJson = parsed.arguments;
+      } else if (
+        parsed.type === 'response.output_item.done' &&
+        parsed.item?.type === 'function_call'
+      ) {
+        const key = parsed.item.id || parsed.item.call_id || `idx_${parsed.output_index ?? 0}`;
+        const acc = ensureAcc(key);
+        if (parsed.item.call_id) acc.callId = parsed.item.call_id;
+        if (parsed.item.name) acc.name = parsed.item.name;
+        if (parsed.item.arguments) acc.argsJson = parsed.item.arguments;
+      } else if (parsed.type === 'response.completed' && parsed.response?.usage) {
+        if (typeof parsed.response.usage.input_tokens === 'number') {
+          inputTokens = parsed.response.usage.input_tokens;
+        }
+        if (typeof parsed.response.usage.output_tokens === 'number') {
+          outputTokens = parsed.response.usage.output_tokens;
+        }
+        const cached = parsed.response.usage.input_tokens_details?.cached_tokens;
+        if (typeof cached === 'number' && cached > 0) cachedInputTokens = cached;
+      }
+    }
+  }
+
+  const toolCalls = orderedKeys
+    .map((k) => toolsByKey.get(k)!)
+    .filter((acc) => acc.name)
+    .map((acc) => {
+      let args: Record<string, unknown> = {};
+      try {
+        args = acc.argsJson.trim() ? JSON.parse(acc.argsJson) : {};
+      } catch {
+        args = { _raw: acc.argsJson };
+      }
+      return { id: acc.callId, name: acc.name, args };
+    });
+
+  if (inputTokens === 0) {
+    const promptChars = systemPrompt.length + messages.reduce((s, m) => s + m.content.length, 0);
+    inputTokens = Math.max(1, Math.round(promptChars / 3.5));
+  }
+  if (outputTokens === 0) {
+    const outChars = fullText.length + toolCalls.reduce((s, t) => s + JSON.stringify(t.args).length, 0);
+    outputTokens = Math.max(1, Math.round(outChars / 3.5));
+  }
+
+  return {
+    text: fullText,
+    reasoningContent: fullReasoning || undefined,
+    toolCalls,
+    usage: {
+      inputTokens,
+      outputTokens,
+      cachedInputTokens: cachedInputTokens || undefined
+    }
+  };
+}

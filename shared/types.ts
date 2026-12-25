@@ -1,0 +1,709 @@
+/**
+ * Single source of truth for all Half Harness domain, config, IPC event,
+ * tool, plugin, and provider types shared across Electron Main, Preload, and Renderer.
+ */
+
+export type ApiProtocol = 'openai-responses' | 'openai-chat' | 'anthropic' | 'local-cli';
+
+export type LocalCliKind = 'dsh' | 'codex' | 'claude' | 'custom';
+
+export interface DetectedCliInfo {
+  kind: LocalCliKind;
+  name: string;
+  binaryPath: string;
+  found: boolean;
+  defaultModel: string;
+  description: string;
+}
+
+export type ApprovalMode = 'read-only' | 'ask' | 'auto' | 'unrestricted';
+
+export type ToolRisk = 'read' | 'write' | 'exec' | 'mcp' | 'collab';
+
+export type PaneRole = 'standard' | 'orchestrator';
+
+export type ExecutionMode = 'execute' | 'plan';
+
+export interface PlanStepItem {
+  id: string;
+  title: string;
+  status: 'pending' | 'in_progress' | 'done' | 'skipped';
+}
+
+export interface TextFileAttachment {
+  id: string;
+  name: string;
+  content: string;
+}
+
+export type McpTransport = 'http' | 'stdio';
+
+export interface GitFileChange {
+  path: string;
+  status: string;
+  staged: boolean;
+  untracked: boolean;
+}
+
+export interface GitWorktreeInfo {
+  path: string;
+  branch: string;
+  head: string;
+  isMain: boolean;
+}
+
+export interface GitStatusSnapshot {
+  isRepo: boolean;
+  branch: string;
+  files: GitFileChange[];
+  worktrees: GitWorktreeInfo[];
+  error?: string;
+}
+
+export interface SkillEntry {
+  id: string;
+  name: string;
+  description: string;
+  filePath: string;
+  scope: 'project' | 'global';
+}
+
+export interface CustomCommandEntry {
+  id: string;
+  cmd: string;
+  name: string;
+  description: string;
+  template: string;
+  filePath: string;
+  scope: 'project' | 'global';
+}
+
+export interface SkillsSnapshot {
+  skills: SkillEntry[];
+  commands: CustomCommandEntry[];
+}
+
+export type ThemeMode = 'light' | 'dark' | 'frosted' | 'liquid';
+
+export type ReasoningEffort = 'off' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max';
+
+export type ReasoningProfileKind =
+  | 'none'
+  | 'toggle'
+  | 'lmh'
+  | 'lmhx'
+  | 'lmhxm'
+  | 'off_lhm'
+  | 'off_lmh'
+  | 'off_lmhx'
+  | 'off_lmhxm'
+  | 'full';
+
+export type SendShortcut = 'enter' | 'ctrl+enter';
+
+export type QueueBehavior = 'queue' | 'steer';
+
+export type LayoutDensity = 'engineering' | 'knowledge';
+
+export type StepDetailLevel = 'concise' | 'detailed';
+
+export type FontFamilyOption = 'misans' | 'system' | 'inter' | 'mono' | 'custom';
+
+export type LanguageMode = 'system' | 'zh-CN' | 'zh-TW' | 'en-US' | 'ja-JP';
+
+export type ShortcutActionId =
+  | 'search'
+  | 'newChat'
+  | 'settings'
+  | 'toggleSidebar'
+  | 'toggleTerminal'
+  | 'navBack'
+  | 'navForward'
+  | 'prevConv'
+  | 'nextConv';
+
+export interface NotificationConfig {
+  enabled: boolean;
+  onlyWhenUnfocused?: boolean;
+  soundEnabled: boolean;
+  volume: number;
+}
+
+export interface PermissionRulesConfig {
+  allowCommandPrefixes: string[];
+  denyCommandPatterns: string[];
+}
+
+export interface HooksConfig {
+  enabled: boolean;
+  afterFileEditCommand: string;
+  afterTurnCommand: string;
+}
+
+export type LinkOpenMode = 'builtin' | 'external';
+
+export interface BrowserConfig {
+  linkOpenMode: LinkOpenMode;
+  downloadDir: string;
+  allowUrlPatterns: string[];
+  denyUrlPatterns: string[];
+}
+
+export interface BrowserSiteCookieSummary {
+  domain: string;
+  count: number;
+}
+
+export interface ContextSectionBreakdown {
+  id: string;
+  label: string;
+  tokens: number;
+  chars: number;
+  color: string;
+}
+
+export interface ContextInspectionResult {
+  totalTokens: number;
+  contextWindow: number;
+  model: string;
+  sections: ContextSectionBreakdown[];
+  assembledSystemPrompt: string;
+}
+
+export interface ModelConfigItem {
+  id: string;
+  enabled: boolean;
+  reasoningProfile: ReasoningProfileKind;
+  contextWindow?: number;
+}
+
+export interface DiscoveredModelInfo {
+  id: string;
+  reasoningProfile: ReasoningProfileKind;
+  contextWindow?: number;
+  source: 'api' | 'catalog' | 'heuristic';
+}
+
+export interface ApiEndpointConfig {
+  id: string;
+  name: string;
+  protocol: ApiProtocol;
+  apiKey: string;
+  baseUrl: string;
+  maxTokens: number;
+  models: ModelConfigItem[];
+  enabled: boolean;
+  cliKind?: LocalCliKind;
+  cliBinaryPath?: string;
+}
+
+export interface PromptProfile {
+  id: string;
+  name: string;
+  description: string;
+  includeCorePrinciples: boolean;
+  includeToolGuidelines: boolean;
+  includeWorkspaceRules: boolean;
+  customPrompt: string;
+  builtin?: boolean;
+}
+
+export interface OrchestratorConfig {
+  enabled: boolean;
+  plannerEndpointId: string | null;
+  plannerModel: string;
+  workerEndpointId: string | null;
+  workerModel: string;
+  workerApprovalMode: ApprovalMode;
+  plannerInstruction: string;
+}
+
+export interface EnsembleConfig {
+  busEnabled: boolean;
+  maxAutoRelayHops: number;
+  injectSharedBoard: boolean;
+}
+
+export type PluginSourceKind =
+  | 'marketplace'
+  | 'antigravity'
+  | 'claude'
+  | 'codex'
+  | 'cursor'
+  | 'local';
+
+export interface PluginPanelDescriptor {
+  id: string;
+  pluginId: string;
+  pluginName: string;
+  title: string;
+  icon?: string;
+  html: string;
+  dirPath: string;
+}
+
+export interface PluginComponentStats {
+  skills: number;
+  commands: number;
+  rules: number;
+  mcpServers: number;
+  tools?: number;
+  panels?: number;
+}
+
+export interface InstalledPluginRecord {
+  id: string;
+  name: string;
+  description: string;
+  version?: string;
+  source: PluginSourceKind;
+  dirPath: string;
+  enabled: boolean;
+  installedAt: number;
+  marketplaceId?: string;
+  icon?: string;
+  stats: PluginComponentStats;
+}
+
+export interface ExternalPluginCandidate {
+  id: string;
+  name: string;
+  description: string;
+  source: 'antigravity' | 'claude' | 'codex' | 'cursor';
+  dirPath: string;
+  alreadyInstalled: boolean;
+  stats: PluginComponentStats;
+}
+
+export interface MarketplacePluginItem {
+  id: string;
+  name: string;
+  description: string;
+  category: string;
+  icon: string;
+  featured?: boolean;
+  tags: string[];
+}
+
+export interface McpServerConfig {
+  id: string;
+  name: string;
+  transport?: McpTransport;
+  url: string;
+  headers?: Record<string, string>;
+  command?: string;
+  args?: string[];
+  env?: Record<string, string>;
+  enabled: boolean;
+  source?: 'manual' | 'gdbox' | 'claude' | 'codex' | 'plugin';
+  pluginId?: string;
+  pluginName?: string;
+}
+
+export interface HarnessConfig {
+  theme: ThemeMode;
+  layoutDensity: LayoutDensity;
+  sendShortcut: SendShortcut;
+  queueBehavior: QueueBehavior;
+  approvalMode: ApprovalMode;
+  workspaceDir: string;
+  defaultProjectsDir: string;
+  defaultScratchDir: string;
+  onboardingCompleted: boolean;
+  activePromptProfileId: string;
+  promptProfiles: PromptProfile[];
+  endpoints: ApiEndpointConfig[];
+  defaultEndpointId: string | null;
+  defaultModel: string;
+  defaultReasoningEffort: ReasoningEffort;
+  orchestrator: OrchestratorConfig;
+  ensemble: EnsembleConfig;
+  mcpServers: McpServerConfig[];
+  preventSleep: boolean;
+  minimizeToTray: boolean;
+  stepDetailLevel: StepDetailLevel;
+  language: LanguageMode;
+  fontFamily: FontFamilyOption;
+  customFontFamily: string;
+  fontSize: number;
+  fontWeight: number;
+  highContrast: boolean;
+  accentColor: string;
+  notifications: NotificationConfig;
+  shortcuts: Record<ShortcutActionId, string>;
+  permissions: PermissionRulesConfig;
+  hooks: HooksConfig;
+  browser: BrowserConfig;
+}
+
+export interface ToolDefinition {
+  name: string;
+  description: string;
+  inputSchema: Record<string, unknown>;
+  risk: ToolRisk;
+  source: 'builtin' | 'mcp' | 'collab' | 'plugin';
+  mcpServerId?: string;
+  pluginId?: string;
+}
+
+export interface FileChangeItem {
+  filePath: string;
+  relPath: string;
+  additions: number;
+  deletions: number;
+  diff: string;
+}
+
+export interface ToolCallRecord {
+  id: string;
+  name: string;
+  args: Record<string, unknown>;
+  status: 'pending_approval' | 'running' | 'done' | 'error' | 'rejected';
+  risk: ToolRisk;
+  result?: string;
+  diff?: string;
+  filePath?: string;
+  additions?: number;
+  deletions?: number;
+  startedAt: number;
+  finishedAt?: number;
+}
+
+export interface ImageAttachment {
+  id: string;
+  name: string;
+  mimeType: string;
+  dataUrl: string;
+}
+
+export interface TurnUsage {
+  inputTokens: number;
+  outputTokens: number;
+  cachedInputTokens?: number;
+  cacheWriteTokens?: number;
+  ttftMs?: number;
+  durationMs: number;
+  steps: number;
+  tokPerSec: number;
+  estimatedCostUsd?: number;
+}
+
+export interface ChatMessage {
+  id: string;
+  role: 'user' | 'assistant';
+  content: string;
+  images?: ImageAttachment[];
+  reasoning?: string;
+  reasoningDurationMs?: number;
+  isCompactionSummary?: boolean;
+  toolCalls?: ToolCallRecord[];
+  changedFiles?: FileChangeItem[];
+  usage?: TurnUsage;
+  createdAt: number;
+  endpointId?: string;
+  protocol?: ApiProtocol;
+  model?: string;
+  reasoningEffort?: ReasoningEffort;
+  error?: string;
+  fromPaneHandle?: string;
+  relayDepth?: number;
+  feedback?: 'up' | 'down' | null;
+}
+
+export interface UsageRecord {
+  id: string;
+  timestamp: number;
+  projectId: string | null;
+  projectName: string;
+  conversationId: string | null;
+  endpointName: string;
+  protocol: ApiProtocol;
+  model: string;
+  inputTokens: number;
+  outputTokens: number;
+  durationMs: number;
+  tokPerSec: number;
+  estimatedCostUsd?: number;
+}
+
+export interface ProjectRuleInfo {
+  name: string;
+  relPath: string;
+  kind: 'rule' | 'memory';
+  size: number;
+}
+
+export interface ProjectContextSnapshot {
+  rules: ProjectRuleInfo[];
+  memoryContent: string;
+  memoryPath: string;
+}
+
+export interface ApprovalRequest {
+  requestId: string;
+  paneId: string;
+  toolCallId: string;
+  toolName: string;
+  risk: ToolRisk;
+  summary: string;
+  matchedDenyRule?: string;
+  args: Record<string, unknown>;
+  diff?: string;
+  filePath?: string;
+}
+
+export type ApprovalDecision = 'approve' | 'approve_session' | 'reject';
+
+export interface PaneDescriptor {
+  id: string;
+  handle: string;
+  title: string;
+  endpointId: string | null;
+  protocol: ApiProtocol;
+  model: string;
+  reasoningEffort: ReasoningEffort;
+  approvalMode: ApprovalMode;
+  executionMode?: ExecutionMode;
+  promptProfileId: string;
+  role: PaneRole;
+  running: boolean;
+}
+
+export interface SavedPaneRecord {
+  id: string;
+  handle: string;
+  title: string;
+  endpointId: string | null;
+  protocol: ApiProtocol;
+  model: string;
+  reasoningEffort: ReasoningEffort;
+  approvalMode: ApprovalMode;
+  executionMode?: ExecutionMode;
+  promptProfileId: string;
+  role: PaneRole;
+  messages: ChatMessage[];
+}
+
+export interface ProjectRecord {
+  id: string;
+  name: string;
+  path: string;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface ConversationRecord {
+  id: string;
+  projectId: string | null;
+  title: string;
+  pinned?: boolean;
+  archived?: boolean;
+  createdAt: number;
+  updatedAt: number;
+  sharedBoard: string;
+  panes: SavedPaneRecord[];
+}
+
+export type AutomationScheduleKind = 'interval' | 'daily' | 'weekdays' | 'weekly' | 'cron';
+
+export type AutomationStatus = 'active' | 'paused' | 'completed';
+
+export interface AutomationRunLog {
+  id: string;
+  startedAt: number;
+  finishedAt?: number;
+  status: 'running' | 'done' | 'error';
+  conversationId?: string;
+  summary?: string;
+  error?: string;
+}
+
+export interface AutomationTask {
+  id: string;
+  name: string;
+  description: string;
+  prompt: string;
+  projectId: string | null;
+  endpointId: string | null;
+  model: string;
+  approvalMode: ApprovalMode;
+  scheduleKind: AutomationScheduleKind;
+  intervalHours?: number;
+  timeOfDay?: string;
+  dayOfWeek?: number;
+  cronExpression?: string;
+  status: AutomationStatus;
+  createdAt: number;
+  updatedAt: number;
+  lastRunAt?: number;
+  nextRunAt?: number;
+  runHistory: AutomationRunLog[];
+}
+
+export interface WorkspaceStoreData {
+  projects: ProjectRecord[];
+  conversations: ConversationRecord[];
+  activeProjectId: string | null;
+  activeConversationId: string | null;
+}
+
+export interface CollabBusMessage {
+  id: string;
+  fromHandle: string;
+  toHandle: string;
+  content: string;
+  relayDepth: number;
+  autoTriggered: boolean;
+  blockedByLimit?: boolean;
+  createdAt: number;
+}
+
+export interface FileSnapshotItem {
+  id: string;
+  filePath: string;
+  relPath: string;
+  existedBefore: boolean;
+  paneHandle: string;
+  turnMessageId?: string;
+  createdAt: number;
+}
+
+export interface RevertFileChange {
+  relPath: string;
+  status: 'modified' | 'added' | 'deleted';
+}
+
+export interface TurnRevertPreview {
+  hasCheckpoint: boolean;
+  files: RevertFileChange[];
+}
+
+export interface BackgroundProcessInfo {
+  id: string;
+  label: string;
+  command: string;
+  pid: number | null;
+  status: 'running' | 'exited' | 'stopped';
+  exitCode: number | null;
+  uptimeSec: number;
+}
+
+export interface McpStatusItem {
+  id: string;
+  name: string;
+  transport?: McpTransport;
+  url: string;
+  command?: string;
+  enabled: boolean;
+  connected: boolean;
+  toolCount: number;
+  tools: string[];
+  error?: string;
+}
+
+export interface ModelDiscoveryResult {
+  ok: boolean;
+  models: string[];
+  discovered?: DiscoveredModelInfo[];
+  error?: string;
+}
+
+export interface CatalogSyncResult {
+  ok: boolean;
+  count: number;
+  source?: string;
+  updatedAt?: number;
+  error?: string;
+}
+
+export interface McpImportResult {
+  importedCount: number;
+  sources: string[];
+  config: HarnessConfig;
+  status: McpStatusItem[];
+}
+
+export type AgentEvent =
+  | {
+      type: 'run_start';
+      conversationId?: string | null;
+      paneId: string;
+      runId: string;
+      messageId: string;
+      endpointId: string;
+      protocol: ApiProtocol;
+      model: string;
+      reasoningEffort: ReasoningEffort;
+    }
+  | { type: 'focus'; conversationId?: string | null; paneId: string; focus: string }
+  | { type: 'reasoning_delta'; conversationId?: string | null; paneId: string; messageId: string; delta: string }
+  | { type: 'text_delta'; conversationId?: string | null; paneId: string; messageId: string; delta: string }
+  | { type: 'tool_start'; conversationId?: string | null; paneId: string; messageId: string; toolCall: ToolCallRecord }
+  | { type: 'tool_update'; conversationId?: string | null; paneId: string; messageId: string; toolCall: ToolCallRecord }
+  | { type: 'approval_request'; conversationId?: string | null; paneId: string; request: ApprovalRequest }
+  | { type: 'approval_resolved'; conversationId?: string | null; paneId: string; requestId: string; decision: ApprovalDecision }
+  | { type: 'artifact'; conversationId?: string | null; paneId: string; title: string; kind: 'diff' | 'markdown' | 'output'; content: string; filePath?: string }
+  | { type: 'bus_message'; conversationId?: string | null; message: CollabBusMessage }
+  | { type: 'board_updated'; conversationId?: string | null; content: string }
+  | { type: 'pane_spawned'; conversationId?: string | null; pane: PaneDescriptor; initialMessage?: ChatMessage }
+  | { type: 'pane_incoming'; conversationId?: string | null; paneId: string; message: ChatMessage; autoRun: boolean }
+  | { type: 'snapshots_updated'; snapshots: FileSnapshotItem[] }
+  | {
+      type: 'compacted';
+      conversationId?: string | null;
+      paneId: string;
+      summaryText: string;
+      compactedCount: number;
+      estimatedBefore: number;
+      estimatedAfter: number;
+    }
+  | { type: 'terminal_data'; data: string; stream: 'stdout' | 'stderr' | 'system' }
+  | { type: 'terminal_status'; running: boolean; cwd: string; mode?: 'pty' | 'pipe' }
+  | { type: 'processes_updated'; processes: BackgroundProcessInfo[] }
+  | { type: 'plugins_updated'; panels: PluginPanelDescriptor[] }
+  | { type: 'plan_updated'; conversationId?: string | null; paneId: string; title?: string; steps: PlanStepItem[] }
+  | { type: 'automations_updated'; tasks: AutomationTask[] }
+  | { type: 'automation_triggered'; taskId: string; conversationId: string; store: WorkspaceStoreData }
+  | {
+      type: 'project_auto_bound';
+      conversationId?: string | null;
+      project: ProjectRecord;
+      store: WorkspaceStoreData;
+      workspaceDir: string;
+    }
+  | { type: 'focus_conversation'; conversationId: string }
+  | { type: 'browser_open_url'; url: string }
+  | {
+      type: 'run_end';
+      conversationId?: string | null;
+      paneId: string;
+      runId: string;
+      messageId: string;
+      usage?: TurnUsage;
+      reasoningDurationMs?: number;
+      changedFiles?: FileChangeItem[];
+      error?: string;
+      aborted?: boolean;
+    };
+
+export interface LlmMessage {
+  role: 'user' | 'assistant' | 'tool';
+  content: string;
+  images?: ImageAttachment[];
+  reasoningContent?: string;
+  toolCalls?: Array<{ id: string; name: string; args: Record<string, unknown> }>;
+  toolCallId?: string;
+  toolName?: string;
+}
+
+export interface LlmTurnResult {
+  text: string;
+  reasoningContent?: string;
+  toolCalls: Array<{ id: string; name: string; args: Record<string, unknown> }>;
+  usage?: {
+    inputTokens: number;
+    outputTokens: number;
+    cachedInputTokens?: number;
+    cacheWriteTokens?: number;
+  };
+}

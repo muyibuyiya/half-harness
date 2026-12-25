@@ -1,0 +1,118 @@
+import { cpSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
+import { rcedit } from 'rcedit';
+
+const ROOT = process.cwd();
+const DISPLAY_VERSION = '1.0.0';
+const RELEASE_NAME = `Half-Harness-${DISPLAY_VERSION}`;
+const OUT_DIR = path.join(ROOT, 'release', RELEASE_NAME);
+const ELECTRON_DIST = path.join(ROOT, 'node_modules', 'electron', 'dist');
+
+if (!existsSync(path.join(ELECTRON_DIST, 'electron.exe'))) {
+  throw new Error(`Electron runtime not found at ${ELECTRON_DIST}`);
+}
+if (!existsSync(path.join(ROOT, 'dist', 'index.html'))) {
+  throw new Error('dist/index.html missing. Run `npm run build` first.');
+}
+if (!existsSync(path.join(ROOT, 'dist-electron', 'main.cjs'))) {
+  throw new Error('dist-electron/main.cjs missing. Run `npm run build` first.');
+}
+
+const dstExe = path.join(OUT_DIR, 'Half Harness.exe');
+let inPlaceRefresh = false;
+
+console.log(`Packaging standalone release into: ${OUT_DIR}`);
+try {
+  rmSync(OUT_DIR, { recursive: true, force: true });
+} catch (err) {
+  const code = (err && typeof err === 'object' && 'code' in err ? String(err.code) : '') || '';
+  if ((code === 'EPERM' || code === 'EBUSY') && existsSync(dstExe)) {
+    console.warn(
+      'Half Harness.exe is currently running; performing clean in-place refresh of resources/app/...'
+    );
+    inPlaceRefresh = true;
+  } else {
+    throw err;
+  }
+}
+
+if (!inPlaceRefresh) {
+  mkdirSync(OUT_DIR, { recursive: true });
+  cpSync(ELECTRON_DIST, OUT_DIR, { recursive: true });
+
+  const srcExe = path.join(OUT_DIR, 'electron.exe');
+  renameSync(srcExe, dstExe);
+
+  // Patch Windows PE icon & product metadata on Half Harness.exe
+  const iconIco = path.join(ROOT, 'assets', 'icon.ico');
+  if (existsSync(iconIco)) {
+    console.log(`Patching executable icon with ${iconIco}...`);
+    await rcedit(dstExe, {
+      icon: iconIco,
+      'version-string': {
+        CompanyName: 'Half Harness',
+        FileDescription: 'Half Harness AI Coding Workbench',
+        ProductName: 'Half Harness',
+        OriginalFilename: 'Half Harness.exe',
+        InternalName: 'Half Harness'
+      },
+      'file-version': '1.0.0.0',
+      'product-version': '1.0.0.0'
+    });
+  }
+
+  const defaultAsar = path.join(OUT_DIR, 'resources', 'default_app.asar');
+  if (existsSync(defaultAsar)) {
+    rmSync(defaultAsar, { force: true });
+  }
+}
+
+const appDir = path.join(OUT_DIR, 'resources', 'app');
+mkdirSync(appDir, { recursive: true });
+
+const pkg = JSON.parse(readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
+const releasePkg = {
+  name: pkg.name,
+  productName: pkg.productName ?? 'Half Harness',
+  version: pkg.version,
+  main: 'dist-electron/main.cjs'
+};
+writeFileSync(path.join(appDir, 'package.json'), JSON.stringify(releasePkg, null, 2), 'utf8');
+
+rmSync(path.join(appDir, 'dist'), { recursive: true, force: true });
+rmSync(path.join(appDir, 'dist-electron'), { recursive: true, force: true });
+cpSync(path.join(ROOT, 'dist'), path.join(appDir, 'dist'), { recursive: true });
+cpSync(path.join(ROOT, 'dist-electron'), path.join(appDir, 'dist-electron'), { recursive: true });
+if (existsSync(path.join(ROOT, 'assets'))) {
+  cpSync(path.join(ROOT, 'assets'), path.join(appDir, 'assets'), { recursive: true });
+}
+
+// Bundle native N-API PTY module (@lydell/node-pty + platform prebuild) for real ConPTY terminal
+const lydellSrc = path.join(ROOT, 'node_modules', '@lydell');
+if (existsSync(lydellSrc)) {
+  const lydellDst = path.join(appDir, 'node_modules', '@lydell');
+  rmSync(lydellDst, { recursive: true, force: true });
+  mkdirSync(path.dirname(lydellDst), { recursive: true });
+  cpSync(lydellSrc, lydellDst, { recursive: true });
+}
+
+// Bundle @vscode/ripgrep native binary for fast .gitignore-aware codebase search
+const vscodeSrc = path.join(ROOT, 'node_modules', '@vscode');
+if (existsSync(vscodeSrc)) {
+  const vscodeDst = path.join(appDir, 'node_modules', '@vscode');
+  rmSync(vscodeDst, { recursive: true, force: true });
+  mkdirSync(path.dirname(vscodeDst), { recursive: true });
+  cpSync(vscodeSrc, vscodeDst, { recursive: true });
+}
+
+writeFileSync(
+  path.join(OUT_DIR, 'VERSION.txt'),
+  `Half Harness ${DISPLAY_VERSION} (${pkg.version})\nBuilt: ${new Date().toISOString()}\nRun "Half Harness.exe" to launch.\n`,
+  'utf8'
+);
+
+console.log(
+  inPlaceRefresh
+    ? `In-place app bundle refreshed: ${dstExe} (relaunch Half Harness.exe to load updates)`
+    : `Standalone package ready: ${dstExe}`
+);

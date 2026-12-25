@@ -1,0 +1,810 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Archive,
+  ChevronDown,
+  ChevronRight,
+  Clock,
+  Columns2,
+  Copy,
+  Download,
+  Edit3,
+  ExternalLink,
+  Folder,
+  FolderOpen,
+  FolderPlus,
+  LayoutGrid,
+  MessageSquare,
+  Palette,
+  Pin,
+  Plug,
+  Plus,
+  Settings,
+  SlidersHorizontal,
+  Trash2
+} from 'lucide-react';
+import { useI18n } from '../i18n';
+import type { ConversationRecord, ProjectRecord, ThemeMode } from '../types';
+import { useContextMenu } from './ContextMenu';
+import type { SettingsTab } from './SettingsModal';
+
+type GroupByMode = 'project' | 'time' | 'none';
+type SortByMode = 'updated' | 'created' | 'title';
+type FilterMode = 'all' | 'pinned' | 'liked' | 'running';
+
+function formatRelativeTime(ts: number): string {
+  const diff = Math.max(0, Date.now() - ts);
+  const mins = Math.floor(diff / 60_000);
+  if (mins < 1) return '刚刚';
+  if (mins < 60) return `${mins}m`;
+  const hrs = Math.floor(mins / 60);
+  if (hrs < 24) return `${hrs}h`;
+  const days = Math.floor(hrs / 24);
+  if (days < 30) return `${days}d`;
+  return `${Math.floor(days / 30)}mo`;
+}
+
+export const Sidebar: React.FC<{
+  projects: ProjectRecord[];
+  conversations: ConversationRecord[];
+  activeProjectId: string | null;
+  activeConversationId: string | null;
+  runningConversationIds: Set<string>;
+  approvalConversationIds?: Set<string>;
+  automationsActiveCount: number;
+  isAutomationsOpen: boolean;
+  pluginsInstalledCount: number;
+  isPluginsOpen: boolean;
+  theme: ThemeMode;
+  mcpToolCount: number;
+  onNewConversation: (projectId?: string | null) => void;
+  onSelectConversation: (conv: ConversationRecord) => void;
+  onRenameConversation: (id: string, title: string) => void;
+  onTogglePinConversation: (id: string) => void;
+  onToggleArchiveConversation: (id: string) => void;
+  onExportConversation: (conv: ConversationRecord) => void;
+  onDeleteConversation: (id: string) => void;
+  onAddProject: () => void;
+  onOpenProjectFolder: (path: string) => void;
+  onDeleteProject: (id: string) => void;
+  onOpenSettings: (tab?: SettingsTab) => void;
+  onOpenAutomations: () => void;
+  onOpenPlugins: () => void;
+  onOpenSplitCollab: () => void;
+  onCycleTheme: () => void;
+}> = ({
+  projects,
+  conversations,
+  activeProjectId,
+  activeConversationId,
+  runningConversationIds,
+  approvalConversationIds,
+  automationsActiveCount,
+  isAutomationsOpen,
+  pluginsInstalledCount,
+  isPluginsOpen,
+  theme,
+  mcpToolCount,
+  onNewConversation,
+  onSelectConversation,
+  onRenameConversation,
+  onTogglePinConversation,
+  onToggleArchiveConversation,
+  onExportConversation,
+  onDeleteConversation,
+  onAddProject,
+  onOpenProjectFolder,
+  onDeleteProject,
+  onOpenSettings,
+  onOpenAutomations,
+  onOpenPlugins,
+  onOpenSplitCollab,
+  onCycleTheme
+}) => {
+  const { t } = useI18n();
+  const { openContextMenu } = useContextMenu();
+  const [collapsedProjects, setCollapsedProjects] = useState<Set<string>>(new Set());
+  const [expandedLimits, setExpandedLimits] = useState<Record<string, number>>({});
+  const [renamingId, setRenamingId] = useState<string | null>(null);
+  const [renameText, setRenameText] = useState('');
+
+  // AGY-style Sidebar Grouping / Sorting / Filtering / Archive state
+  const [filterMenuOpen, setFilterMenuOpen] = useState(false);
+  const [groupBy, setGroupBy] = useState<GroupByMode>('project');
+  const [sortBy, setSortBy] = useState<SortByMode>('updated');
+  const [filterMode, setFilterMode] = useState<FilterMode>('all');
+  const [archivedOnly, setArchivedOnly] = useState(false);
+  const filterPopoverRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!filterMenuOpen) return;
+    const onDown = (e: MouseEvent) => {
+      if (filterPopoverRef.current && !filterPopoverRef.current.contains(e.target as Node)) {
+        setFilterMenuOpen(false);
+      }
+    };
+    window.addEventListener('mousedown', onDown);
+    return () => window.removeEventListener('mousedown', onDown);
+  }, [filterMenuOpen]);
+
+  const toggleProject = (id: string) => {
+    setCollapsedProjects((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  const commitRename = () => {
+    if (renamingId && renameText.trim()) {
+      onRenameConversation(renamingId, renameText.trim());
+    }
+    setRenamingId(null);
+    setRenameText('');
+  };
+
+  const filteredAndSorted = useMemo(() => {
+    const base = conversations.filter((c) => {
+      const isArch = Boolean(c.archived);
+      if (archivedOnly ? !isArch : isArch) return false;
+      if (filterMode === 'pinned') return Boolean(c.pinned);
+      if (filterMode === 'running') return runningConversationIds.has(c.id);
+      if (filterMode === 'liked') {
+        return c.panes.some((p) => p.messages.some((m) => m.feedback === 'up'));
+      }
+      return true;
+    });
+
+    return [...base].sort((a, b) => {
+      const pinDiff = Number(Boolean(b.pinned)) - Number(Boolean(a.pinned));
+      if (pinDiff !== 0) return pinDiff;
+      if (sortBy === 'created') return b.createdAt - a.createdAt;
+      if (sortBy === 'title') return (a.title || '').localeCompare(b.title || '');
+      return b.updatedAt - a.updatedAt;
+    });
+  }, [conversations, archivedOnly, filterMode, sortBy, runningConversationIds]);
+
+  const hasNonDefaultFilter =
+    groupBy !== 'project' || sortBy !== 'updated' || filterMode !== 'all' || archivedOnly;
+
+  const renderConvRow = (conv: ConversationRecord) => {
+    const isActive = !isAutomationsOpen && !isPluginsOpen && activeConversationId === conv.id;
+    const isRunning = runningConversationIds.has(conv.id);
+    const isAwaitingApproval = Boolean(approvalConversationIds?.has(conv.id));
+    const isRenaming = renamingId === conv.id;
+
+    return (
+      <div
+        key={conv.id}
+        onContextMenu={(e) =>
+          openContextMenu(e, [
+            {
+              id: 'rename',
+              label: t('side.rename'),
+              icon: <Edit3 className="h-3.5 w-3.5" />,
+              onClick: () => {
+                setRenamingId(conv.id);
+                setRenameText(conv.title || t('top.newChat'));
+              }
+            },
+            {
+              id: 'pin',
+              label: conv.pinned ? t('side.unpin') : t('side.pin'),
+              icon: <Pin className="h-3.5 w-3.5" />,
+              onClick: () => onTogglePinConversation(conv.id)
+            },
+            {
+              id: 'archive',
+              label: conv.archived ? '取消归档' : '归档对话',
+              icon: <Archive className="h-3.5 w-3.5" />,
+              onClick: () => onToggleArchiveConversation(conv.id)
+            },
+            {
+              id: 'export-md',
+              label: t('side.exportMd'),
+              icon: <Download className="h-3.5 w-3.5" />,
+              onClick: () => onExportConversation(conv)
+            },
+            {
+              id: 'delete',
+              label: t('side.delete'),
+              icon: <Trash2 className="h-3.5 w-3.5" />,
+              danger: true,
+              dividerBefore: true,
+              onClick: () => onDeleteConversation(conv.id)
+            }
+          ])
+        }
+        className="group flex items-center justify-between gap-1.5 rounded-xl px-2.5 py-1.5 text-[12.5px] transition"
+        style={{
+          backgroundColor: isActive ? 'var(--hh-selected)' : 'transparent',
+          color: isActive ? 'var(--hh-fg)' : 'var(--hh-fg-secondary)',
+          fontWeight: isActive ? 500 : 400
+        }}
+        onMouseEnter={(e) => {
+          if (!isActive) e.currentTarget.style.backgroundColor = 'var(--hh-muted)';
+        }}
+        onMouseLeave={(e) => {
+          if (!isActive) e.currentTarget.style.backgroundColor = 'transparent';
+        }}
+      >
+        {isRenaming ? (
+          <input
+            autoFocus
+            value={renameText}
+            onChange={(e) => setRenameText(e.target.value)}
+            onBlur={commitRename}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') commitRename();
+              if (e.key === 'Escape') setRenamingId(null);
+            }}
+            className="w-full rounded-md px-1.5 py-0.5 text-[12.5px] outline-none"
+            style={{
+              backgroundColor: 'var(--hh-card)',
+              border: '1px solid var(--hh-accent)',
+              color: 'var(--hh-fg)'
+            }}
+          />
+        ) : (
+          <>
+            <button
+              type="button"
+              onClick={() => onSelectConversation(conv)}
+              className="flex min-w-0 flex-1 items-center gap-1.5 truncate text-left"
+            >
+              {conv.pinned && <Pin className="h-3 w-3 shrink-0 opacity-60" />}
+              {conv.archived && <Archive className="h-3 w-3 shrink-0 opacity-50" />}
+              <span className="truncate">{conv.title || t('top.newChat')}</span>
+            </button>
+
+            <div className="flex shrink-0 items-center gap-1">
+              {isAwaitingApproval ? (
+                <span
+                  title="等待执行审批"
+                  className="h-2 w-2 animate-pulse rounded-full"
+                  style={{ backgroundColor: 'var(--hh-amber)' }}
+                />
+              ) : isRunning ? (
+                <span
+                  title="后台运行中"
+                  className="h-2 w-2 animate-pulse rounded-full"
+                  style={{ backgroundColor: 'var(--hh-accent)' }}
+                />
+              ) : (
+                <span
+                  className="tabular-nums text-[11px] group-hover:hidden"
+                  style={{ color: 'var(--hh-fg-subtle)' }}
+                >
+                  {formatRelativeTime(conv.updatedAt)}
+                </span>
+              )}
+              <button
+                type="button"
+                title={t('side.delete')}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onDeleteConversation(conv.id);
+                }}
+                className="hidden rounded p-0.5 text-red-500/80 hover:bg-red-500/10 group-hover:block"
+              >
+                <Trash2 className="h-3 w-3" />
+              </button>
+            </div>
+          </>
+        )}
+      </div>
+    );
+  };
+
+  const timeBuckets = useMemo(() => {
+    const now = Date.now();
+    const startOfToday = new Date();
+    startOfToday.setHours(0, 0, 0, 0);
+    const todayTs = startOfToday.getTime();
+    const weekTs = now - 7 * 86_400_000;
+
+    return [
+      { key: 'today', label: t('side.today'), items: filteredAndSorted.filter((c) => c.updatedAt >= todayTs) },
+      {
+        key: 'week',
+        label: t('side.week'),
+        items: filteredAndSorted.filter((c) => c.updatedAt < todayTs && c.updatedAt >= weekTs)
+      },
+      { key: 'older', label: t('side.older'), items: filteredAndSorted.filter((c) => c.updatedAt < weekTs) }
+    ].filter((b) => b.items.length > 0);
+  }, [filteredAndSorted, t]);
+
+  const unassociatedConvs = filteredAndSorted.filter((c) => !c.projectId);
+
+  const cycleGroupBy = () => {
+    const order: GroupByMode[] = ['project', 'time', 'none'];
+    setGroupBy(order[(order.indexOf(groupBy) + 1) % order.length]);
+  };
+  const cycleSortBy = () => {
+    const order: SortByMode[] = ['updated', 'created', 'title'];
+    setSortBy(order[(order.indexOf(sortBy) + 1) % order.length]);
+  };
+  const cycleFilterMode = () => {
+    const order: FilterMode[] = ['all', 'pinned', 'liked', 'running'];
+    setFilterMode(order[(order.indexOf(filterMode) + 1) % order.length]);
+  };
+
+  const groupLabel =
+    groupBy === 'project'
+      ? t('side.groupProject')
+      : groupBy === 'time'
+        ? t('side.groupTime')
+        : t('side.groupNone');
+  const sortLabel =
+    sortBy === 'updated'
+      ? t('side.sortUpdated')
+      : sortBy === 'created'
+        ? t('side.sortCreated')
+        : t('side.sortTitle');
+  const filterLabel =
+    filterMode === 'all'
+      ? t('side.filterAll')
+      : filterMode === 'pinned'
+        ? t('side.filterPinned')
+        : filterMode === 'liked'
+          ? t('side.filterLiked')
+          : t('side.filterRunning');
+
+  return (
+    <aside
+      className="flex h-full w-[248px] shrink-0 flex-col select-none"
+      style={{ backgroundColor: 'transparent', color: 'var(--hh-fg-secondary)' }}
+    >
+      {/* Primary CTA & Quick Nav */}
+      <div className="space-y-1 px-2.5 pb-2 pt-0.5">
+        <button
+          type="button"
+          onClick={() => onNewConversation(activeProjectId)}
+          className="hh-btn-secondary w-full justify-start px-3.5 py-2 text-[12.5px]"
+        >
+          <Plus className="h-4 w-4" style={{ color: 'var(--hh-fg-muted)' }} />
+          <span>{t('side.newChat')}</span>
+        </button>
+
+        <div className="pt-1">
+          <button
+            type="button"
+            onClick={onOpenAutomations}
+            className="flex w-full items-center justify-between rounded-xl px-2.5 py-1.5 text-[13px] transition"
+            style={{
+              backgroundColor: isAutomationsOpen ? 'var(--hh-selected)' : 'transparent',
+              color: isAutomationsOpen ? 'var(--hh-fg)' : undefined,
+              fontWeight: isAutomationsOpen ? 500 : 400
+            }}
+            onMouseEnter={(e) => {
+              if (!isAutomationsOpen) e.currentTarget.style.backgroundColor = 'var(--hh-muted)';
+            }}
+            onMouseLeave={(e) => {
+              if (!isAutomationsOpen) e.currentTarget.style.backgroundColor = 'transparent';
+            }}
+          >
+            <span className="flex items-center gap-2.5">
+              <Clock className="h-4 w-4" style={{ color: 'var(--hh-fg-muted)' }} />
+              <span>{t('side.automations')}</span>
+            </span>
+            {automationsActiveCount > 0 && (
+              <span
+                className="tabular-nums rounded-full px-1.5 py-0.5 text-[10px] font-medium"
+                style={{ backgroundColor: 'var(--hh-accent-soft)', color: 'var(--hh-accent)' }}
+              >
+                {automationsActiveCount}
+              </span>
+            )}
+          </button>
+
+          <button
+            type="button"
+            onClick={onOpenPlugins}
+            className="flex w-full items-center justify-between rounded-xl px-2.5 py-1.5 text-[13px] transition"
+            style={{
+              backgroundColor: isPluginsOpen ? 'var(--hh-selected)' : 'transparent',
+              color: isPluginsOpen ? 'var(--hh-fg)' : undefined,
+              fontWeight: isPluginsOpen ? 500 : 400
+            }}
+            onMouseEnter={(e) => {
+              if (!isPluginsOpen) e.currentTarget.style.backgroundColor = 'var(--hh-muted)';
+            }}
+            onMouseLeave={(e) => {
+              if (!isPluginsOpen) e.currentTarget.style.backgroundColor = 'transparent';
+            }}
+          >
+            <span className="flex items-center gap-2.5">
+              <LayoutGrid className="h-4 w-4" style={{ color: 'var(--hh-fg-muted)' }} />
+              <span>{t('side.plugins')}</span>
+            </span>
+            {pluginsInstalledCount > 0 && (
+              <span
+                className="tabular-nums rounded-full px-1.5 py-0.5 text-[10px] font-medium"
+                style={{ backgroundColor: 'var(--hh-accent-soft)', color: 'var(--hh-accent)' }}
+              >
+                {pluginsInstalledCount}
+              </span>
+            )}
+          </button>
+
+          <button
+            type="button"
+            onClick={onOpenSplitCollab}
+            className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-1.5 text-[13px] transition"
+            onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = 'var(--hh-muted)')}
+            onMouseLeave={(e) => (e.currentTarget.style.backgroundColor = 'transparent')}
+          >
+            <Columns2 className="h-4 w-4" style={{ color: 'var(--hh-fg-muted)' }} />
+            <span>{t('side.ensemble')}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => onOpenSettings('prompts')}
+            className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-1.5 text-[13px] transition"
+            onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = 'var(--hh-muted)')}
+            onMouseLeave={(e) => (e.currentTarget.style.backgroundColor = 'transparent')}
+          >
+            <SlidersHorizontal className="h-4 w-4" style={{ color: 'var(--hh-fg-muted)' }} />
+            <span>{t('side.prompts')}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => onOpenSettings('mcp')}
+            className="flex w-full items-center justify-between rounded-xl px-2.5 py-1.5 text-[13px] transition"
+            onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = 'var(--hh-muted)')}
+            onMouseLeave={(e) => (e.currentTarget.style.backgroundColor = 'transparent')}
+          >
+            <span className="flex items-center gap-2.5">
+              <Plug className="h-4 w-4" style={{ color: 'var(--hh-fg-muted)' }} />
+              <span>{t('side.mcp')}</span>
+            </span>
+            {mcpToolCount > 0 && (
+              <span
+                className="tabular-nums rounded-full px-1.5 py-0.5 text-[10px] font-medium"
+                style={{ backgroundColor: 'var(--hh-accent-soft)', color: 'var(--hh-accent)' }}
+              >
+                {mcpToolCount}
+              </span>
+            )}
+          </button>
+        </div>
+      </div>
+
+      {/* Projects & Conversations Tree + Filter/Group/Sort/Archive Popover */}
+      <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-2.5 py-2">
+        <div>
+          <div className="relative mb-1.5 flex items-center justify-between px-2">
+            <span className="text-[11.5px] font-medium" style={{ color: 'var(--hh-fg-muted)' }}>
+              {archivedOnly ? t('side.archivedChats') : groupBy === 'project' ? t('side.projects') : t('side.convList')}
+            </span>
+
+            <div className="flex items-center gap-0.5">
+              <button
+                type="button"
+                onClick={onAddProject}
+                title="添加本地工作区文件夹"
+                className="hh-btn-icon !h-6 !w-6"
+              >
+                <FolderPlus className="h-3.5 w-3.5" />
+              </button>
+
+              <div ref={filterPopoverRef} className="relative">
+                <button
+                  type="button"
+                  data-active={filterMenuOpen || hasNonDefaultFilter}
+                  onClick={() => setFilterMenuOpen((v) => !v)}
+                  title="分组、排序、筛选与归档"
+                  className="hh-btn-icon !h-6 !w-6"
+                >
+                  <SlidersHorizontal className="h-3.5 w-3.5" />
+                </button>
+
+                {filterMenuOpen && (
+                  <div className="hh-popover-surface absolute left-0 top-full z-50 mt-1.5 w-[224px] overflow-hidden rounded-2xl p-1.5 text-[12.5px]">
+                    <button
+                      type="button"
+                      onClick={cycleGroupBy}
+                      className="flex w-full items-center justify-between rounded-xl px-2.5 py-2 transition"
+                      style={{ color: 'var(--hh-fg)' }}
+                      onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = 'var(--hh-muted)')}
+                      onMouseLeave={(e) => (e.currentTarget.style.backgroundColor = 'transparent')}
+                    >
+                      <span>{t('side.groupBy')}</span>
+                      <span className="flex items-center gap-1 text-[11.5px]" style={{ color: 'var(--hh-fg-muted)' }}>
+                        {groupLabel}
+                        <ChevronRight className="h-3.5 w-3.5 opacity-60" />
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={cycleSortBy}
+                      className="flex w-full items-center justify-between rounded-xl px-2.5 py-2 transition"
+                      style={{ color: 'var(--hh-fg)' }}
+                      onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = 'var(--hh-muted)')}
+                      onMouseLeave={(e) => (e.currentTarget.style.backgroundColor = 'transparent')}
+                    >
+                      <span>{t('side.sortBy')}</span>
+                      <span className="flex items-center gap-1 text-[11.5px]" style={{ color: 'var(--hh-fg-muted)' }}>
+                        {sortLabel}
+                        <ChevronRight className="h-3.5 w-3.5 opacity-60" />
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={cycleFilterMode}
+                      className="flex w-full items-center justify-between rounded-xl px-2.5 py-2 transition"
+                      style={{ color: 'var(--hh-fg)' }}
+                      onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = 'var(--hh-muted)')}
+                      onMouseLeave={(e) => (e.currentTarget.style.backgroundColor = 'transparent')}
+                    >
+                      <span>{t('side.filter')}</span>
+                      <span className="flex items-center gap-1 text-[11.5px]" style={{ color: 'var(--hh-fg-muted)' }}>
+                        {filterLabel}
+                        <ChevronRight className="h-3.5 w-3.5 opacity-60" />
+                      </span>
+                    </button>
+
+                    <div
+                      className="mt-1 flex items-center justify-between rounded-xl px-2.5 py-2"
+                      style={{ borderTop: '1px solid var(--hh-divider)', color: 'var(--hh-fg)' }}
+                    >
+                      <span>{t('side.archivedOnly')}</span>
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={archivedOnly}
+                        onClick={() => setArchivedOnly((v) => !v)}
+                        className="relative inline-flex h-[20px] w-[36px] shrink-0 cursor-pointer items-center rounded-full transition-colors"
+                        style={{
+                          backgroundColor: archivedOnly ? 'var(--hh-accent)' : 'var(--hh-border-strong)'
+                        }}
+                      >
+                        <span
+                          className="inline-block h-[16px] w-[16px] transform rounded-full bg-white shadow-sm transition-transform"
+                          style={{ transform: archivedOnly ? 'translateX(18px)' : 'translateX(2px)' }}
+                        />
+                      </button>
+                    </div>
+
+                    {hasNonDefaultFilter && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setGroupBy('project');
+                          setSortBy('updated');
+                          setFilterMode('all');
+                          setArchivedOnly(false);
+                        }}
+                        className="mt-1 w-full rounded-xl px-2.5 py-1.5 text-center text-[11.5px] font-medium transition"
+                        style={{ color: 'var(--hh-accent)' }}
+                        onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = 'var(--hh-accent-soft)')}
+                        onMouseLeave={(e) => (e.currentTarget.style.backgroundColor = 'transparent')}
+                      >
+                        重置筛选条件
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+
+          {/* Render Mode A: Grouped by Project */}
+          {groupBy === 'project' && !archivedOnly && (
+            <>
+              {projects.length === 0 ? (
+                <button
+                  type="button"
+                  onClick={onAddProject}
+                  className="flex w-full items-center gap-2 rounded-xl px-2.5 py-2 text-left text-[12px] transition"
+                  style={{
+                    color: 'var(--hh-fg-muted)',
+                    border: '1px dashed var(--hh-border-strong)'
+                  }}
+                  onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = 'var(--hh-muted)')}
+                  onMouseLeave={(e) => (e.currentTarget.style.backgroundColor = 'transparent')}
+                >
+                  <FolderPlus className="h-3.5 w-3.5 shrink-0" />
+                  <span>{t('side.addProject')}</span>
+                </button>
+              ) : (
+                <div className="space-y-1">
+                  {projects.map((proj) => {
+                    const isCollapsed = collapsedProjects.has(proj.id);
+                    const projConvs = filteredAndSorted.filter((c) => c.projectId === proj.id);
+                    const limit = expandedLimits[proj.id] ?? 5;
+                    const visibleConvs = projConvs.slice(0, limit);
+                    const hiddenCount = Math.max(0, projConvs.length - visibleConvs.length);
+
+                    return (
+                      <div key={proj.id}>
+                        <div
+                          onContextMenu={(e) =>
+                            openContextMenu(e, [
+                              {
+                                id: 'new-in-proj',
+                                label: '在此项目中新建对话',
+                                icon: <Plus className="h-3.5 w-3.5" />,
+                                onClick: () => onNewConversation(proj.id)
+                              },
+                              {
+                                id: 'open-folder',
+                                label: '在资源管理器中打开',
+                                icon: <ExternalLink className="h-3.5 w-3.5" />,
+                                onClick: () => onOpenProjectFolder(proj.path)
+                              },
+                              {
+                                id: 'copy-path',
+                                label: '复制项目路径',
+                                icon: <Copy className="h-3.5 w-3.5" />,
+                                onClick: () => void navigator.clipboard.writeText(proj.path)
+                              },
+                              {
+                                id: 'remove-proj',
+                                label: '从列表中移除项目',
+                                icon: <Trash2 className="h-3.5 w-3.5" />,
+                                danger: true,
+                                dividerBefore: true,
+                                onClick: () => onDeleteProject(proj.id)
+                              }
+                            ])
+                          }
+                          className="group flex items-center justify-between rounded-xl px-2 py-1.5 text-[12.5px] font-medium transition"
+                          style={{
+                            color:
+                              activeProjectId === proj.id ? 'var(--hh-fg)' : 'var(--hh-fg-secondary)'
+                          }}
+                          onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = 'var(--hh-muted)')}
+                          onMouseLeave={(e) => (e.currentTarget.style.backgroundColor = 'transparent')}
+                        >
+                          <button
+                            type="button"
+                            onClick={() => toggleProject(proj.id)}
+                            title={proj.path}
+                            className="flex min-w-0 flex-1 items-center gap-1.5 text-left"
+                          >
+                            {isCollapsed ? (
+                              <ChevronRight className="h-3 w-3 shrink-0" style={{ color: 'var(--hh-fg-subtle)' }} />
+                            ) : (
+                              <ChevronDown className="h-3 w-3 shrink-0" style={{ color: 'var(--hh-fg-subtle)' }} />
+                            )}
+                            {isCollapsed ? (
+                              <Folder className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--hh-fg-muted)' }} />
+                            ) : (
+                              <FolderOpen className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--hh-fg-muted)' }} />
+                            )}
+                            <span className="truncate">{proj.name}</span>
+                          </button>
+
+                          <div className="flex items-center gap-0.5 opacity-0 transition group-hover:opacity-100">
+                            <button
+                              type="button"
+                              title="在此项目中新建对话"
+                              onClick={() => onNewConversation(proj.id)}
+                              className="rounded p-0.5 hover:bg-black/5"
+                            >
+                              <Plus className="h-3.5 w-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              title="从列表中移除项目"
+                              onClick={() => onDeleteProject(proj.id)}
+                              className="rounded p-0.5 hover:text-red-500"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
+                        </div>
+
+                        {!isCollapsed && (
+                          <div className="mt-0.5 space-y-0.5 pl-3.5">
+                            {visibleConvs.map(renderConvRow)}
+                            {hiddenCount > 0 && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setExpandedLimits((prev) => ({ ...prev, [proj.id]: limit + 5 }))
+                                }
+                                className="w-full rounded-lg px-2.5 py-1 text-left text-[11.5px]"
+                                style={{ color: 'var(--hh-fg-muted)' }}
+                              >
+                                展开其余 {hiddenCount} 个会话
+                              </button>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+
+              {unassociatedConvs.length > 0 && (
+                <div className="mt-4">
+                  <div className="mb-1 flex items-center justify-between px-2">
+                    <span className="flex items-center gap-1 text-[11.5px] font-medium" style={{ color: 'var(--hh-fg-muted)' }}>
+                      <MessageSquare className="h-3 w-3" />
+                      {t('side.unassociated')}
+                    </span>
+                    <button
+                      type="button"
+                      title="新建自由对话"
+                      onClick={() => onNewConversation(null)}
+                      className="rounded p-0.5"
+                      style={{ color: 'var(--hh-fg-muted)' }}
+                    >
+                      <Plus className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                  <div className="space-y-0.5">{unassociatedConvs.map(renderConvRow)}</div>
+                </div>
+              )}
+            </>
+          )}
+
+          {/* Render Mode B: Grouped by Time */}
+          {groupBy === 'time' && !archivedOnly && (
+            <div className="space-y-3">
+              {timeBuckets.length === 0 ? (
+                <div className="px-2 py-4 text-center text-[11.5px]" style={{ color: 'var(--hh-fg-subtle)' }}>
+                  暂无匹配对话
+                </div>
+              ) : (
+                timeBuckets.map((b) => (
+                  <div key={b.key}>
+                    <div className="mb-1 px-2 text-[11px] font-medium" style={{ color: 'var(--hh-fg-subtle)' }}>
+                      {b.label}
+                    </div>
+                    <div className="space-y-0.5">{b.items.map(renderConvRow)}</div>
+                  </div>
+                ))
+              )}
+            </div>
+          )}
+
+          {/* Render Mode C: Flat List or Archived Only */}
+          {(groupBy === 'none' || archivedOnly) && (
+            <div className="space-y-0.5">
+              {filteredAndSorted.length === 0 ? (
+                <div className="px-2 py-4 text-center text-[11.5px]" style={{ color: 'var(--hh-fg-subtle)' }}>
+                  {archivedOnly ? '暂无已归档对话' : '暂无匹配对话'}
+                </div>
+              ) : (
+                filteredAndSorted.map(renderConvRow)
+              )}
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Sidebar Footer */}
+      <div
+        className="flex items-center justify-between px-3 py-2.5"
+        style={{ borderTop: '1px solid var(--hh-divider)' }}
+      >
+        <button
+          type="button"
+          onClick={() => onOpenSettings('general')}
+          className="inline-flex items-center gap-2 rounded-xl px-2.5 py-1.5 text-[13px] font-medium transition"
+          style={{ color: 'var(--hh-fg-secondary)' }}
+          onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = 'var(--hh-muted)')}
+          onMouseLeave={(e) => (e.currentTarget.style.backgroundColor = 'transparent')}
+        >
+          <Settings className="h-4 w-4" />
+          <span>{t('side.settings')}</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={onCycleTheme}
+          title={`当前主题: ${theme}（点击快速切换）`}
+          className="hh-btn-icon"
+        >
+          <Palette className="h-3.5 w-3.5" />
+        </button>
+      </div>
+    </aside>
+  );
+};

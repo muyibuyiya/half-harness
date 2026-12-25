@@ -1,0 +1,1644 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  ArrowUp,
+  AtSign,
+  Brain,
+  Check,
+  ChevronDown,
+  Clipboard,
+  ClipboardList,
+  Command,
+  Copy,
+  Database,
+  Eraser,
+  FileCode2,
+  FileText,
+  Folder,
+  FolderOpen,
+  FolderPlus,
+  FolderX,
+  Gauge,
+  Layers,
+  ListPlus,
+  Monitor,
+  Paperclip,
+  Plug,
+  Plus,
+  Scissors,
+  Search,
+  Shield,
+  ShieldAlert,
+  ShieldCheck,
+  ShieldOff,
+  SlidersHorizontal,
+  Sparkles,
+  Square,
+  X
+} from 'lucide-react';
+import { useI18n } from '../i18n';
+import type {
+  ApprovalDecision,
+  ApprovalMode,
+  ApprovalRequest,
+  ContextInspectionResult,
+  CustomCommandEntry,
+  ExecutionMode,
+  HarnessConfig,
+  ImageAttachment,
+  LlmMessage,
+  PaneState,
+  ProjectRecord,
+  ReasoningEffort,
+  TextFileAttachment
+} from '../types';
+import {
+  clampEffortForProfile,
+  formatContextWindow,
+  getEffortOptionsForProfile,
+  inferReasoningProfile,
+  protocolShortLabel
+} from '../utils/reasoning';
+import { useContextMenu } from './ContextMenu';
+import { DiffView } from './DiffView';
+import { ModelBrandIcon } from './ModelBrandIcon';
+import { PopoverMenu, type PopoverOption } from './PopoverMenu';
+
+const BUILTIN_SLASH_COMMANDS = [
+  { cmd: '/plan', desc: '切换规划模式（Plan Mode：只读分析并生成可审批计划）', custom: false },
+  { cmd: '/compact', desc: '压缩早期对话上下文，释放上下文窗口', custom: false },
+  { cmd: '/clear', desc: '清空当前对话', custom: false },
+  { cmd: '/undo', desc: '撤销最近一次文件修改', custom: false },
+  { cmd: '/orchestrator', desc: '将当前席位设为唯一 Orchestrator 总控', custom: false },
+  { cmd: '/mode ask', desc: '切换到询问审批模式', custom: false },
+  { cmd: '/mode auto', desc: '切换到自动执行模式（保留高危拦截）', custom: false },
+  { cmd: '/mode unrestricted', desc: '切换到无限制模式（跳过所有拦截）', custom: false },
+  { cmd: '/mode read-only', desc: '切换到仅只读模式', custom: false },
+  { cmd: '/mcp', desc: '重连 MCP 服务器', custom: false },
+  { cmd: '/settings', desc: '打开设置面板', custom: false }
+];
+
+const APPROVAL_OPTIONS: PopoverOption[] = [
+  { value: 'ask', label: '询问审批', description: '写入文件与运行命令前征得同意' },
+  { value: 'auto', label: '自动执行', description: '自动执行常规操作，仅拦截高危命令' },
+  { value: 'unrestricted', label: '无限制', description: '跳过全部拦截（含高危黑名单，请谨慎）' },
+  { value: 'read-only', label: '仅只读', description: '禁止修改文件与执行命令' }
+];
+
+export interface ComposerDraft {
+  text: string;
+  images: ImageAttachment[];
+  attachedFiles: TextFileAttachment[];
+}
+
+export const EMPTY_COMPOSER_DRAFT: ComposerDraft = {
+  text: '',
+  images: [],
+  attachedFiles: []
+};
+
+export const FloatingComposer: React.FC<{
+  pane: PaneState;
+  peers: PaneState[];
+  config: HarnessConfig;
+  projects?: ProjectRecord[];
+  boundProjectId?: string | null;
+  draft: ComposerDraft;
+  workspaceFiles: string[];
+  customCommands: CustomCommandEntry[];
+  sharedBoard: string;
+  projectMemory: string;
+  compact?: boolean;
+  externalDraft?: { text: string; nonce: number } | null;
+  onDraftChange: (updater: (prev: ComposerDraft) => ComposerDraft) => void;
+  onSelectProject?: (projectId: string | null) => void;
+  onOpenCreateProject?: () => void;
+  onPreviewImages: (images: ImageAttachment[], index: number) => void;
+  onIgnoreDenyRule?: (rule: string, requestId: string) => void;
+  onUpdatePane: (patch: Partial<PaneState>) => void;
+  onSend: (text: string, images?: ImageAttachment[]) => void;
+  onQueuePrompt: (text: string) => void;
+  onClearQueueItem: (idx: number) => void;
+  onAbort: () => void;
+  onDecideApproval: (requestId: string, decision: ApprovalDecision) => void;
+  onOpenApiSettings: () => void;
+  onAddProject: () => void;
+  onOpenMcpDrawer: () => void;
+  onOpenMcpSettings: () => void;
+}> = ({
+  pane,
+  peers,
+  config,
+  projects = [],
+  boundProjectId = null,
+  draft,
+  workspaceFiles,
+  customCommands,
+  sharedBoard,
+  projectMemory,
+  compact = false,
+  externalDraft,
+  onDraftChange,
+  onSelectProject,
+  onOpenCreateProject,
+  onPreviewImages,
+  onIgnoreDenyRule,
+  onUpdatePane,
+  onSend,
+  onQueuePrompt,
+  onClearQueueItem,
+  onAbort,
+  onDecideApproval,
+  onOpenApiSettings,
+  onAddProject,
+  onOpenMcpDrawer,
+  onOpenMcpSettings
+}) => {
+  const { t } = useI18n();
+  const { openContextMenu } = useContextMenu();
+  const { text, images, attachedFiles } = draft;
+  const setText = (next: string | ((prev: string) => string)) =>
+    onDraftChange((prev) => ({
+      ...prev,
+      text: typeof next === 'function' ? next(prev.text) : next
+    }));
+  const setImages = (next: ImageAttachment[] | ((prev: ImageAttachment[]) => ImageAttachment[])) =>
+    onDraftChange((prev) => ({
+      ...prev,
+      images: typeof next === 'function' ? next(prev.images) : next
+    }));
+  const setAttachedFiles = (
+    next: TextFileAttachment[] | ((prev: TextFileAttachment[]) => TextFileAttachment[])
+  ) =>
+    onDraftChange((prev) => ({
+      ...prev,
+      attachedFiles: typeof next === 'function' ? next(prev.attachedFiles) : next
+    }));
+
+  const [dragActive, setDragActive] = useState(false);
+  const [contextMenuOpen, setContextMenuOpen] = useState(false);
+  const [projectMenuOpen, setProjectMenuOpen] = useState(false);
+  const [projectSearch, setProjectSearch] = useState('');
+  const [confirmUnrestricted, setConfirmUnrestricted] = useState(false);
+  const [openMetricPopover, setOpenMetricPopover] = useState<'stats' | 'tokens' | 'context' | null>(null);
+  const [contextSnap, setContextSnap] = useState<ContextInspectionResult | null>(null);
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const contextMenuRef = useRef<HTMLDivElement | null>(null);
+  const projectMenuRef = useRef<HTMLDivElement | null>(null);
+  const telemetryBarRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!openMetricPopover) return;
+    const onDown = (e: MouseEvent) => {
+      if (telemetryBarRef.current && !telemetryBarRef.current.contains(e.target as Node)) {
+        setOpenMetricPopover(null);
+      }
+    };
+    window.addEventListener('mousedown', onDown);
+    return () => window.removeEventListener('mousedown', onDown);
+  }, [openMetricPopover]);
+
+  useEffect(() => {
+    if (openMetricPopover !== 'context') return;
+    const history: LlmMessage[] = pane.messages
+      .filter((m) => m.content.trim().length > 0 || (m.images && m.images.length > 0))
+      .map((m) => ({
+        role: m.isCompactionSummary ? 'user' : m.role,
+        content: m.content,
+        images: m.images
+      }));
+    void window.halfHarness
+      .inspectContext(
+        {
+          id: pane.id,
+          handle: pane.handle,
+          title: pane.title,
+          endpointId: pane.endpointId,
+          protocol: pane.protocol,
+          model: pane.model,
+          reasoningEffort: pane.reasoningEffort,
+          approvalMode: pane.approvalMode,
+          executionMode: pane.executionMode ?? 'execute',
+          promptProfileId: pane.promptProfileId,
+          role: pane.role,
+          running: pane.running
+        },
+        history
+      )
+      .then(setContextSnap)
+      .catch(() => undefined);
+  }, [openMetricPopover, pane.messages.length, pane.model, pane.promptProfileId]);
+
+  useEffect(() => {
+    if (!contextMenuOpen) return;
+    const onDown = (e: MouseEvent) => {
+      if (contextMenuRef.current && !contextMenuRef.current.contains(e.target as Node)) {
+        setContextMenuOpen(false);
+      }
+    };
+    window.addEventListener('mousedown', onDown);
+    return () => window.removeEventListener('mousedown', onDown);
+  }, [contextMenuOpen]);
+
+  useEffect(() => {
+    if (!projectMenuOpen) return;
+    const onDown = (e: MouseEvent) => {
+      if (projectMenuRef.current && !projectMenuRef.current.contains(e.target as Node)) {
+        setProjectMenuOpen(false);
+      }
+    };
+    window.addEventListener('mousedown', onDown);
+    return () => window.removeEventListener('mousedown', onDown);
+  }, [projectMenuOpen]);
+
+  const boundProject = useMemo(
+    () => projects.find((p) => p.id === boundProjectId) ?? null,
+    [projects, boundProjectId]
+  );
+
+  const filteredProjects = useMemo(() => {
+    const q = projectSearch.trim().toLowerCase();
+    if (!q) return projects;
+    return projects.filter(
+      (p) => p.name.toLowerCase().includes(q) || p.path.toLowerCase().includes(q)
+    );
+  }, [projects, projectSearch]);
+
+  const handlePickFilesOrImages = async () => {
+    setContextMenuOpen(false);
+    const res = await window.halfHarness.pickAttachments();
+    if (res.images.length > 0) {
+      setImages((prev) => [...prev, ...res.images].slice(0, 6));
+    }
+    if (res.files.length > 0) {
+      setAttachedFiles((prev) => [...prev, ...res.files].slice(0, 6));
+    }
+    textareaRef.current?.focus();
+  };
+
+  const appendImageFiles = (files: FileList | File[]) => {
+    const arr = Array.from(files).filter((f) => f.type.startsWith('image/'));
+    if (arr.length === 0) return;
+    for (const file of arr.slice(0, 6)) {
+      if (file.size > 8 * 1024 * 1024) continue;
+      const reader = new FileReader();
+      reader.onload = () => {
+        const dataUrl = typeof reader.result === 'string' ? reader.result : '';
+        if (!dataUrl) return;
+        setImages((prev) => {
+          if (prev.length >= 6) return prev;
+          return [
+            ...prev,
+            {
+              id: `img-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+              name: file.name || 'clipboard-image.png',
+              mimeType: file.type || 'image/png',
+              dataUrl
+            }
+          ];
+        });
+      };
+      reader.readAsDataURL(file);
+    }
+  };
+
+  useEffect(() => {
+    if (externalDraft && externalDraft.text) {
+      setText((prev) => (prev ? `${prev}\n${externalDraft.text}` : externalDraft.text));
+      textareaRef.current?.focus();
+    }
+  }, [externalDraft?.nonce]);
+
+  // Real enabled models from configured providers only
+  const modelOptions: PopoverOption[] = useMemo(() => {
+    const opts: PopoverOption[] = [];
+    for (const ep of config.endpoints) {
+      if (!ep.enabled) continue;
+      for (const m of ep.models) {
+        if (!m.enabled) continue;
+        opts.push({
+          value: `${ep.id}::${m.id}`,
+          label: m.id,
+          group: `${ep.name} · ${protocolShortLabel(ep.protocol)}`,
+          icon: <ModelBrandIcon modelId={m.id} providerName={ep.name} size={14} />
+        });
+      }
+    }
+    return opts;
+  }, [config.endpoints]);
+
+  const currentEndpoint = useMemo(
+    () => config.endpoints.find((e) => e.id === pane.endpointId),
+    [config.endpoints, pane.endpointId]
+  );
+
+  const activeModelMeta = useMemo(
+    () => (pane.model ? currentEndpoint?.models.find((m) => m.id === pane.model) : undefined),
+    [currentEndpoint, pane.model]
+  );
+
+  // Dynamically derive reasoning effort options strictly from the currently selected model!
+  const currentReasoningProfile = useMemo(() => {
+    if (!pane.model) return 'none';
+    if (activeModelMeta) return activeModelMeta.reasoningProfile;
+    return inferReasoningProfile(pane.model, currentEndpoint?.protocol ?? pane.protocol);
+  }, [activeModelMeta, currentEndpoint, pane.model, pane.protocol]);
+
+  const activeContextWindow =
+    activeModelMeta?.contextWindow && activeModelMeta.contextWindow > 0
+      ? activeModelMeta.contextWindow
+      : 200_000;
+
+  const approvalOptions: PopoverOption[] = useMemo(
+    () => [
+      { value: 'ask', label: t('comp.ask'), description: t('comp.askDesc') },
+      { value: 'auto', label: t('comp.auto'), description: t('comp.autoDesc') },
+      { value: 'unrestricted', label: t('comp.unrestricted'), description: t('comp.unrestrictedDesc') },
+      { value: 'read-only', label: t('comp.readOnly'), description: t('comp.readOnlyDesc') }
+    ],
+    [t]
+  );
+
+  const effortOptions = useMemo(
+    () => getEffortOptionsForProfile(currentReasoningProfile, t),
+    [currentReasoningProfile, t]
+  );
+
+  const clampedEffort = clampEffortForProfile(pane.reasoningEffort, currentReasoningProfile);
+
+  const currentModelValue =
+    pane.endpointId && pane.model ? `${pane.endpointId}::${pane.model}` : '';
+  const hasModels = modelOptions.length > 0;
+
+  const promptOptions: PopoverOption[] = useMemo(
+    () =>
+      config.promptProfiles.map((p) => ({
+        value: p.id,
+        label: p.name,
+        description: p.description
+      })),
+    [config.promptProfiles]
+  );
+
+  const allSlashCommands = useMemo(
+    () => [
+      ...BUILTIN_SLASH_COMMANDS,
+      ...customCommands.map((c) => ({ cmd: c.cmd, desc: c.description, custom: true }))
+    ],
+    [customCommands]
+  );
+
+  const slashMatches = useMemo(() => {
+    const trimmed = text.trimStart();
+    if (!trimmed.startsWith('/')) return [];
+    const q = trimmed.toLowerCase();
+    return allSlashCommands.filter((c) => c.cmd.startsWith(q));
+  }, [text, allSlashCommands]);
+
+  const fileQuery = useMemo(() => {
+    const match = text.match(/(?:^|\s)@([^\s@]*)$/);
+    return match ? match[1] : null;
+  }, [text]);
+
+  const peerMatches = useMemo(() => {
+    if (fileQuery === null) return [];
+    const q = fileQuery.toLowerCase();
+    return peers
+      .filter((p) => p.id !== pane.id && (!q || p.handle.toLowerCase().includes(q)))
+      .map((p) => p.handle);
+  }, [fileQuery, peers, pane.id]);
+
+  const fileMatches = useMemo(() => {
+    if (fileQuery === null) return [];
+    const q = fileQuery.toLowerCase();
+    return workspaceFiles.filter((f) => (q ? f.toLowerCase().includes(q) : true)).slice(0, 10);
+  }, [fileQuery, workspaceFiles]);
+
+  const insertFileRef = (filePath: string) => {
+    setText((prev) => prev.replace(/(^|\s)@[^\s@]*$/, `$1@${filePath} `));
+    textareaRef.current?.focus();
+  };
+
+  const handleSubmit = (override?: string) => {
+    const rawVal = (override ?? text).trim();
+    const attachedImgs = override ? [] : images;
+    const attachedDocs = override ? [] : attachedFiles;
+    if (!rawVal && attachedImgs.length === 0 && attachedDocs.length === 0) return;
+
+    let finalVal = rawVal;
+    if (attachedDocs.length > 0) {
+      const blocks = attachedDocs
+        .map((f) => `--- Attached File: ${f.name} ---\n\`\`\`\n${f.content}\n\`\`\``)
+        .join('\n\n');
+      finalVal = finalVal ? `${finalVal}\n\n${blocks}` : blocks;
+    }
+
+    setText('');
+    if (!override) {
+      setImages([]);
+      setAttachedFiles([]);
+    }
+    if (pane.running && !finalVal.startsWith('/')) {
+      if (config.queueBehavior === 'steer') {
+        onAbort();
+        setTimeout(() => onSend(finalVal, attachedImgs.length ? attachedImgs : undefined), 80);
+      } else {
+        onQueuePrompt(finalVal);
+      }
+    } else {
+      onSend(finalVal, attachedImgs.length ? attachedImgs : undefined);
+    }
+  };
+
+  const telemetry = useMemo(() => {
+    let turns = 0;
+    let steps = 0;
+    let totalIn = 0;
+    let totalOut = 0;
+    let cachedIn = 0;
+    let cacheWrite = 0;
+    let totalDurationMs = 0;
+    let ttftSumMs = 0;
+    let ttftCount = 0;
+    let lastTps = 0;
+    let toolCallsCount = 0;
+
+    for (const m of pane.messages) {
+      if (m.role === 'assistant') {
+        turns++;
+        toolCallsCount += m.toolCalls?.length ?? 0;
+        if (m.usage) {
+          steps += m.usage.steps;
+          totalIn += m.usage.inputTokens;
+          totalOut += m.usage.outputTokens;
+          cachedIn += m.usage.cachedInputTokens ?? 0;
+          cacheWrite += m.usage.cacheWriteTokens ?? 0;
+          totalDurationMs += m.usage.durationMs ?? 0;
+          if (typeof m.usage.ttftMs === 'number' && m.usage.ttftMs > 0) {
+            ttftSumMs += m.usage.ttftMs;
+            ttftCount++;
+          }
+          if (m.usage.tokPerSec > 0) lastTps = m.usage.tokPerSec;
+        }
+      }
+    }
+    const approxContext = totalIn + totalOut;
+    const uncachedIn = Math.max(0, totalIn - cachedIn);
+    const cacheHitPct = totalIn > 0 ? Math.round((cachedIn / totalIn) * 100) : 0;
+    const avgTtftMs = ttftCount > 0 ? Math.round(ttftSumMs / ttftCount) : 0;
+    const pct = Math.min(100, Math.round((approxContext / activeContextWindow) * 1000) / 10);
+    return {
+      turns,
+      steps,
+      toolCallsCount,
+      totalIn,
+      totalOut,
+      uncachedIn,
+      cachedIn,
+      cacheWrite,
+      cacheHitPct,
+      totalDurationMs,
+      avgTtftMs,
+      approxContext,
+      lastTps,
+      pct,
+      contextWindow: activeContextWindow
+    };
+  }, [pane.messages, activeContextWindow]);
+
+  if (pane.pendingApproval) {
+    const req: ApprovalRequest = pane.pendingApproval;
+    return (
+      <div className={`mx-auto w-full ${compact ? '' : 'max-w-[768px]'}`}>
+        <div className="hh-popover-surface rounded-[22px] p-4">
+          <div className="flex items-start gap-2.5">
+            <div
+              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl"
+              style={{ backgroundColor: 'var(--hh-amber-bg)', color: 'var(--hh-amber)' }}
+            >
+              <ShieldAlert className="h-4 w-4" />
+            </div>
+            <div className="min-w-0">
+              <div className="text-[13px] font-semibold" style={{ color: 'var(--hh-fg)' }}>
+                请求执行权限 · {req.toolName}
+              </div>
+              <div className="hh-code-font mt-0.5 text-[12px]" style={{ color: 'var(--hh-fg-secondary)' }}>
+                {req.summary}
+              </div>
+            </div>
+          </div>
+
+          <div className="mt-3">
+            {req.diff ? (
+              <DiffView diff={req.diff} maxHeightClass="max-h-52" />
+            ) : (
+              <pre
+                className="hh-code-font max-h-36 overflow-auto rounded-xl p-2.5 text-[11.5px]"
+                style={{
+                  backgroundColor: 'var(--hh-well)',
+                  border: '1px solid var(--hh-border)',
+                  color: 'var(--hh-fg-secondary)'
+                }}
+              >
+                {JSON.stringify(req.args, null, 2)}
+              </pre>
+            )}
+          </div>
+
+          <div className="mt-3 flex flex-wrap items-center justify-end gap-2">
+            {req.matchedDenyRule && onIgnoreDenyRule && (
+              <button
+                type="button"
+                onClick={() => onIgnoreDenyRule(req.matchedDenyRule!, req.requestId)}
+                className="mr-auto inline-flex items-center gap-1 rounded-full px-3 py-1.5 text-[11.5px] font-medium transition"
+                style={{
+                  backgroundColor: 'var(--hh-well)',
+                  border: '1px solid var(--hh-border)',
+                  color: 'var(--hh-fg-secondary)'
+                }}
+              >
+                <ShieldOff className="h-3.5 w-3.5" />
+                不再拦截「{req.matchedDenyRule.trim()}」
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => onDecideApproval(req.requestId, 'reject')}
+              className="inline-flex items-center gap-1 rounded-full px-3.5 py-1.5 text-[12px] font-medium"
+              style={{
+                backgroundColor: 'var(--hh-muted)',
+                border: '1px solid var(--hh-border)',
+                color: 'var(--hh-fg-secondary)'
+              }}
+            >
+              <X className="h-3.5 w-3.5" />
+              拒绝
+            </button>
+            <button
+              type="button"
+              onClick={() => onDecideApproval(req.requestId, 'approve_session')}
+              className="inline-flex items-center gap-1 rounded-full px-3.5 py-1.5 text-[12px] font-medium"
+              style={{ backgroundColor: 'var(--hh-accent-soft)', color: 'var(--hh-accent)' }}
+            >
+              <ShieldCheck className="h-3.5 w-3.5" />
+              本会话持续允许
+            </button>
+            <button
+              type="button"
+              onClick={() => onDecideApproval(req.requestId, 'approve')}
+              className="inline-flex items-center gap-1 rounded-full px-4 py-1.5 text-[12px] font-semibold"
+              style={{ backgroundColor: 'var(--hh-accent)', color: 'var(--hh-accent-fg)' }}
+            >
+              <Check className="h-3.5 w-3.5" />
+              确认允许
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  const ringRadius = 5.5;
+  const ringCirc = 2 * Math.PI * ringRadius;
+  const ringOffset = ringCirc * (1 - telemetry.pct / 100);
+
+  return (
+    <div className={`relative mx-auto w-full ${compact ? '' : 'max-w-[768px]'}`}>
+      {pane.queuedPrompts.length > 0 && (
+        <div
+          className="mb-1.5 flex flex-wrap items-center gap-1.5 rounded-xl px-3 py-1.5 text-[11.5px]"
+          style={{ backgroundColor: 'var(--hh-well)', border: '1px solid var(--hh-border)' }}
+        >
+          <ListPlus className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--hh-accent)' }} />
+          <span style={{ color: 'var(--hh-fg-muted)' }}>队列中 ({pane.queuedPrompts.length}):</span>
+          {pane.queuedPrompts.map((q, idx) => (
+            <span
+              key={idx}
+              className="inline-flex max-w-[220px] items-center gap-1 rounded-full px-2 py-0.5"
+              style={{ backgroundColor: 'var(--hh-card)', border: '1px solid var(--hh-border)' }}
+            >
+              <span className="truncate">{q}</span>
+              <button type="button" onClick={() => onClearQueueItem(idx)} className="opacity-60 hover:opacity-100">
+                <X className="h-3 w-3" />
+              </button>
+            </span>
+          ))}
+        </div>
+      )}
+
+      {slashMatches.length > 0 && (
+        <div className="hh-popover-surface absolute bottom-full left-0 right-0 z-30 mb-2 overflow-hidden rounded-2xl p-1.5">
+          <div
+            className="flex items-center gap-1.5 px-2.5 py-1 text-[10.5px] font-semibold"
+            style={{ color: 'var(--hh-fg-subtle)' }}
+          >
+            <Command className="h-3 w-3" />
+            快捷指令
+          </div>
+          <div className="max-h-48 overflow-auto">
+            {slashMatches.map((item) => (
+              <button
+                key={item.cmd}
+                type="button"
+                onClick={() => handleSubmit(item.cmd)}
+                className="flex w-full items-center justify-between gap-2 rounded-xl px-2.5 py-1.5 text-left text-[12.5px] transition"
+                onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = 'var(--hh-muted)')}
+                onMouseLeave={(e) => (e.currentTarget.style.backgroundColor = 'transparent')}
+              >
+                <span className="flex items-center gap-1.5">
+                  <span className="hh-code-font font-medium" style={{ color: 'var(--hh-accent)' }}>
+                    {item.cmd}
+                  </span>
+                  {item.custom && (
+                    <span
+                      className="rounded-full px-1.5 py-0.5 text-[9.5px]"
+                      style={{ backgroundColor: 'var(--hh-accent-soft)', color: 'var(--hh-accent)' }}
+                    >
+                      自定义
+                    </span>
+                  )}
+                </span>
+                <span className="truncate text-[11.5px]" style={{ color: 'var(--hh-fg-muted)' }}>
+                  {item.desc}
+                </span>
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {slashMatches.length === 0 && (fileMatches.length > 0 || peerMatches.length > 0) && (
+        <div className="hh-popover-surface absolute bottom-full left-0 right-0 z-30 mb-2 overflow-hidden rounded-2xl p-1.5">
+          <div
+            className="flex items-center gap-1.5 px-2.5 py-1 text-[10.5px] font-semibold"
+            style={{ color: 'var(--hh-accent)' }}
+          >
+            <FileText className="h-3 w-3" />
+            提及文件或同屏席位（支持 @path#行号）
+          </div>
+          <div className="max-h-48 overflow-auto">
+            {peerMatches.map((handle) => (
+              <button
+                key={`peer-${handle}`}
+                type="button"
+                onClick={() => insertFileRef(handle)}
+                className="hh-code-font flex w-full items-center justify-between gap-2 rounded-xl px-2.5 py-1.5 text-left text-[12px] transition"
+                style={{ color: 'var(--hh-accent)' }}
+                onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = 'var(--hh-muted)')}
+                onMouseLeave={(e) => (e.currentTarget.style.backgroundColor = 'transparent')}
+              >
+                <span>@{handle}</span>
+                <span className="text-[10.5px] opacity-75">同屏协奏席位</span>
+              </button>
+            ))}
+            {fileMatches.map((file) => (
+              <button
+                key={file}
+                type="button"
+                onClick={() => insertFileRef(file)}
+                className="hh-code-font flex w-full items-center gap-2 rounded-xl px-2.5 py-1.5 text-left text-[12px] transition"
+                style={{ color: 'var(--hh-fg)' }}
+                onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = 'var(--hh-muted)')}
+                onMouseLeave={(e) => (e.currentTarget.style.backgroundColor = 'transparent')}
+              >
+                <span className="truncate">{file}</span>
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
+      <div
+        onDragOver={(e) => {
+          e.preventDefault();
+          setDragActive(true);
+        }}
+        onDragLeave={() => setDragActive(false)}
+        onDrop={(e) => {
+          e.preventDefault();
+          setDragActive(false);
+          if (e.dataTransfer?.files?.length) {
+            appendImageFiles(e.dataTransfer.files);
+          }
+        }}
+        className="rounded-[22px] p-[2px] transition"
+        style={{
+          backgroundColor: 'var(--hh-well)',
+          border: dragActive ? '1.5px solid var(--hh-accent)' : '1px solid var(--hh-border)',
+          boxShadow: 'var(--hh-composer-shadow)'
+        }}
+      >
+        {/* AGY-style New-Chat Workspace Selector Header Bar */}
+        {!compact && pane.messages.length === 0 && onSelectProject && (
+          <div className="flex items-center gap-2 px-3 py-1.5 text-[12px]">
+            <span
+              className="inline-flex items-center gap-1.5 px-1.5 py-0.5"
+              style={{ color: 'var(--hh-fg-muted)' }}
+            >
+              <Monitor className="h-3.5 w-3.5 opacity-75" />
+              <span>{t('comp.thisComputer')}</span>
+            </span>
+
+            <div ref={projectMenuRef} className="relative">
+              <button
+                type="button"
+                onClick={() => {
+                  setProjectMenuOpen((v) => !v);
+                  setProjectSearch('');
+                }}
+                className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[12px] font-medium transition"
+                style={{
+                  color: boundProject ? 'var(--hh-fg)' : 'var(--hh-fg-muted)',
+                  backgroundColor: projectMenuOpen ? 'var(--hh-muted)' : 'transparent'
+                }}
+                onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = 'var(--hh-muted)')}
+                onMouseLeave={(e) => {
+                  if (!projectMenuOpen) e.currentTarget.style.backgroundColor = 'transparent';
+                }}
+              >
+                {boundProject ? (
+                  <Folder className="h-3.5 w-3.5 opacity-80" />
+                ) : (
+                  <FolderX className="h-3.5 w-3.5 opacity-70" />
+                )}
+                <span className="max-w-[200px] truncate">{boundProject?.name ?? t('comp.noProject')}</span>
+                <ChevronDown className="h-3 w-3 opacity-60" />
+              </button>
+
+              {projectMenuOpen && (
+                <div className="hh-popover-surface absolute bottom-full left-0 z-40 mb-2 w-[264px] overflow-hidden rounded-2xl p-1.5 text-[12.5px]">
+                  <div
+                    className="mb-1 flex items-center gap-2 rounded-xl px-2.5 py-1.5"
+                    style={{
+                      backgroundColor: 'var(--hh-well)',
+                      border: '1px solid var(--hh-border)'
+                    }}
+                  >
+                    <Search className="h-3.5 w-3.5 shrink-0 opacity-60" />
+                    <input
+                      autoFocus
+                      value={projectSearch}
+                      onChange={(e) => setProjectSearch(e.target.value)}
+                      placeholder={t('comp.searchProjects')}
+                      className="w-full bg-transparent text-[12px] outline-none"
+                      style={{ color: 'var(--hh-fg)' }}
+                    />
+                  </div>
+
+                  <div className="max-h-52 overflow-y-auto py-0.5">
+                    {filteredProjects.map((p) => {
+                      const active = p.id === boundProjectId;
+                      return (
+                        <button
+                          key={p.id}
+                          type="button"
+                          onClick={() => {
+                            onSelectProject(p.id);
+                            setProjectMenuOpen(false);
+                          }}
+                          className="flex w-full items-center justify-between gap-2 rounded-xl px-2.5 py-1.5 text-left transition"
+                          style={{
+                            color: 'var(--hh-fg)',
+                            backgroundColor: active ? 'var(--hh-selected)' : 'transparent'
+                          }}
+                          onMouseEnter={(e) => {
+                            if (!active) e.currentTarget.style.backgroundColor = 'var(--hh-muted)';
+                          }}
+                          onMouseLeave={(e) => {
+                            if (!active) e.currentTarget.style.backgroundColor = 'transparent';
+                          }}
+                        >
+                          <span className="flex min-w-0 items-center gap-2">
+                            <Folder className="h-3.5 w-3.5 shrink-0 opacity-70" />
+                            <span className="truncate">{p.name}</span>
+                          </span>
+                          {active && <Check className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--hh-accent)' }} />}
+                        </button>
+                      );
+                    })}
+                    {filteredProjects.length === 0 && (
+                      <div className="px-2.5 py-3 text-center text-[11.5px]" style={{ color: 'var(--hh-fg-subtle)' }}>
+                        {t('comp.noMatchingProjects')}
+                      </div>
+                    )}
+                  </div>
+
+                  <div
+                    className="mt-1 space-y-0.5 pt-1"
+                    style={{ borderTop: '1px solid var(--hh-divider)' }}
+                  >
+                    {onOpenCreateProject && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setProjectMenuOpen(false);
+                          onOpenCreateProject();
+                        }}
+                        className="flex w-full items-center gap-2 rounded-xl px-2.5 py-1.5 text-left font-medium transition"
+                        style={{ color: 'var(--hh-fg)' }}
+                        onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = 'var(--hh-muted)')}
+                        onMouseLeave={(e) => (e.currentTarget.style.backgroundColor = 'transparent')}
+                      >
+                        <FolderPlus className="h-3.5 w-3.5 opacity-80" />
+                        <span>{t('comp.newProject')}</span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onSelectProject(null);
+                        setProjectMenuOpen(false);
+                      }}
+                      className="flex w-full items-center justify-between gap-2 rounded-xl px-2.5 py-1.5 text-left transition"
+                      style={{
+                        color: 'var(--hh-fg)',
+                        backgroundColor: !boundProjectId ? 'var(--hh-selected)' : 'transparent'
+                      }}
+                      onMouseEnter={(e) => {
+                        if (boundProjectId) e.currentTarget.style.backgroundColor = 'var(--hh-muted)';
+                      }}
+                      onMouseLeave={(e) => {
+                        if (boundProjectId) e.currentTarget.style.backgroundColor = 'transparent';
+                      }}
+                    >
+                      <span className="flex items-center gap-2">
+                        <FolderX className="h-3.5 w-3.5 opacity-70" />
+                        <span>{t('comp.noProject')}</span>
+                      </span>
+                      {!boundProjectId && (
+                        <Check className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--hh-accent)' }} />
+                      )}
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+
+        <div
+          className="rounded-[20px] px-3.5 pb-2 pt-3"
+          style={{
+            backgroundColor: 'var(--hh-card)',
+            backdropFilter: 'var(--hh-sheet-blur)',
+            WebkitBackdropFilter: 'var(--hh-sheet-blur)',
+            boxShadow: 'var(--hh-bevel)'
+          }}
+        >
+          {(images.length > 0 || attachedFiles.length > 0) && (
+            <div className="mb-2 flex flex-wrap items-center gap-2">
+              {images.map((img, imgIdx) => (
+                <div
+                  key={img.id}
+                  onClick={() => onPreviewImages(images, imgIdx)}
+                  title="点击查看大图"
+                  className="group relative h-14 w-14 cursor-zoom-in overflow-hidden rounded-xl transition hover:opacity-95"
+                  style={{ border: '1px solid var(--hh-border-strong)' }}
+                >
+                  <img
+                    src={img.dataUrl}
+                    alt={img.name}
+                    className="h-full w-full object-cover"
+                  />
+                  <button
+                    type="button"
+                    title="移除图片"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setImages((prev) => prev.filter((x) => x.id !== img.id));
+                    }}
+                    className="absolute right-1 top-1 flex h-4 w-4 items-center justify-center rounded-full bg-black/65 text-white opacity-0 transition group-hover:opacity-100"
+                  >
+                    <X className="h-2.5 w-2.5" />
+                  </button>
+                </div>
+              ))}
+              {attachedFiles.map((f) => (
+                <span
+                  key={f.id}
+                  className="inline-flex max-w-[200px] items-center gap-1.5 rounded-full px-2.5 py-1 text-[11.5px]"
+                  style={{
+                    backgroundColor: 'var(--hh-well)',
+                    border: '1px solid var(--hh-border-strong)',
+                    color: 'var(--hh-fg)'
+                  }}
+                >
+                  <FileCode2 className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--hh-accent)' }} />
+                  <span className="hh-code-font truncate">{f.name}</span>
+                  <button
+                    type="button"
+                    title="移除附件"
+                    onClick={() => setAttachedFiles((prev) => prev.filter((x) => x.id !== f.id))}
+                    className="opacity-60 hover:opacity-100"
+                  >
+                    <X className="h-3 w-3" />
+                  </button>
+                </span>
+              ))}
+            </div>
+          )}
+
+          <textarea
+            ref={textareaRef}
+            value={text}
+            onChange={(e) => setText(e.target.value)}
+            onPaste={(e) => {
+              const items = e.clipboardData?.items;
+              if (!items) return;
+              const imgFiles: File[] = [];
+              for (const item of Array.from(items)) {
+                if (item.type.startsWith('image/')) {
+                  const f = item.getAsFile();
+                  if (f) imgFiles.push(f);
+                }
+              }
+              if (imgFiles.length > 0) {
+                e.preventDefault();
+                appendImageFiles(imgFiles);
+              }
+            }}
+            onContextMenu={(e) =>
+              openContextMenu(e, [
+                {
+                  id: 'cut',
+                  label: '剪切',
+                  icon: <Scissors className="h-3.5 w-3.5" />,
+                  shortcut: 'Ctrl+X',
+                  onClick: () => document.execCommand('cut')
+                },
+                {
+                  id: 'copy',
+                  label: '复制',
+                  icon: <Copy className="h-3.5 w-3.5" />,
+                  shortcut: 'Ctrl+C',
+                  onClick: () => document.execCommand('copy')
+                },
+                {
+                  id: 'paste',
+                  label: '粘贴',
+                  icon: <Clipboard className="h-3.5 w-3.5" />,
+                  shortcut: 'Ctrl+V',
+                  onClick: () =>
+                    void navigator.clipboard.readText().then((clip) => {
+                      if (clip) setText((prev) => prev + clip);
+                    })
+                },
+                {
+                  id: 'insert-at',
+                  label: '插入 @文件 引用',
+                  icon: <FileText className="h-3.5 w-3.5" />,
+                  dividerBefore: true,
+                  onClick: () => {
+                    setText((prev) => (prev ? `${prev} @` : '@'));
+                    textareaRef.current?.focus();
+                  }
+                },
+                {
+                  id: 'clear-input',
+                  label: '清空输入框',
+                  icon: <Eraser className="h-3.5 w-3.5" />,
+                  danger: true,
+                  onClick: () => setText('')
+                }
+              ])
+            }
+            onKeyDown={(e) => {
+              const sendByCtrlEnter = config.sendShortcut === 'ctrl+enter';
+              const isSendTrigger = sendByCtrlEnter
+                ? e.key === 'Enter' && (e.ctrlKey || e.metaKey)
+                : e.key === 'Enter' && !e.shiftKey;
+              if (isSendTrigger) {
+                e.preventDefault();
+                handleSubmit();
+              }
+            }}
+            rows={2}
+            placeholder={
+              pane.running
+                ? config.queueBehavior === 'steer'
+                  ? t('comp.placeholderSteer')
+                  : t('comp.placeholderQueue')
+                : config.sendShortcut === 'ctrl+enter'
+                  ? t('comp.placeholderCtrlEnter')
+                  : t('comp.placeholderEnter')
+            }
+            className="w-full resize-none bg-transparent text-[14px] leading-6 outline-none"
+            style={{ color: 'var(--hh-fg)' }}
+          />
+
+          <div className="mt-1.5 flex flex-wrap items-center justify-between gap-1.5">
+            <div className="flex flex-wrap items-center gap-0.5">
+              {/* Antigravity-style unified "+" Add Context Popover Menu */}
+              <div ref={contextMenuRef} className="relative">
+                <button
+                  type="button"
+                  data-active={contextMenuOpen}
+                  title="添加上下文（图片 / 文件 / 文件夹 / @提及 / 指令 / MCP）"
+                  onClick={() => setContextMenuOpen((v) => !v)}
+                  className="hh-btn-icon"
+                >
+                  <Plus className="h-4 w-4" />
+                </button>
+
+                {contextMenuOpen && (
+                  <div
+                    className="hh-popover-surface absolute bottom-full left-0 z-40 mb-2 w-[228px] overflow-hidden rounded-2xl p-1.5 text-[12.5px]"
+                  >
+                    <div
+                      className="px-2.5 py-1.5 text-[11px] font-medium"
+                      style={{ color: 'var(--hh-fg-subtle)' }}
+                    >
+                      {t('comp.addContext')}
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => void handlePickFilesOrImages()}
+                      className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left transition"
+                      style={{ color: 'var(--hh-fg)' }}
+                      onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = 'var(--hh-muted)')}
+                      onMouseLeave={(e) => (e.currentTarget.style.backgroundColor = 'transparent')}
+                    >
+                      <Paperclip className="h-4 w-4 opacity-75" />
+                      <span>{t('comp.filesImages')}</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setContextMenuOpen(false);
+                        onAddProject();
+                      }}
+                      className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left transition"
+                      style={{ color: 'var(--hh-fg)' }}
+                      onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = 'var(--hh-muted)')}
+                      onMouseLeave={(e) => (e.currentTarget.style.backgroundColor = 'transparent')}
+                    >
+                      <FolderOpen className="h-4 w-4 opacity-75" />
+                      <span>{t('comp.folder')}</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setContextMenuOpen(false);
+                        setText((prev) => (prev ? `${prev} @` : '@'));
+                        textareaRef.current?.focus();
+                      }}
+                      className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left transition"
+                      style={{ color: 'var(--hh-fg)' }}
+                      onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = 'var(--hh-muted)')}
+                      onMouseLeave={(e) => (e.currentTarget.style.backgroundColor = 'transparent')}
+                    >
+                      <AtSign className="h-4 w-4 opacity-75" />
+                      <span>{t('comp.mention')}</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setContextMenuOpen(false);
+                        setText('/');
+                        textareaRef.current?.focus();
+                      }}
+                      className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left transition"
+                      style={{ color: 'var(--hh-fg)' }}
+                      onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = 'var(--hh-muted)')}
+                      onMouseLeave={(e) => (e.currentTarget.style.backgroundColor = 'transparent')}
+                    >
+                      <Command className="h-4 w-4 opacity-75" />
+                      <span>{t('comp.commands')}</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setContextMenuOpen(false);
+                        const parts: string[] = [];
+                        if (sharedBoard.trim()) parts.push(`[公共白板]\n${sharedBoard.trim()}`);
+                        if (projectMemory.trim()) parts.push(`[项目记忆]\n${projectMemory.trim()}`);
+                        if (parts.length > 0) {
+                          const block = parts.join('\n\n');
+                          setText((prev) => (prev ? `${prev}\n\n${block}` : block));
+                        } else {
+                          setText((prev) =>
+                            prev ? `${prev}\n请先查看公共白板或项目记忆。` : '请先查看公共白板或项目记忆。'
+                          );
+                        }
+                        textareaRef.current?.focus();
+                      }}
+                      className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left transition"
+                      style={{ color: 'var(--hh-fg)' }}
+                      onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = 'var(--hh-muted)')}
+                      onMouseLeave={(e) => (e.currentTarget.style.backgroundColor = 'transparent')}
+                    >
+                      <ClipboardList className="h-4 w-4 opacity-75" />
+                      <span>{t('comp.boardMemory')}</span>
+                    </button>
+
+                    <div
+                      className="mt-1 flex items-center justify-between rounded-xl px-2.5 py-2 transition"
+                      style={{ borderTop: '1px solid var(--hh-divider)', color: 'var(--hh-fg)' }}
+                      onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = 'var(--hh-muted)')}
+                      onMouseLeave={(e) => (e.currentTarget.style.backgroundColor = 'transparent')}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setContextMenuOpen(false);
+                          onOpenMcpDrawer();
+                        }}
+                        className="flex flex-1 items-center gap-2.5 text-left"
+                      >
+                        <Plug className="h-4 w-4 opacity-75" />
+                        <span>{t('comp.mcpTools')}</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setContextMenuOpen(false);
+                          onOpenMcpSettings();
+                        }}
+                        className="text-[11.5px] font-medium hover:underline"
+                        style={{ color: 'var(--hh-accent)' }}
+                      >
+                        {t('comp.settingsLink')}
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              {hasModels ? (
+                <PopoverMenu
+                  value={currentModelValue}
+                  options={modelOptions}
+                  searchable
+                  placeholder={t('comp.selectModel')}
+                  widthClass="w-72"
+                  icon={
+                    <ModelBrandIcon
+                      modelId={pane.model}
+                      providerName={currentEndpoint?.name}
+                      size={15}
+                    />
+                  }
+                  onChange={(val) => {
+                    const [epId, ...rest] = val.split('::');
+                    const modelId = rest.join('::');
+                    const ep = config.endpoints.find((x) => x.id === epId);
+                    if (ep) {
+                      const meta = ep.models.find((m) => m.id === modelId);
+                      const profile = meta?.reasoningProfile ?? inferReasoningProfile(modelId, ep.protocol);
+                      onUpdatePane({
+                        endpointId: ep.id,
+                        protocol: ep.protocol,
+                        model: modelId,
+                        reasoningEffort: clampEffortForProfile(pane.reasoningEffort, profile)
+                      });
+                    }
+                  }}
+                />
+              ) : (
+                <button
+                  type="button"
+                  onClick={onOpenApiSettings}
+                  className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[12px] font-medium transition"
+                  style={{ backgroundColor: 'var(--hh-accent-soft)', color: 'var(--hh-accent)' }}
+                >
+                  <Sparkles className="h-3.5 w-3.5" />
+                  <span>未配置模型 · 添加提供商</span>
+                </button>
+              )}
+
+              {/* Dynamic Per-Model Reasoning Effort Picker — hidden automatically if model does not support reasoning! */}
+              {hasModels && effortOptions.length > 0 && (
+                <PopoverMenu
+                  value={clampedEffort}
+                  options={effortOptions}
+                  widthClass="w-56"
+                  icon={<Brain className="h-3.5 w-3.5 opacity-70" />}
+                  onChange={(v) => onUpdatePane({ reasoningEffort: v as ReasoningEffort })}
+                />
+              )}
+
+              {compact && (
+                <PopoverMenu
+                  value={pane.promptProfileId}
+                  options={promptOptions}
+                  widthClass="w-60"
+                  icon={<SlidersHorizontal className="h-3 w-3 opacity-70" />}
+                  onChange={(v) => onUpdatePane({ promptProfileId: v })}
+                />
+              )}
+            </div>
+
+            <div className="flex items-center gap-1">
+              {/* Plan Mode vs Execute Mode compact pill */}
+              <div className="hh-segmented text-[11px]" title="切换规划模式（只读出计划）与执行模式">
+                {(
+                  [
+                    ['execute', t('comp.execute')],
+                    ['plan', t('comp.plan')]
+                  ] as Array<[ExecutionMode, string]>
+                ).map(([mode, label]) => (
+                  <button
+                    key={mode}
+                    type="button"
+                    data-active={(pane.executionMode ?? 'execute') === mode}
+                    onClick={() => onUpdatePane({ executionMode: mode })}
+                    className="hh-segmented-item px-2 py-0.5"
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+
+              <div
+                className="rounded-full transition"
+                style={
+                  pane.approvalMode === 'unrestricted'
+                    ? { backgroundColor: 'var(--hh-red-bg)', color: 'var(--hh-red)' }
+                    : undefined
+                }
+              >
+                <PopoverMenu
+                  value={pane.approvalMode}
+                  options={approvalOptions}
+                  align="right"
+                  widthClass="w-60"
+                  icon={
+                    pane.approvalMode === 'unrestricted' ? (
+                      <ShieldAlert className="h-3.5 w-3.5" style={{ color: 'var(--hh-red)' }} />
+                    ) : (
+                      <Shield className="h-3.5 w-3.5 opacity-70" />
+                    )
+                  }
+                  onChange={(v) => {
+                    const nextMode = v as ApprovalMode;
+                    if (nextMode === 'unrestricted' && pane.approvalMode !== 'unrestricted') {
+                      setConfirmUnrestricted(true);
+                    } else {
+                      onUpdatePane({ approvalMode: nextMode });
+                    }
+                  }}
+                />
+              </div>
+
+              {pane.running && !text.trim() && images.length === 0 && attachedFiles.length === 0 ? (
+                <button
+                  type="button"
+                  onClick={onAbort}
+                  title="停止生成"
+                  className="flex h-8 w-8 items-center justify-center rounded-full transition"
+                  style={{ backgroundColor: 'var(--hh-fg)', color: 'var(--hh-sheet)' }}
+                >
+                  <Square className="h-3 w-3 fill-current" />
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  disabled={!text.trim() && images.length === 0 && attachedFiles.length === 0}
+                  onClick={() => handleSubmit()}
+                  title={pane.running ? '加入待发送队列' : '发送'}
+                  className="hh-btn-primary h-8 w-8"
+                >
+                  <ArrowUp className="h-4 w-4" />
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {!compact && config.layoutDensity === 'engineering' && (
+        <div
+          ref={telemetryBarRef}
+          className="tabular-nums relative mt-1.5 flex h-[24px] items-center justify-center gap-2 text-[11px]"
+          style={{ color: 'var(--hh-fg-subtle)' }}
+        >
+          {/* 1. Session Stats Button + Popover */}
+          <div className="relative">
+            <button
+              type="button"
+              onClick={() => setOpenMetricPopover((v) => (v === 'stats' ? null : 'stats'))}
+              className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 transition"
+              style={{
+                backgroundColor: openMetricPopover === 'stats' ? 'var(--hh-muted)' : 'transparent',
+                color: openMetricPopover === 'stats' ? 'var(--hh-fg)' : 'var(--hh-fg-subtle)'
+              }}
+              onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = 'var(--hh-muted)')}
+              onMouseLeave={(e) => {
+                if (openMetricPopover !== 'stats') e.currentTarget.style.backgroundColor = 'transparent';
+              }}
+            >
+              <Gauge className="h-3 w-3 opacity-75" />
+              <span>
+                {telemetry.turns} 轮 {telemetry.steps} 步
+                {telemetry.lastTps > 0 ? ` · ${telemetry.lastTps} tok/s` : ''}
+              </span>
+            </button>
+
+            {openMetricPopover === 'stats' && (
+              <div className="hh-popover-surface absolute bottom-full left-1/2 z-40 mb-2 w-[252px] -translate-x-1/2 rounded-2xl p-3.5 text-[12px]">
+                <div
+                  className="flex items-center justify-between pb-2.5"
+                  style={{ borderBottom: '1px solid var(--hh-divider)' }}
+                >
+                  <span className="inline-flex items-center gap-1.5 font-semibold" style={{ color: 'var(--hh-fg)' }}>
+                    <Gauge className="h-3.5 w-3.5 opacity-80" />
+                    {t('comp.sessionStats')}
+                  </span>
+                  <span className="font-semibold" style={{ color: 'var(--hh-fg)' }}>
+                    {telemetry.turns} · {telemetry.steps}
+                  </span>
+                </div>
+                <div className="mt-2.5 space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span style={{ color: 'var(--hh-fg-muted)' }}>{t('comp.modelTime')}</span>
+                    <span style={{ color: 'var(--hh-fg)' }}>
+                      {(telemetry.totalDurationMs / 1000).toFixed(1)} s
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between">
+                    <span style={{ color: 'var(--hh-fg-muted)' }}>{t('comp.avgTtft')}</span>
+                    <span style={{ color: 'var(--hh-fg)' }}>
+                      {telemetry.avgTtftMs > 0
+                        ? telemetry.avgTtftMs >= 1000
+                          ? `${(telemetry.avgTtftMs / 1000).toFixed(1)} s`
+                          : `${telemetry.avgTtftMs} ms`
+                        : '—'}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between">
+                    <span style={{ color: 'var(--hh-fg-muted)' }}>{t('comp.outputSpeed')}</span>
+                    <span style={{ color: 'var(--hh-fg)' }}>
+                      {telemetry.lastTps > 0 ? `${telemetry.lastTps} tok/s` : '—'}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between">
+                    <span style={{ color: 'var(--hh-fg-muted)' }}>{t('comp.toolCalls')}</span>
+                    <span style={{ color: 'var(--hh-fg)' }}>{telemetry.toolCallsCount}</span>
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* 2. Token Usage & Cache Hit Button + Popover */}
+          <div className="relative">
+            <button
+              type="button"
+              onClick={() => setOpenMetricPopover((v) => (v === 'tokens' ? null : 'tokens'))}
+              className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 transition"
+              style={{
+                backgroundColor: openMetricPopover === 'tokens' ? 'var(--hh-muted)' : 'transparent',
+                color: openMetricPopover === 'tokens' ? 'var(--hh-fg)' : 'var(--hh-fg-subtle)'
+              }}
+              onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = 'var(--hh-muted)')}
+              onMouseLeave={(e) => {
+                if (openMetricPopover !== 'tokens') e.currentTarget.style.backgroundColor = 'transparent';
+              }}
+            >
+              <Database className="h-3 w-3 opacity-75" />
+              <span>
+                {telemetry.approxContext >= 1000
+                  ? `${(telemetry.approxContext / 1000).toFixed(1)}K tok`
+                  : `${telemetry.approxContext} tok`}
+                {telemetry.cacheHitPct > 0 ? ` · 缓存命中 ${telemetry.cacheHitPct}%` : ''}
+              </span>
+            </button>
+
+            {openMetricPopover === 'tokens' && (
+              <div className="hh-popover-surface absolute bottom-full left-1/2 z-40 mb-2 w-[252px] -translate-x-1/2 rounded-2xl p-3.5 text-[12px]">
+                <div
+                  className="flex items-center justify-between pb-2.5"
+                  style={{ borderBottom: '1px solid var(--hh-divider)' }}
+                >
+                  <span className="inline-flex items-center gap-1.5 font-semibold" style={{ color: 'var(--hh-fg)' }}>
+                    <Database className="h-3.5 w-3.5 opacity-80" />
+                    {t('comp.tokenUsage')}
+                  </span>
+                  <span className="font-semibold" style={{ color: 'var(--hh-fg)' }}>
+                    {telemetry.approxContext.toLocaleString()} tok
+                  </span>
+                </div>
+                <div className="mt-2.5 space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span style={{ color: 'var(--hh-fg-muted)' }}>{t('comp.cacheHit')}</span>
+                    <span style={{ color: telemetry.cacheHitPct > 0 ? 'var(--hh-green)' : 'var(--hh-fg)' }}>
+                      {telemetry.cacheHitPct}%
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between">
+                    <span style={{ color: 'var(--hh-fg-muted)' }}>{t('comp.uncachedIn')}</span>
+                    <span style={{ color: 'var(--hh-fg)' }}>
+                      {telemetry.uncachedIn.toLocaleString()} tok
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between">
+                    <span style={{ color: 'var(--hh-fg-muted)' }}>{t('comp.cacheRead')}</span>
+                    <span style={{ color: 'var(--hh-fg)' }}>
+                      {telemetry.cachedIn.toLocaleString()} tok
+                    </span>
+                  </div>
+                  {telemetry.cacheWrite > 0 && (
+                    <div className="flex items-center justify-between">
+                      <span style={{ color: 'var(--hh-fg-muted)' }}>{t('comp.cacheWrite')}</span>
+                      <span style={{ color: 'var(--hh-fg)' }}>
+                        {telemetry.cacheWrite.toLocaleString()} tok
+                      </span>
+                    </div>
+                  )}
+                  <div className="flex items-center justify-between">
+                    <span style={{ color: 'var(--hh-fg-muted)' }}>{t('comp.output')}</span>
+                    <span style={{ color: 'var(--hh-fg)' }}>
+                      {telemetry.totalOut.toLocaleString()} tok
+                    </span>
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* 3. Context Window Breakdown Ring Button + Popover */}
+          <div className="relative">
+            <button
+              type="button"
+              onClick={() => setOpenMetricPopover((v) => (v === 'context' ? null : 'context'))}
+              className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 transition"
+              style={{
+                backgroundColor: openMetricPopover === 'context' ? 'var(--hh-muted)' : 'transparent',
+                color: openMetricPopover === 'context' ? 'var(--hh-fg)' : 'var(--hh-fg-subtle)'
+              }}
+              onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = 'var(--hh-muted)')}
+              onMouseLeave={(e) => {
+                if (openMetricPopover !== 'context') e.currentTarget.style.backgroundColor = 'transparent';
+              }}
+            >
+              <svg width="14" height="14" viewBox="0 0 14 14" className="-rotate-90">
+                <circle
+                  cx="7"
+                  cy="7"
+                  r={ringRadius}
+                  fill="none"
+                  stroke="var(--hh-border-strong)"
+                  strokeWidth="1.6"
+                />
+                <circle
+                  cx="7"
+                  cy="7"
+                  r={ringRadius}
+                  fill="none"
+                  stroke="var(--hh-accent)"
+                  strokeWidth="1.6"
+                  strokeDasharray={ringCirc}
+                  strokeDashoffset={ringOffset}
+                  strokeLinecap="round"
+                />
+              </svg>
+              <span>
+                {telemetry.pct}%
+                {activeModelMeta?.contextWindow ? ` / ${formatContextWindow(telemetry.contextWindow)}` : ''}
+              </span>
+            </button>
+
+            {openMetricPopover === 'context' && (
+              <div className="hh-popover-surface absolute bottom-full right-0 z-40 mb-2 w-[272px] rounded-2xl p-3.5 text-[12px]">
+                {(() => {
+                  const ctxWin = contextSnap?.contextWindow || telemetry.contextWindow;
+                  const totalEst = contextSnap?.totalTokens ?? telemetry.approxContext;
+                  const usedPct = Math.min(100, Math.round((totalEst / Math.max(1, ctxWin)) * 1000) / 10);
+                  const fmtK = (n: number) =>
+                    n >= 1000 ? `~${(n / 1000).toFixed(1)}K` : `~${n}`;
+                  return (
+                    <>
+                      <div className="flex items-center justify-between">
+                        <span className="font-semibold" style={{ color: 'var(--hh-fg)' }}>
+                          {t('comp.contextUsed')} {usedPct}%
+                        </span>
+                        <span style={{ color: 'var(--hh-fg-muted)' }}>
+                          {fmtK(totalEst)} / {formatContextWindow(ctxWin) ?? ctxWin}
+                        </span>
+                      </div>
+
+                      {/* Segmented progress bar */}
+                      <div
+                        className="mt-2 flex h-1.5 w-full overflow-hidden rounded-full"
+                        style={{ backgroundColor: 'var(--hh-well)' }}
+                      >
+                        {(contextSnap?.sections ?? []).map((sec) => {
+                          const w = Math.max(0, Math.min(100, (sec.tokens / Math.max(1, ctxWin)) * 100));
+                          if (w < 0.2) return null;
+                          return (
+                            <div
+                              key={sec.id}
+                              style={{ width: `${w}%`, backgroundColor: sec.color }}
+                              title={`${sec.label}: ${sec.tokens.toLocaleString()} tok`}
+                            />
+                          );
+                        })}
+                      </div>
+
+                      <div className="mt-3 space-y-2">
+                        {(contextSnap?.sections ?? []).map((sec) => (
+                          <div key={sec.id} className="flex items-center justify-between gap-2">
+                            <span className="flex min-w-0 items-center gap-2 truncate" style={{ color: 'var(--hh-fg-secondary)' }}>
+                              <span
+                                className="h-2 w-2 shrink-0 rounded-[3px]"
+                                style={{ backgroundColor: sec.color }}
+                              />
+                              <span className="truncate">{sec.label}</span>
+                            </span>
+                            <span className="shrink-0" style={{ color: 'var(--hh-fg)' }}>
+                              {fmtK(sec.tokens)}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+
+                      {pane.messages.length >= 4 && !pane.running && (
+                        <div
+                          className="mt-3 pt-2.5"
+                          style={{ borderTop: '1px solid var(--hh-divider)' }}
+                        >
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setOpenMetricPopover(null);
+                              handleSubmit('/compact');
+                            }}
+                            className="hh-btn-secondary w-full justify-center py-1 text-[11.5px]"
+                          >
+                            <Layers className="h-3.5 w-3.5" />
+                            {t('comp.compactEarly')}
+                          </button>
+                        </div>
+                      )}
+                    </>
+                  );
+                })()}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Confirm dialog before enabling Unrestricted / YOLO mode */}
+      {confirmUnrestricted && (
+        <div
+          className="fixed inset-0 z-[95] flex items-center justify-center p-4"
+          style={{
+            backgroundColor: 'rgba(15, 23, 42, 0.36)',
+            backdropFilter: 'blur(6px)',
+            WebkitBackdropFilter: 'blur(6px)'
+          }}
+          onClick={() => setConfirmUnrestricted(false)}
+        >
+          <div
+            className="hh-popover-surface w-full max-w-[400px] rounded-[22px] p-5"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start gap-3">
+              <div
+                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl"
+                style={{ backgroundColor: 'var(--hh-red-bg)', color: 'var(--hh-red)' }}
+              >
+                <ShieldAlert className="h-5 w-5" />
+              </div>
+              <div>
+                <h3 className="text-[14.5px] font-semibold" style={{ color: 'var(--hh-fg)' }}>
+                  确认开启「无限制」权限？
+                </h3>
+                <p className="mt-1 text-[12.5px] leading-5" style={{ color: 'var(--hh-fg-muted)' }}>
+                  开启后，智能体执行所有文件修改、终端命令及高危命令黑名单都将<strong>不再弹窗拦截</strong>。建议仅在可信环境或可控工作区下启用。
+                </p>
+              </div>
+            </div>
+            <div className="mt-4 flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setConfirmUnrestricted(false)}
+                className="hh-btn-secondary px-3.5 py-1.5 text-[12px]"
+              >
+                取消
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  onUpdatePane({ approvalMode: 'unrestricted' });
+                  setConfirmUnrestricted(false);
+                }}
+                className="inline-flex items-center gap-1 rounded-full px-4 py-1.5 text-[12px] font-semibold text-white transition hover:opacity-90"
+                style={{ backgroundColor: 'var(--hh-red)' }}
+              >
+                <ShieldAlert className="h-3.5 w-3.5" />
+                确认开启无限制
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};

@@ -1,0 +1,268 @@
+export * from '../shared/types';
+
+import type {
+  AgentEvent,
+  ApiProtocol,
+  ApprovalDecision,
+  ApprovalRequest,
+  AutomationStatus,
+  AutomationTask,
+  BackgroundProcessInfo,
+  BrowserSiteCookieSummary,
+  CatalogSyncResult,
+  ContextInspectionResult,
+  ConversationRecord,
+  DetectedCliInfo,
+  ExternalPluginCandidate,
+  FileSnapshotItem,
+  GitStatusSnapshot,
+  HarnessConfig,
+  ImageAttachment,
+  InstalledPluginRecord,
+  LlmMessage,
+  MarketplacePluginItem,
+  McpImportResult,
+  McpStatusItem,
+  ModelDiscoveryResult,
+  PaneDescriptor,
+  PlanStepItem,
+  PluginPanelDescriptor,
+  PluginSourceKind,
+  ProjectContextSnapshot,
+  ProjectRecord,
+  SavedPaneRecord,
+  SkillsSnapshot,
+  TextFileAttachment,
+  TurnRevertPreview,
+  UsageRecord,
+  WorkspaceStoreData
+} from '../shared/types';
+
+export interface PaneState extends SavedPaneRecord {
+  running: boolean;
+  focus: string | null;
+  pendingApproval: ApprovalRequest | null;
+  hasPausedInbox: boolean;
+  queuedPrompts: string[];
+  plan?: { title?: string; steps: PlanStepItem[] } | null;
+}
+
+export interface ArtifactItem {
+  id: string;
+  paneId: string;
+  title: string;
+  kind: 'diff' | 'markdown' | 'output';
+  content: string;
+  filePath?: string;
+  createdAt: number;
+}
+
+export interface HalfHarnessApi {
+  minimizeWindow: () => Promise<{ ok: boolean }>;
+  toggleMaximizeWindow: () => Promise<{ maximized: boolean }>;
+  closeWindow: () => Promise<{ ok: boolean }>;
+  isWindowMaximized: () => Promise<boolean>;
+  onWindowMaximizedChange: (handler: (maximized: boolean) => void) => () => void;
+  getConfig: () => Promise<HarnessConfig>;
+  updateConfig: (next: Partial<HarnessConfig>) => Promise<HarnessConfig>;
+  discoverModels: (opts: {
+    protocol: ApiProtocol;
+    baseUrl: string;
+    apiKey: string;
+  }) => Promise<ModelDiscoveryResult>;
+  detectLocalClis: () => Promise<DetectedCliInfo[]>;
+  getCatalogInfo: () => Promise<{ count: number; updatedAt: number | null; source: string | null }>;
+  syncCatalog: () => Promise<CatalogSyncResult>;
+  getSecurityStatus: () => Promise<{ secretEncryptionAvailable: boolean; storageMode: string }>;
+  getStore: () => Promise<WorkspaceStoreData>;
+  addProject: () => Promise<{ project: ProjectRecord; store: WorkspaceStoreData } | null>;
+  createProjectInRoot: (opts?: {
+    name?: string;
+    bindConversationId?: string | null;
+  }) => Promise<{ project: ProjectRecord; store: WorkspaceStoreData; config: HarnessConfig }>;
+  bindConversationProject: (
+    conversationId: string
+  ) => Promise<{ project: ProjectRecord; store: WorkspaceStoreData } | null>;
+  assignConversationProject: (
+    conversationId: string,
+    projectId: string | null
+  ) => Promise<{ store: WorkspaceStoreData; config: HarnessConfig }>;
+  pickProjectsDir: () => Promise<HarnessConfig | null>;
+  pickScratchDir: () => Promise<HarnessConfig | null>;
+  deleteProject: (projectId: string) => Promise<WorkspaceStoreData>;
+  saveConversation: (
+    conv: ConversationRecord,
+    opts?: { keepActive?: boolean }
+  ) => Promise<WorkspaceStoreData>;
+  renameConversation: (id: string, title: string) => Promise<WorkspaceStoreData>;
+  togglePinConversation: (id: string) => Promise<WorkspaceStoreData>;
+  toggleArchiveConversation: (id: string) => Promise<WorkspaceStoreData>;
+  deleteConversation: (conversationId: string) => Promise<WorkspaceStoreData>;
+  setActive: (projectId: string | null, conversationId: string | null) => Promise<WorkspaceStoreData>;
+  openFolder: (folderPath: string) => Promise<{ ok: boolean }>;
+  openExternalUrl: (url: string) => Promise<{ ok: boolean }>;
+  pickBrowserDownloadDir: () => Promise<HarnessConfig | null>;
+  listBrowserCookies: () => Promise<BrowserSiteCookieSummary[]>;
+  clearBrowserDomainCookies: (domain: string) => Promise<BrowserSiteCookieSummary[]>;
+  clearBrowserAllData: () => Promise<{ ok: boolean }>;
+  listWorkspaceFiles: () => Promise<string[]>;
+  readWorkspaceFile: (relPath: string) => Promise<{ ok: boolean; content?: string; fullPath?: string; error?: string }>;
+  getMcpStatus: () => Promise<McpStatusItem[]>;
+  reconnectMcp: () => Promise<McpStatusItem[]>;
+  importLocalMcp: () => Promise<McpImportResult>;
+  syncPane: (descriptor: PaneDescriptor, conversationId?: string | null) => Promise<{ ok: boolean }>;
+  removePane: (paneId: string) => Promise<{ ok: boolean }>;
+  runPane: (
+    paneId: string,
+    descriptor: PaneDescriptor,
+    history: LlmMessage[],
+    relayDepth?: number,
+    userMessageId?: string,
+    conversationId?: string | null
+  ) => Promise<{ ok: boolean }>;
+  abortPane: (paneId: string) => Promise<{ ok: boolean }>;
+  clearPane: (paneId: string) => Promise<{ ok: boolean }>;
+  compactPane: (
+    paneId: string,
+    descriptor: PaneDescriptor,
+    history: LlmMessage[]
+  ) => Promise<{ ok: boolean; summaryText?: string; compactedCount?: number; error?: string }>;
+  getProjectContext: () => Promise<ProjectContextSnapshot>;
+  saveProjectMemory: (content: string) => Promise<ProjectContextSnapshot>;
+  appendProjectMemory: (snippet: string) => Promise<ProjectContextSnapshot>;
+  showNotification: (opts: {
+    title: string;
+    body: string;
+    conversationId?: string | null;
+  }) => Promise<{ ok: boolean }>;
+  inspectContext: (
+    descriptor: PaneDescriptor,
+    history: LlmMessage[]
+  ) => Promise<ContextInspectionResult>;
+  exportMarkdown: (opts: {
+    defaultName: string;
+    content: string;
+  }) => Promise<{ ok: boolean; filePath?: string }>;
+  ensureTerminal: () => Promise<{ running: boolean; cwd: string; mode?: 'pty' | 'pipe' }>;
+  writeTerminal: (command: string) => Promise<{ ok: boolean }>;
+  writeTerminalRaw: (data: string) => Promise<{ ok: boolean }>;
+  resizeTerminal: (cols: number, rows: number) => Promise<{ ok: boolean }>;
+  interruptTerminal: () => Promise<{ running: boolean; cwd: string; mode?: 'pty' | 'pipe' }>;
+  restartTerminal: () => Promise<{ running: boolean; cwd: string; mode?: 'pty' | 'pipe' }>;
+  getTerminalStatus: () => Promise<{ running: boolean; cwd: string; mode?: 'pty' | 'pipe' }>;
+  listBackgroundProcesses: () => Promise<BackgroundProcessInfo[]>;
+  readBackgroundProcessOutput: (id: string, tailChars?: number) => Promise<{
+    ok: boolean;
+    id: string;
+    label?: string;
+    status?: 'running' | 'exited' | 'stopped';
+    exitCode?: number | null;
+    uptimeSec?: number;
+    output?: string;
+    error?: string;
+  }>;
+  stopBackgroundProcess: (id: string) => Promise<{ ok: boolean; message: string }>;
+  listUsage: () => Promise<UsageRecord[]>;
+  clearUsage: () => Promise<UsageRecord[]>;
+  exportUsageCsv: () => Promise<{ ok: boolean; filePath?: string }>;
+  getGitStatus: () => Promise<GitStatusSnapshot>;
+  getGitDiff: (relPath?: string) => Promise<{ ok: boolean; diff: string; error?: string }>;
+  gitCommit: (message: string) => Promise<{ ok: boolean; message: string }>;
+  generateCommitMessage: () => Promise<{ ok: boolean; message?: string; error?: string }>;
+  createGitWorktree: (
+    branchName: string
+  ) => Promise<{
+    ok: boolean;
+    worktreePath?: string;
+    branch?: string;
+    project?: ProjectRecord;
+    store?: WorkspaceStoreData;
+    error?: string;
+  }>;
+  removeGitWorktree: (worktreePath: string) => Promise<{ ok: boolean; error?: string }>;
+  listSkills: () => Promise<SkillsSnapshot>;
+  listPlugins: () => Promise<{
+    installed: InstalledPluginRecord[];
+    marketplace: MarketplacePluginItem[];
+    external: ExternalPluginCandidate[];
+  }>;
+  installMarketplacePlugin: (marketplaceId: string) => Promise<{
+    installed: InstalledPluginRecord[];
+    mcpStatus: McpStatusItem[];
+    skills: SkillsSnapshot;
+  }>;
+  mountPluginDirectory: (opts?: {
+    dirPath?: string;
+    source?: PluginSourceKind;
+    name?: string;
+  }) => Promise<{
+    installed: InstalledPluginRecord[];
+    mcpStatus: McpStatusItem[];
+    skills: SkillsSnapshot;
+  } | null>;
+  togglePlugin: (
+    pluginId: string,
+    enabled: boolean
+  ) => Promise<{
+    installed: InstalledPluginRecord[];
+    mcpStatus: McpStatusItem[];
+    skills: SkillsSnapshot;
+  }>;
+  uninstallPlugin: (pluginId: string) => Promise<{
+    installed: InstalledPluginRecord[];
+    mcpStatus: McpStatusItem[];
+    skills: SkillsSnapshot;
+  }>;
+  listPluginPanels: () => Promise<PluginPanelDescriptor[]>;
+  invokePluginTool: (
+    pluginId: string,
+    toolName: string,
+    args: Record<string, unknown>
+  ) => Promise<{ ok: boolean; output?: string; error?: string }>;
+  exportDiagnostics: () => Promise<{ ok: boolean; filePath?: string }>;
+  exportPortableConfig: () => Promise<{ ok: boolean; filePath?: string }>;
+  importPortableConfig: () => Promise<{
+    ok: boolean;
+    canceled?: boolean;
+    config?: HarnessConfig;
+    summary?: string;
+    error?: string;
+  }>;
+  createSkillOrCommand: (opts: {
+    kind: 'skill' | 'command';
+    scope: 'project' | 'global';
+    name: string;
+    description: string;
+    body: string;
+  }) => Promise<{ filePath: string; snapshot: SkillsSnapshot }>;
+  pickAttachments: () => Promise<{ images: ImageAttachment[]; files: TextFileAttachment[] }>;
+  listAutomations: () => Promise<AutomationTask[]>;
+  saveAutomation: (task: AutomationTask) => Promise<AutomationTask[]>;
+  deleteAutomation: (id: string) => Promise<AutomationTask[]>;
+  toggleAutomation: (id: string, status: AutomationStatus) => Promise<AutomationTask[]>;
+  runAutomationNow: (id: string) => Promise<{ ok: boolean; conversationId?: string; error?: string }>;
+  resolveApproval: (
+    paneId: string,
+    requestId: string,
+    decision: ApprovalDecision
+  ) => Promise<{ ok: boolean }>;
+  forwardToPane: (opts: {
+    fromHandle: string;
+    targetPaneId: string;
+    content: string;
+    autoRun: boolean;
+  }) => Promise<{ ok: boolean }>;
+  getSharedBoard: () => Promise<string>;
+  setSharedBoard: (content: string) => Promise<{ ok: boolean }>;
+  listSnapshots: () => Promise<FileSnapshotItem[]>;
+  undoSnapshot: (snapshotId?: string) => Promise<{ ok: boolean; message: string }>;
+  previewTurnRevert: (turnMessageIds: string[]) => Promise<TurnRevertPreview>;
+  undoByTurns: (turnMessageIds: string[]) => Promise<{ ok: boolean; count: number; message: string }>;
+  onAgentEvent: (handler: (event: AgentEvent) => void) => () => void;
+}
+
+declare global {
+  interface Window {
+    halfHarness: HalfHarnessApi;
+  }
+}

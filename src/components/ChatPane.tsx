@@ -1,0 +1,921 @@
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  ArrowRightLeft,
+  BookmarkPlus,
+  Check,
+  Copy,
+  Crown,
+  FolderPlus,
+  GitFork,
+  Layers,
+  Play,
+  Quote,
+  RotateCcw,
+  RotateCw,
+  Send,
+  ThumbsDown,
+  ThumbsUp,
+  X
+} from 'lucide-react';
+import { useI18n } from '../i18n';
+import type {
+  ApprovalDecision,
+  ChatMessage,
+  CustomCommandEntry,
+  FileChangeItem,
+  HarnessConfig,
+  ImageAttachment,
+  PaneState,
+  ProjectRecord
+} from '../types';
+import { BrandLogo } from './BrandLogo';
+import { ChangedFilesCard } from './ChangedFilesCard';
+import { useContextMenu } from './ContextMenu';
+import { FloatingComposer, type ComposerDraft } from './FloatingComposer';
+import { MarkdownRenderer } from './MarkdownRenderer';
+import { MinimapRail } from './MinimapRail';
+import { PlanCard } from './PlanCard';
+import { ThinkingBlock } from './ThinkingBlock';
+import { WorkedForBlock } from './WorkedForBlock';
+
+function parseFriendlyApiError(raw: string): {
+  title: string;
+  message: string;
+  hint?: string;
+  code?: string;
+  raw: string;
+} {
+  const statusMatch = raw.match(/HTTP\s+(\d{3})/i);
+  const status = statusMatch ? Number(statusMatch[1]) : null;
+
+  let jsonMsg = '';
+  let jsonCode = '';
+  const braceIdx = raw.indexOf('{');
+  if (braceIdx !== -1) {
+    try {
+      const parsed = JSON.parse(raw.slice(braceIdx)) as {
+        error?: { message?: string; code?: string; type?: string } | string;
+        message?: string;
+      };
+      if (typeof parsed.error === 'string') {
+        jsonMsg = parsed.error;
+      } else if (parsed.error && typeof parsed.error === 'object') {
+        jsonMsg = parsed.error.message || '';
+        jsonCode = parsed.error.code || parsed.error.type || '';
+      } else if (parsed.message) {
+        jsonMsg = parsed.message;
+      }
+    } catch {
+      // keep raw fallback
+    }
+  }
+
+  let title = '请求失败';
+  if (status === 401) title = '认证失败 (401)';
+  else if (status === 403) title = '访问被拒绝 (403)';
+  else if (status === 400) title = '请求参数或协议不兼容 (400)';
+  else if (status === 404) title = '接口地址或模型不存在 (404)';
+  else if (status === 429) title = '请求过于频繁或额度不足 (429)';
+  else if (status && status >= 500) title = `服务端暂时不可用 (${status})`;
+
+  let hint: string | undefined;
+  if (jsonCode === 'client_not_allowed' || /仅支持.*官方.*客户端/.test(jsonMsg)) {
+    hint =
+      '该服务端限制了第三方客户端直连。你可以切换支持通用 API 的接口，或在「设置 → 模型与 API」中选择「本地 CLI」桥接本机已安装的官方客户端。';
+  } else if (jsonCode === 'chat_completions_disabled' || /\/v1\/responses/.test(jsonMsg)) {
+    hint = '请在「设置 → 模型与 API」中将该提供商的连接协议切换为 Responses。';
+  } else if (status === 401) {
+    hint = '请检查 API Key 是否填写正确或已过期。';
+  }
+
+  return {
+    title,
+    message: jsonMsg || raw,
+    hint,
+    code: jsonCode || undefined,
+    raw
+  };
+}
+
+function formatTimeAgo(ts: number): string {
+  const diff = Math.max(0, Date.now() - ts);
+  const mins = Math.floor(diff / 60_000);
+  if (mins < 1) return 'just now';
+  if (mins < 60) return `${mins}m ago`;
+  const hrs = Math.floor(mins / 60);
+  if (hrs < 24) return `${hrs}h ago`;
+  return `${Math.floor(hrs / 24)}d ago`;
+}
+
+export const ChatPane: React.FC<{
+  pane: PaneState;
+  peers: PaneState[];
+  config: HarnessConfig;
+  projects: ProjectRecord[];
+  boundProjectId: string | null;
+  draft: ComposerDraft;
+  workspaceFiles: string[];
+  customCommands: CustomCommandEntry[];
+  sharedBoard: string;
+  projectMemory: string;
+  isSplitMode: boolean;
+  canClose: boolean;
+  externalDraft?: { text: string; nonce: number } | null;
+  onDraftChange: (updater: (prev: ComposerDraft) => ComposerDraft) => void;
+  onSelectProject: (projectId: string | null) => void;
+  onOpenCreateProject: () => void;
+  onQuickCreateDatedProject: () => void;
+  onPreviewImages: (images: ImageAttachment[], index: number) => void;
+  onIgnoreDenyRule: (rule: string, requestId: string) => void;
+  onUpdatePane: (paneId: string, patch: Partial<PaneState>) => void;
+  onToggleOrchestrator: (paneId: string) => void;
+  onApprovePlan: (paneId: string) => void;
+  onForkFromMessage: (paneId: string, messageId: string) => void;
+  onFeedbackMessage: (paneId: string, messageId: string, feedback: 'up' | 'down' | null) => void;
+  onRegenerateMessage: (paneId: string, messageId: string) => void;
+  onSaveToMemory: (content: string) => void;
+  onClosePane: (paneId: string) => void;
+  onSend: (paneId: string, text: string, images?: ImageAttachment[]) => void;
+  onQueuePrompt: (paneId: string, text: string) => void;
+  onClearQueueItem: (paneId: string, idx: number) => void;
+  onAbort: (paneId: string) => void;
+  onDecideApproval: (paneId: string, requestId: string, decision: ApprovalDecision) => void;
+  onForward: (fromHandle: string, targetPaneId: string, content: string) => void;
+  onResumePausedInbox: (paneId: string) => void;
+  onRequestRevert: (paneId: string, message: ChatMessage) => void;
+  onQuoteToComposer: (paneId: string, snippet: string) => void;
+  onReviewFile: (file?: FileChangeItem) => void;
+  onUndo: () => void;
+  onOpenApiSettings: () => void;
+  onAddProject: () => void;
+  onBindWorkspace: () => void;
+  onOpenMcpDrawer: () => void;
+  onOpenMcpSettings: () => void;
+  onOpenLink: (url: string) => void;
+}> = ({
+  pane,
+  peers,
+  config,
+  projects,
+  boundProjectId,
+  draft,
+  workspaceFiles,
+  customCommands,
+  sharedBoard,
+  projectMemory,
+  isSplitMode,
+  canClose,
+  externalDraft,
+  onDraftChange,
+  onSelectProject,
+  onOpenCreateProject,
+  onQuickCreateDatedProject,
+  onPreviewImages,
+  onIgnoreDenyRule,
+  onUpdatePane,
+  onToggleOrchestrator,
+  onApprovePlan,
+  onForkFromMessage,
+  onFeedbackMessage,
+  onRegenerateMessage,
+  onSaveToMemory,
+  onClosePane,
+  onSend,
+  onQueuePrompt,
+  onClearQueueItem,
+  onAbort,
+  onDecideApproval,
+  onForward,
+  onResumePausedInbox,
+  onRequestRevert,
+  onQuoteToComposer,
+  onReviewFile,
+  onUndo,
+  onOpenApiSettings,
+  onAddProject,
+  onBindWorkspace,
+  onOpenMcpDrawer,
+  onOpenMcpSettings,
+  onOpenLink
+}) => {
+  const { t } = useI18n();
+  const { openContextMenu } = useContextMenu();
+  const bottomRef = useRef<HTMLDivElement | null>(null);
+  const scrollContainerRef = useRef<HTMLDivElement | null>(null);
+  const scrollRafRef = useRef<number | null>(null);
+  const [activeTurnId, setActiveTurnId] = useState<string | null>(null);
+  const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [scratchNoticeDismissed, setScratchNoticeDismissed] = useState(false);
+
+  const syncActiveTurnFromScroll = () => {
+    const container = scrollContainerRef.current;
+    if (!container) return;
+    const userTurns = pane.messages.filter((m) => m.role === 'user');
+    if (userTurns.length === 0) return;
+
+    const { scrollTop, scrollHeight, clientHeight } = container;
+    if (scrollTop <= 16) {
+      setActiveTurnId(userTurns[0].id);
+      return;
+    }
+    if (scrollTop + clientHeight >= scrollHeight - 24) {
+      setActiveTurnId(userTurns[userTurns.length - 1].id);
+      return;
+    }
+
+    const containerRect = container.getBoundingClientRect();
+    const anchorY = containerRect.top + containerRect.height * 0.35;
+    let bestId = userTurns[0].id;
+    for (const m of userTurns) {
+      const el = document.getElementById(`msg-${pane.id}-${m.id}`);
+      if (!el) continue;
+      const rect = el.getBoundingClientRect();
+      if (rect.top <= anchorY) {
+        bestId = m.id;
+      } else {
+        break;
+      }
+    }
+    setActiveTurnId(bestId);
+  };
+
+  const handleMessageScroll = () => {
+    if (scrollRafRef.current !== null) return;
+    scrollRafRef.current = window.requestAnimationFrame(() => {
+      scrollRafRef.current = null;
+      syncActiveTurnFromScroll();
+    });
+  };
+
+  useEffect(() => {
+    return () => {
+      if (scrollRafRef.current !== null) window.cancelAnimationFrame(scrollRafRef.current);
+    };
+  }, []);
+
+  useEffect(() => {
+    bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
+    const lastUser = [...pane.messages].reverse().find((m) => m.role === 'user');
+    if (lastUser) setActiveTurnId(lastUser.id);
+  }, [pane.messages.length, pane.pendingApproval, pane.focus]);
+
+  const otherPeers = peers.filter((p) => p.id !== pane.id);
+
+  const jumpToMessage = (id: string) => {
+    setActiveTurnId(id);
+    const el = document.getElementById(`msg-${pane.id}-${id}`);
+    el?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
+
+  const copyMessage = (id: string, content: string) => {
+    void navigator.clipboard.writeText(content);
+    setCopiedId(id);
+    setTimeout(() => setCopiedId(null), 1500);
+  };
+
+  return (
+    <div
+      className={`relative flex min-h-0 min-w-0 flex-1 flex-col ${
+        isSplitMode ? 'hh-sheet-surface rounded-[14px]' : ''
+      }`}
+    >
+      {/* Ultra-minimal Split Pane Sub-header */}
+      {isSplitMode && (
+        <div
+          className="flex items-center justify-between px-4 py-2"
+          style={{ borderBottom: '1px solid var(--hh-border)' }}
+        >
+          <div className="flex items-center gap-2">
+            <span
+              className="hh-code-font inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11.5px] font-semibold"
+              style={{
+                backgroundColor:
+                  pane.role === 'orchestrator' ? 'var(--hh-amber-bg)' : 'var(--hh-accent-soft)',
+                color: pane.role === 'orchestrator' ? 'var(--hh-amber)' : 'var(--hh-accent)'
+              }}
+            >
+              {pane.role === 'orchestrator' && <Crown className="h-3 w-3" />}
+              @{pane.handle}
+            </span>
+            <button
+              type="button"
+              onClick={() => onToggleOrchestrator(pane.id)}
+              title={
+                pane.role === 'orchestrator'
+                  ? '点击取消总控身份（恢复平等协奏）'
+                  : '设为同屏唯一总控 Orchestrator（其他席位自动降级）'
+              }
+              className="rounded-full px-2 py-0.5 text-[11px] transition"
+              style={{ color: 'var(--hh-fg-muted)' }}
+              onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = 'var(--hh-muted)')}
+              onMouseLeave={(e) => (e.currentTarget.style.backgroundColor = 'transparent')}
+            >
+              {pane.role === 'orchestrator' ? t('chat.orchestrator') : t('chat.setOrchestrator')}
+            </button>
+          </div>
+
+          <div className="flex items-center gap-1">
+            {pane.running && pane.focus && (
+              <span className="max-w-[160px] truncate text-[11px]" style={{ color: 'var(--hh-accent)' }}>
+                {pane.focus}
+              </span>
+            )}
+            {canClose && (
+              <button
+                type="button"
+                onClick={() => onClosePane(pane.id)}
+                className="rounded-md p-1 transition"
+                style={{ color: 'var(--hh-fg-muted)' }}
+                onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = 'var(--hh-muted)')}
+                onMouseLeave={(e) => (e.currentTarget.style.backgroundColor = 'transparent')}
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Circuit Breaker Paused Inbox Notice */}
+      {pane.hasPausedInbox && !pane.running && (
+        <div
+          className="flex items-center justify-between gap-2 px-4 py-2 text-[12px]"
+          style={{
+            backgroundColor: 'var(--hh-amber-bg)',
+            borderBottom: '1px solid var(--hh-border)',
+            color: 'var(--hh-amber)'
+          }}
+        >
+          <span>收到跨栏协同消息（已触发自动接力熔断或总线暂停）</span>
+          <button
+            type="button"
+            onClick={() => onResumePausedInbox(pane.id)}
+            className="inline-flex items-center gap-1 rounded-full px-3 py-1 text-[11.5px] font-semibold"
+            style={{ backgroundColor: 'var(--hh-accent)', color: 'var(--hh-accent-fg)' }}
+          >
+            <Play className="h-3 w-3" />
+            继续执行
+          </button>
+        </div>
+      )}
+
+      {/* Subtle Unassigned Scratch Sandbox Banner (only shown after chat starts without a bound project) */}
+      {!isSplitMode && pane.messages.length > 0 && !config.workspaceDir && !scratchNoticeDismissed && (
+        <div
+          className="flex items-center justify-between gap-2 px-5 py-1.5 text-[11.5px]"
+          style={{
+            backgroundColor: 'var(--hh-well)',
+            borderBottom: '1px solid var(--hh-divider)',
+            color: 'var(--hh-fg-muted)'
+          }}
+        >
+          <span className="truncate">
+            未关联项目 · 新建文件时将自动创建日期文件夹
+          </span>
+          <div className="flex shrink-0 items-center gap-1.5">
+            <button
+              type="button"
+              onClick={onQuickCreateDatedProject}
+              className="hh-btn-secondary px-2.5 py-0.5 text-[11px]"
+              style={{ color: 'var(--hh-accent)' }}
+            >
+              <FolderPlus className="h-3 w-3" />
+              按日期新建项目
+            </button>
+            <button
+              type="button"
+              onClick={onBindWorkspace}
+              className="hh-btn-secondary px-2.5 py-0.5 text-[11px]"
+            >
+              关联已有目录
+            </button>
+            <button
+              type="button"
+              onClick={() => setScratchNoticeDismissed(true)}
+              title="本次会话隐藏提示"
+              className="hh-btn-icon !h-5 !w-5"
+            >
+              <X className="h-3 w-3" />
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Left-edge Turn Minimap Rail */}
+      {!isSplitMode && (
+        <MinimapRail messages={pane.messages} activeId={activeTurnId} onJump={jumpToMessage} />
+      )}
+
+      {/* Main Scrollable Document Stream */}
+      <div
+        ref={scrollContainerRef}
+        onScroll={handleMessageScroll}
+        className={`min-h-0 flex-1 overflow-y-auto ${isSplitMode ? 'px-4 py-4' : 'px-10 py-6'}`}
+      >
+        {pane.messages.length === 0 ? (
+          <div className="mx-auto flex h-full max-w-[680px] flex-col items-center justify-center text-center">
+            <div className="mb-4">
+              <BrandLogo variant="badge" size={50} />
+            </div>
+            <h1 className="text-[22px] font-semibold tracking-tight" style={{ color: 'var(--hh-fg)' }}>
+              {isSplitMode ? `@${pane.handle}` : t('chat.emptyTitle')}
+            </h1>
+            <p className="mt-1.5 max-w-md text-[13px] leading-6" style={{ color: 'var(--hh-fg-muted)' }}>
+              {isSplitMode
+                ? `分屏协同席位，可独立对话或与同屏其他模型互通上下文。`
+                : config.endpoints.length === 0
+                  ? '连接模型 API 或本机 CLI 客户端后即可开始工作。'
+                  : t('chat.emptyDesc')}
+            </p>
+
+            {!isSplitMode && (
+              <div className="mt-7 grid w-full max-w-xl grid-cols-3 gap-2.5 text-left">
+                {config.endpoints.length === 0 ? (
+                  <>
+                    <button
+                      type="button"
+                      onClick={onOpenApiSettings}
+                      className="rounded-2xl p-3.5 transition"
+                      style={{ backgroundColor: 'var(--hh-well)', border: '1px solid var(--hh-border)' }}
+                    >
+                      <div className="text-[13px] font-medium" style={{ color: 'var(--hh-fg)' }}>
+                        添加模型提供商
+                      </div>
+                      <div className="mt-1 text-[11.5px] leading-4" style={{ color: 'var(--hh-fg-muted)' }}>
+                        配置 API 接口或桥接本机 CLI 客户端
+                      </div>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onSend(pane.id, '/settings')}
+                      className="rounded-2xl p-3.5 transition"
+                      style={{ backgroundColor: 'var(--hh-well)', border: '1px solid var(--hh-border)' }}
+                    >
+                      <div className="text-[13px] font-medium" style={{ color: 'var(--hh-fg)' }}>
+                        自定义外观
+                      </div>
+                      <div className="mt-1 text-[11.5px] leading-4" style={{ color: 'var(--hh-fg-muted)' }}>
+                        选择浅色、深色或通透玻璃主题与字体
+                      </div>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onSend(pane.id, '/settings')}
+                      className="rounded-2xl p-3.5 transition"
+                      style={{ backgroundColor: 'var(--hh-well)', border: '1px solid var(--hh-border)' }}
+                    >
+                      <div className="text-[13px] font-medium" style={{ color: 'var(--hh-fg)' }}>
+                        连接 MCP 工具
+                      </div>
+                      <div className="mt-1 text-[11.5px] leading-4" style={{ color: 'var(--hh-fg-muted)' }}>
+                        导入或添加本地与远程扩展工具服务
+                      </div>
+                    </button>
+                  </>
+                ) : (
+                  [
+                    ['梳理项目结构', '列出当前工作区目录并总结架构与关键文件'],
+                    ['检查代码变更', '运行 git status 并审查当前未提交改动'],
+                    ['制定实现方案', '请先分析需求并给出分步实现计划']
+                  ].map(([title, prompt]) => (
+                    <button
+                      key={title}
+                      type="button"
+                      onClick={() => onSend(pane.id, prompt)}
+                      className="rounded-2xl p-3.5 transition"
+                      style={{ backgroundColor: 'var(--hh-well)', border: '1px solid var(--hh-border)' }}
+                    >
+                      <div className="text-[13px] font-medium" style={{ color: 'var(--hh-fg)' }}>
+                        {title}
+                      </div>
+                      <div className="mt-1 line-clamp-2 text-[11.5px] leading-4" style={{ color: 'var(--hh-fg-muted)' }}>
+                        {prompt}
+                      </div>
+                    </button>
+                  ))
+                )}
+              </div>
+            )}
+          </div>
+        ) : (
+          <div className={`mx-auto w-full space-y-6 ${isSplitMode ? '' : 'max-w-[768px]'}`}>
+            {pane.messages.map((msg, idx) => {
+              const isLast = idx === pane.messages.length - 1;
+              const isStreamingThis = isLast && msg.role === 'assistant' && pane.running;
+
+              if (msg.isCompactionSummary) {
+                return (
+                  <details
+                    key={msg.id}
+                    id={`msg-${pane.id}-${msg.id}`}
+                    className="rounded-2xl px-4 py-2.5 text-[12px]"
+                    style={{
+                      backgroundColor: 'var(--hh-well)',
+                      border: '1px dashed var(--hh-border-strong)',
+                      color: 'var(--hh-fg-muted)'
+                    }}
+                  >
+                    <summary className="flex cursor-pointer list-none items-center gap-2 font-medium">
+                      <Layers className="h-3.5 w-3.5" style={{ color: 'var(--hh-accent)' }} />
+                      <span>已压缩早期对话上下文（点击展开摘要）</span>
+                    </summary>
+                    <div className="mt-2 pt-2" style={{ borderTop: '1px solid var(--hh-divider)' }}>
+                      <MarkdownRenderer content={msg.content} onOpenLink={onOpenLink} />
+                    </div>
+                  </details>
+                );
+              }
+
+              if (msg.role === 'user') {
+                return (
+                  <div
+                    key={msg.id}
+                    id={`msg-${pane.id}-${msg.id}`}
+                    className={`group flex flex-col ${msg.fromPaneHandle ? 'items-start' : 'items-end'}`}
+                    onContextMenu={(e) =>
+                      openContextMenu(e, [
+                        {
+                          id: 'copy-user',
+                          label: '复制消息',
+                          icon: <Copy className="h-3.5 w-3.5" />,
+                          onClick: () => copyMessage(msg.id, msg.content)
+                        },
+                        {
+                          id: 'quote-user',
+                          label: '引用到输入框',
+                          icon: <Quote className="h-3.5 w-3.5" />,
+                          onClick: () => onQuoteToComposer(pane.id, `> ${msg.content.slice(0, 300)}\n\n`)
+                        },
+                        {
+                          id: 'revert-user',
+                          label: '撤回此轮消息…',
+                          icon: <RotateCcw className="h-3.5 w-3.5" />,
+                          danger: true,
+                          dividerBefore: true,
+                          disabled: pane.running,
+                          onClick: () => onRequestRevert(pane.id, msg)
+                        }
+                      ])
+                    }
+                  >
+                    <div
+                      className="max-w-[85%] rounded-[20px] px-4 py-2.5 text-[14px] leading-6"
+                      style={{
+                        backgroundColor: msg.fromPaneHandle
+                          ? 'var(--hh-accent-soft)'
+                          : 'var(--hh-user-bubble)',
+                        color: 'var(--hh-fg)',
+                        border: '1px solid var(--hh-border)'
+                      }}
+                    >
+                      {msg.fromPaneHandle && (
+                        <div
+                          className="hh-code-font mb-1 flex items-center gap-1 text-[11px] font-semibold"
+                          style={{ color: 'var(--hh-accent)' }}
+                        >
+                          <ArrowRightLeft className="h-3 w-3" />
+                          <span>From @{msg.fromPaneHandle}</span>
+                        </div>
+                      )}
+                      {msg.images && msg.images.length > 0 && (
+                        <div className="mb-2 flex flex-wrap gap-2">
+                          {msg.images.map((img, imgIdx) => (
+                            <img
+                              key={img.id}
+                              src={img.dataUrl}
+                              alt={img.name}
+                              title="点击查看大图"
+                              onClick={() => onPreviewImages(msg.images!, imgIdx)}
+                              className="max-h-44 max-w-[220px] cursor-zoom-in rounded-xl object-cover transition hover:opacity-90"
+                              style={{ border: '1px solid var(--hh-border)' }}
+                            />
+                          ))}
+                        </div>
+                      )}
+                      {msg.content && (
+                        <div className="whitespace-pre-wrap break-words">{msg.content}</div>
+                      )}
+                    </div>
+
+                    {/* Hover Revert & Copy controls (Antigravity message revert UX!) */}
+                    {!pane.running && (
+                      <div className="mt-1 flex items-center gap-1 opacity-0 transition-opacity duration-150 group-hover:opacity-100">
+                        <button
+                          type="button"
+                          onClick={() => copyMessage(msg.id, msg.content)}
+                          title="复制"
+                          className="rounded-md p-1 transition"
+                          style={{ color: 'var(--hh-fg-muted)' }}
+                          onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = 'var(--hh-muted)')}
+                          onMouseLeave={(e) => (e.currentTarget.style.backgroundColor = 'transparent')}
+                        >
+                          {copiedId === msg.id ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onRequestRevert(pane.id, msg)}
+                          title="撤回此轮消息（可选回滚文件改动）"
+                          className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] transition"
+                          style={{ color: 'var(--hh-fg-muted)' }}
+                          onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = 'var(--hh-muted)')}
+                          onMouseLeave={(e) => (e.currentTarget.style.backgroundColor = 'transparent')}
+                        >
+                          <RotateCcw className="h-3 w-3" />
+                          <span>撤回</span>
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                );
+              }
+
+              // Assistant message
+              return (
+                <div
+                  key={msg.id}
+                  id={`msg-${pane.id}-${msg.id}`}
+                  className="group"
+                  onContextMenu={(e) => {
+                    const selectedText = window.getSelection()?.toString().trim();
+                    openContextMenu(e, [
+                      {
+                        id: 'copy-asst',
+                        label: selectedText ? '复制选中文本' : '复制整条回复',
+                        icon: <Copy className="h-3.5 w-3.5" />,
+                        onClick: () => copyMessage(msg.id, selectedText || msg.content)
+                      },
+                      {
+                        id: 'quote-asst',
+                        label: selectedText ? '引用选中内容到输入框' : '引用到输入框',
+                        icon: <Quote className="h-3.5 w-3.5" />,
+                        onClick: () =>
+                          onQuoteToComposer(
+                            pane.id,
+                            `> ${(selectedText || msg.content).slice(0, 400)}\n\n`
+                          )
+                      },
+                      ...otherPeers.map((peer, pIdx) => ({
+                        id: `fwd-${peer.id}`,
+                        label: `转发给 @${peer.handle}`,
+                        icon: <Send className="h-3.5 w-3.5" />,
+                        dividerBefore: pIdx === 0,
+                        onClick: () => onForward(pane.handle, peer.id, selectedText || msg.content)
+                      }))
+                    ]);
+                  }}
+                >
+                  {msg.reasoning && (
+                    <ThinkingBlock
+                      reasoning={msg.reasoning}
+                      durationMs={msg.reasoningDurationMs}
+                      isStreaming={isStreamingThis && !msg.content}
+                    />
+                  )}
+
+                  <WorkedForBlock
+                    toolCalls={msg.toolCalls ?? []}
+                    isRunning={isStreamingThis}
+                    durationMs={msg.usage?.durationMs}
+                    defaultExpanded={config.stepDetailLevel === 'detailed'}
+                  />
+
+                  {isStreamingThis &&
+                    !msg.content &&
+                    !msg.reasoning &&
+                    (msg.toolCalls?.length ?? 0) === 0 && (
+                    <div
+                      className="flex items-center gap-2 py-1 text-[13px]"
+                      style={{ color: 'var(--hh-fg-muted)' }}
+                    >
+                      <span
+                        className="h-2 w-2 animate-pulse rounded-full"
+                        style={{ backgroundColor: 'var(--hh-accent)' }}
+                      />
+                      <span>{pane.focus || '正在思考…'}</span>
+                    </div>
+                  )}
+
+                  {msg.content && <MarkdownRenderer content={msg.content} onOpenLink={onOpenLink} />}
+
+                  {msg.error && (() => {
+                    const parsedErr = parseFriendlyApiError(msg.error);
+                    return (
+                      <div
+                        className="mt-3 rounded-2xl px-4 py-3 text-[12.5px]"
+                        style={{
+                          backgroundColor: 'var(--hh-red-bg)',
+                          border: '1px solid rgba(239, 68, 68, 0.2)',
+                          color: 'var(--hh-red)'
+                        }}
+                      >
+                        <div className="flex items-center justify-between gap-2 font-semibold">
+                          <span>{parsedErr.title}</span>
+                          {parsedErr.code && (
+                            <span className="hh-code-font rounded-full bg-black/5 px-2 py-0.5 text-[10.5px] opacity-80">
+                              {parsedErr.code}
+                            </span>
+                          )}
+                        </div>
+                        <div className="mt-1 leading-5" style={{ color: 'var(--hh-fg)' }}>
+                          {parsedErr.message}
+                        </div>
+                        {parsedErr.hint && (
+                          <div
+                            className="mt-1.5 text-[11.5px] leading-5"
+                            style={{ color: 'var(--hh-fg-muted)' }}
+                          >
+                            {parsedErr.hint}
+                          </div>
+                        )}
+                        {parsedErr.raw !== parsedErr.message && (
+                          <details className="mt-2">
+                            <summary
+                              className="cursor-pointer text-[11px] opacity-75 hover:opacity-100"
+                              style={{ color: 'var(--hh-fg-muted)' }}
+                            >
+                              查看原始错误信息
+                            </summary>
+                            <pre
+                              className="hh-code-font mt-1.5 overflow-x-auto whitespace-pre-wrap break-all rounded-xl p-2 text-[11px]"
+                              style={{
+                                backgroundColor: 'var(--hh-card)',
+                                color: 'var(--hh-fg-secondary)'
+                              }}
+                            >
+                              {parsedErr.raw}
+                            </pre>
+                          </details>
+                        )}
+                      </div>
+                    );
+                  })()}
+
+                  {(msg.changedFiles?.length ?? 0) > 0 && (
+                    <ChangedFilesCard
+                      files={msg.changedFiles!}
+                      onReview={onReviewFile}
+                      onUndo={onUndo}
+                    />
+                  )}
+
+                  {!isStreamingThis && (msg.content || msg.error) && (
+                    <div
+                      className={`mt-2 flex flex-wrap items-center gap-1 transition-opacity duration-150 ${
+                        msg.feedback ? 'opacity-100' : 'opacity-70 group-hover:opacity-100'
+                      }`}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => copyMessage(msg.id, msg.content)}
+                        title="复制内容"
+                        className="hh-btn-icon"
+                      >
+                        {copiedId === msg.id ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+                      </button>
+
+                      <button
+                        type="button"
+                        disabled={pane.running}
+                        onClick={() => onForkFromMessage(pane.id, msg.id)}
+                        title="Fork 对话（从此处分叉新建独立分支会话）"
+                        className="hh-btn-icon"
+                      >
+                        <GitFork className="h-3.5 w-3.5" />
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onFeedbackMessage(pane.id, msg.id, msg.feedback === 'up' ? null : 'up')
+                        }
+                        title="点赞（本地标记优质回复）"
+                        className="hh-btn-icon"
+                        style={
+                          msg.feedback === 'up'
+                            ? { color: 'var(--hh-green)', backgroundColor: 'var(--hh-green-bg)' }
+                            : undefined
+                        }
+                      >
+                        <ThumbsUp className="h-3.5 w-3.5" />
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onFeedbackMessage(pane.id, msg.id, msg.feedback === 'down' ? null : 'down')
+                        }
+                        title="点踩（本地标记待改进回复）"
+                        className="hh-btn-icon"
+                        style={
+                          msg.feedback === 'down'
+                            ? { color: 'var(--hh-red)', backgroundColor: 'var(--hh-red-bg)' }
+                            : undefined
+                        }
+                      >
+                        <ThumbsDown className="h-3.5 w-3.5" />
+                      </button>
+
+                      <button
+                        type="button"
+                        disabled={pane.running}
+                        onClick={() => onRegenerateMessage(pane.id, msg.id)}
+                        title="重新生成此条回复"
+                        className="hh-btn-icon"
+                      >
+                        <RotateCw className="h-3.5 w-3.5" />
+                      </button>
+
+                      {config.workspaceDir && msg.content && (
+                        <button
+                          type="button"
+                          onClick={() => onSaveToMemory(msg.content)}
+                          title="将要点追加存入项目记忆 (.halfharness/MEMORY.md)"
+                          className="hh-btn-icon"
+                        >
+                          <BookmarkPlus className="h-3.5 w-3.5" />
+                        </button>
+                      )}
+
+                      <span
+                        className="tabular-nums ml-1 text-[11px]"
+                        style={{ color: 'var(--hh-fg-subtle)' }}
+                      >
+                        {formatTimeAgo(msg.createdAt)}
+                      </span>
+
+                      {otherPeers.map((peer) => (
+                        <button
+                          key={peer.id}
+                          type="button"
+                          onClick={() => onForward(pane.handle, peer.id, msg.content)}
+                          className="hh-code-font ml-1 inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px]"
+                          style={{ backgroundColor: 'var(--hh-accent-soft)', color: 'var(--hh-accent)' }}
+                        >
+                          <Send className="h-2.5 w-2.5" />
+                          转发给 @{peer.handle}
+                        </button>
+                      ))}
+
+                      {msg.usage && (
+                        <span
+                          className="tabular-nums ml-auto text-[11px]"
+                          style={{ color: 'var(--hh-fg-subtle)' }}
+                        >
+                          {msg.model} · {(msg.usage.inputTokens + msg.usage.outputTokens).toLocaleString()} tok
+                        </span>
+                      )}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+            <div ref={bottomRef} />
+          </div>
+        )}
+      </div>
+
+      {/* Bottom Plan Checklist Card & Floating Composer */}
+      <div className={`shrink-0 ${isSplitMode ? 'px-3 pb-3 pt-1' : 'px-8 pb-3 pt-1'}`}>
+        {pane.plan && pane.plan.steps.length > 0 && (
+          <PlanCard
+            title={pane.plan.title}
+            steps={pane.plan.steps}
+            executionMode={pane.executionMode ?? 'execute'}
+            running={pane.running}
+            onApproveAndExecute={() => onApprovePlan(pane.id)}
+            onDismiss={() => onUpdatePane(pane.id, { plan: null })}
+          />
+        )}
+        <FloatingComposer
+          pane={pane}
+          peers={peers}
+          config={config}
+          projects={projects}
+          boundProjectId={boundProjectId}
+          draft={draft}
+          workspaceFiles={workspaceFiles}
+          customCommands={customCommands}
+          sharedBoard={sharedBoard}
+          projectMemory={projectMemory}
+          compact={isSplitMode}
+          externalDraft={externalDraft}
+          onDraftChange={onDraftChange}
+          onSelectProject={onSelectProject}
+          onOpenCreateProject={onOpenCreateProject}
+          onPreviewImages={onPreviewImages}
+          onIgnoreDenyRule={onIgnoreDenyRule}
+          onUpdatePane={(patch) => onUpdatePane(pane.id, patch)}
+          onSend={(txt, imgs) => onSend(pane.id, txt, imgs)}
+          onQueuePrompt={(txt) => onQueuePrompt(pane.id, txt)}
+          onClearQueueItem={(idx) => onClearQueueItem(pane.id, idx)}
+          onAbort={() => onAbort(pane.id)}
+          onDecideApproval={(reqId, d) => onDecideApproval(pane.id, reqId, d)}
+          onOpenApiSettings={onOpenApiSettings}
+          onAddProject={onAddProject}
+          onOpenMcpDrawer={onOpenMcpDrawer}
+          onOpenMcpSettings={onOpenMcpSettings}
+        />
+      </div>
+    </div>
+  );
+};
