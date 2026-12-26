@@ -46,12 +46,12 @@ export const CommandPalette: React.FC<{
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-start justify-center bg-black/25 px-4 pt-[14vh] backdrop-blur-xs"
+      className="hh-modal-backdrop fixed inset-0 z-50 flex items-start justify-center bg-black/25 px-4 pt-[14vh] backdrop-blur-xs"
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="hh-popover-surface w-full max-w-xl overflow-hidden rounded-[20px]">
+      <div className="hh-popover-surface hh-modal-panel w-full max-w-xl overflow-hidden rounded-[20px]">
         <div
           className="flex items-center gap-2.5 px-4 py-3"
           style={{ borderBottom: '1px solid var(--hh-border)' }}

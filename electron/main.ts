@@ -1009,7 +1009,7 @@ ipcMain.handle('shell:openPath', async (_event, targetPath: string) => {
 });
 
 // --- Built-in In-App Auto-Updater IPC ---
-const appUpdater = new AppUpdater(app.getVersion() || '1.1.0', (ev) => {
+const appUpdater = new AppUpdater(app.getVersion() || '1.1.1', (ev) => {
   if (mainWindow && !mainWindow.isDestroyed()) {
     mainWindow.webContents.send('update:progress', ev);
   }

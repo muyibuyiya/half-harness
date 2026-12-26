@@ -1809,6 +1809,14 @@ export const App: React.FC = () => {
       {/* Unified Full-Width Transparent Top Title Bar — Zero Window-Control Overlap */}
       <TopTitleBar
         title={activeConv?.title || '新对话'}
+        canRenameTitle={Boolean(activeConv)}
+        onRenameTitle={(nextTitle) => {
+          if (!activeConv) return;
+          void window.halfHarness.renameConversation(activeConv.id, nextTitle).then((s) => {
+            setStore(s);
+            storeRef.current = s;
+          });
+        }}
         gitBranch={gitStatus.isRepo ? gitStatus.branch : undefined}
         gitDirtyCount={gitStatus.isRepo ? gitStatus.files.length : 0}
         canGoBack={navIndex > 0}
@@ -1845,7 +1853,16 @@ export const App: React.FC = () => {
 
       {/* Three-Column Workspace Below Top Title Bar (Perfectly Aligned Top Edge) */}
       <div className="flex min-h-0 flex-1 overflow-hidden">
-        {sidebarOpen && store && config && (
+        {store && config && (
+          <div
+            className="hh-sidebar-shell h-full shrink-0 overflow-hidden"
+            style={{
+              width: sidebarOpen ? 248 : 0,
+              opacity: sidebarOpen ? 1 : 0,
+              pointerEvents: sidebarOpen ? 'auto' : 'none'
+            }}
+            aria-hidden={!sidebarOpen}
+          >
           <Sidebar
             projects={store.projects}
             conversations={store.conversations}
@@ -1917,9 +1934,13 @@ export const App: React.FC = () => {
               showToast(`主题已切换为 ${next}`);
             }}
           />
+          </div>
         )}
 
-        <div className={`flex min-w-0 flex-1 gap-2 px-2 pb-2 pt-0 ${sidebarOpen ? 'pl-0' : ''}`}>
+        <div
+          className="flex min-w-0 flex-1 gap-2 px-2 pb-2 pt-0 transition-[padding] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)]"
+          style={{ paddingLeft: sidebarOpen ? 0 : 8 }}
+        >
           <div
             className={`flex min-w-0 flex-1 flex-col overflow-hidden rounded-[14px] ${
               centerView === 'ensemble' ? '' : 'hh-sheet-surface'
@@ -2226,9 +2247,10 @@ export const App: React.FC = () => {
             )}
           </div>
 
-          {rightDrawerOpen && config && (
+          {config && (
             <ErrorBoundary areaName="右侧工作抽屉">
             <RightDrawer
+              isOpen={rightDrawerOpen}
               activeTab={rightTab}
               onTabChange={setRightTab}
               focusedFile={focusedFile}
@@ -2330,7 +2352,7 @@ export const App: React.FC = () => {
 
       {toast && (
         <div
-          className="pointer-events-none fixed bottom-6 left-1/2 z-50 -translate-x-1/2 rounded-full px-4 py-1.5 text-[12px] font-medium"
+          className="hh-toast-enter pointer-events-none fixed bottom-6 left-1/2 z-50 rounded-full px-4 py-1.5 text-[12px] font-medium"
           style={{
             backgroundColor: 'var(--hh-fg)',
             color: 'var(--hh-sheet)',

@@ -115,6 +115,7 @@ function stripAnsi(str: string): string {
 }
 
 export const RightDrawer: React.FC<{
+  isOpen?: boolean;
   activeTab: RightDrawerTab;
   onTabChange: (tab: RightDrawerTab) => void;
   focusedFile: FileChangeItem | null;
@@ -152,6 +153,7 @@ export const RightDrawer: React.FC<{
   onUndoSnapshot: (snapshotId?: string) => void;
   onReconnectMcp: () => void;
 }> = ({
+  isOpen = true,
   activeTab,
   onTabChange,
   focusedFile,
@@ -191,6 +193,7 @@ export const RightDrawer: React.FC<{
 }) => {
   const { t } = useI18n();
   const [width, setWidth] = useState(410);
+  const [isResizing, setIsResizing] = useState(false);
   const [reviewSubTab, setReviewSubTab] = useState<'session' | 'git'>('git');
   const [fileFilter, setFileFilter] = useState('');
   const [expandedDirs, setExpandedDirs] = useState<Set<string>>(new Set());
@@ -222,10 +225,10 @@ export const RightDrawer: React.FC<{
   }, [projectContext.memoryContent]);
 
   useEffect(() => {
-    if (activeTab === 'terminal') {
+    if (isOpen && activeTab === 'terminal') {
       void window.halfHarness.ensureTerminal();
     }
-  }, [activeTab]);
+  }, [isOpen, activeTab]);
 
   useEffect(() => {
     if (externalPreviewFile?.relPath) {
@@ -235,6 +238,7 @@ export const RightDrawer: React.FC<{
 
   const startResize = (e: React.MouseEvent) => {
     e.preventDefault();
+    setIsResizing(true);
     const startX = e.clientX;
     const startW = width;
     const onMove = (ev: MouseEvent) => {
@@ -242,6 +246,7 @@ export const RightDrawer: React.FC<{
       setWidth(next);
     };
     const onUp = () => {
+      setIsResizing(false);
       window.removeEventListener('mousemove', onMove);
       window.removeEventListener('mouseup', onUp);
     };
@@ -370,20 +375,37 @@ export const RightDrawer: React.FC<{
   };
 
   return (
-    <div className="relative flex h-full shrink-0" style={{ width }}>
+    <div
+      className="relative flex h-full shrink-0 overflow-hidden"
+      aria-hidden={!isOpen}
+      style={{
+        width: isOpen ? width : 0,
+        opacity: isOpen ? 1 : 0,
+        marginLeft: isOpen ? 0 : -8,
+        pointerEvents: isOpen ? 'auto' : 'none',
+        transition: isResizing
+          ? 'none'
+          : 'width 220ms cubic-bezier(0.22, 1, 0.36, 1), opacity 180ms ease, margin-left 220ms cubic-bezier(0.22, 1, 0.36, 1)'
+      }}
+    >
       {/* Invisible Resizable Left Handle */}
-      <div
-        onMouseDown={startResize}
-        title="拖拽调整右侧抽屉宽度"
-        className="group absolute -left-1.5 bottom-3 top-3 z-20 flex w-3 cursor-col-resize items-center justify-center"
-      >
+      {isOpen && (
         <div
-          className="h-10 w-[3px] rounded-full opacity-0 transition group-hover:opacity-100"
-          style={{ backgroundColor: 'var(--hh-accent)' }}
-        />
-      </div>
+          onMouseDown={startResize}
+          title="拖拽调整右侧抽屉宽度"
+          className="group absolute -left-1.5 bottom-3 top-3 z-20 flex w-3 cursor-col-resize items-center justify-center"
+        >
+          <div
+            className="h-10 w-[3px] rounded-full opacity-0 transition group-hover:opacity-100"
+            style={{ backgroundColor: 'var(--hh-accent)' }}
+          />
+        </div>
+      )}
 
-      <aside className="hh-sheet-surface flex h-full w-full flex-col overflow-hidden rounded-[14px]">
+      <aside
+        className="hh-sheet-surface flex h-full shrink-0 flex-col overflow-hidden rounded-[14px]"
+        style={{ width }}
+      >
         {/* Header Tabs — Never overlapped because TopTitleBar sits above! */}
         <div
           className="flex items-center justify-between px-2.5 py-2"

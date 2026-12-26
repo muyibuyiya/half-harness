@@ -1,10 +1,11 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Activity,
   ArrowLeft,
   ArrowRight,
   Copy,
   Download,
+  Edit3,
   GitBranch,
   Minus,
   PanelLeft,
@@ -21,6 +22,8 @@ export type CenterViewMode = 'chat' | 'trajectory' | 'context' | 'ensemble' | 'a
 
 export const TopTitleBar: React.FC<{
   title: string;
+  canRenameTitle?: boolean;
+  onRenameTitle?: (nextTitle: string) => void;
   gitBranch?: string;
   gitDirtyCount?: number;
   canGoBack: boolean;
@@ -43,6 +46,8 @@ export const TopTitleBar: React.FC<{
   onAddSplitPane: () => void;
 }> = ({
   title,
+  canRenameTitle = false,
+  onRenameTitle,
   gitBranch,
   gitDirtyCount = 0,
   canGoBack,
@@ -66,29 +71,63 @@ export const TopTitleBar: React.FC<{
 }) => {
   const { t } = useI18n();
   const [maximized, setMaximized] = useState(false);
+  const [editingTitle, setEditingTitle] = useState(false);
+  const [titleDraft, setTitleDraft] = useState(title);
+  const titleInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     void window.halfHarness.isWindowMaximized().then(setMaximized).catch(() => undefined);
     return window.halfHarness.onWindowMaximizedChange(setMaximized);
   }, []);
 
+  useEffect(() => {
+    if (!editingTitle) setTitleDraft(title);
+  }, [title, editingTitle]);
+
+  const startEditingTitle = () => {
+    if (!canRenameTitle || !onRenameTitle) return;
+    setTitleDraft(title || '');
+    setEditingTitle(true);
+    requestAnimationFrame(() => {
+      titleInputRef.current?.focus();
+      titleInputRef.current?.select();
+    });
+  };
+
+  const commitTitleEdit = () => {
+    const trimmed = titleDraft.trim();
+    setEditingTitle(false);
+    if (trimmed && trimmed !== title && onRenameTitle) {
+      onRenameTitle(trimmed);
+    } else {
+      setTitleDraft(title);
+    }
+  };
+
   return (
     <header className="drag-region relative flex h-[40px] w-full shrink-0 select-none items-center justify-between pr-0">
-      {/* Left Zone: Brand + Back/Forward + Sidebar Toggle (aligned to 248px sidebar when open) + Left-aligned Conversation Title */}
-      <div className="no-drag flex min-w-0 flex-1 items-center">
-        <div
-          className={`flex shrink-0 items-center justify-between pl-3 pr-2 transition-[width] duration-150 ${
-            sidebarOpen ? 'w-[248px]' : 'w-auto gap-2'
-          }`}
-        >
-          <div className="flex items-center gap-2" title="Half Harness v1.1.0">
+      {/* Left Zone: Keep outer flex-1 DRAGGABLE! Only interactive controls get no-drag. */}
+      <div className="flex min-w-0 flex-1 items-center">
+        {/* Fixed 248px Brand + Nav block — constant spacing whether sidebar is open or collapsed */}
+        <div className="flex w-[248px] shrink-0 items-center justify-between pl-3 pr-2">
+          <div className="flex items-center gap-2" title="Half Harness v1.1.1">
             <BrandLogo size={18} className="shrink-0" />
             <span className="text-[13px] font-semibold tracking-tight" style={{ color: 'var(--hh-fg)' }}>
               Half Harness
             </span>
           </div>
 
-          <div className="flex items-center gap-0.5">
+          <div className="no-drag flex items-center gap-0.5">
+            <button
+              type="button"
+              onClick={onToggleSidebar}
+              data-active={sidebarOpen}
+              title={t('top.toggleSidebar')}
+              className="hh-btn-icon"
+            >
+              <PanelLeft className="h-4 w-4" />
+            </button>
+
             <button
               type="button"
               disabled={!canGoBack}
@@ -111,28 +150,73 @@ export const TopTitleBar: React.FC<{
 
             <button
               type="button"
-              onClick={onToggleSidebar}
-              data-active={sidebarOpen}
-              title={t('top.toggleSidebar')}
+              onClick={onOpenSearch}
+              title={`${t('top.search')} (Ctrl+K)`}
               className="hh-btn-icon"
             >
-              <PanelLeft className="h-4 w-4" />
+              <Search className="h-3.5 w-3.5" />
             </button>
           </div>
         </div>
 
-        {!sidebarOpen && (
-          <span className="mr-2.5 h-3.5 w-px shrink-0" style={{ backgroundColor: 'var(--hh-divider)' }} />
-        )}
-
-        {/* Left-aligned Conversation Title anchored cleanly to main panel left edge */}
         <span
-          title={title || t('top.newChat')}
-          className="hidden max-w-[200px] truncate text-[13px] font-medium md:inline lg:max-w-[260px]"
-          style={{ color: 'var(--hh-fg)' }}
-        >
-          {title || t('top.newChat')}
-        </span>
+          className="mr-2 h-3.5 w-px shrink-0 transition-opacity duration-200"
+          style={{
+            backgroundColor: 'var(--hh-divider)',
+            opacity: sidebarOpen ? 0.55 : 0.9
+          }}
+        />
+
+        {/* Click-to-edit Conversation Title anchored cleanly to main panel left edge */}
+        {editingTitle ? (
+          <input
+            ref={titleInputRef}
+            value={titleDraft}
+            onChange={(e) => setTitleDraft(e.target.value)}
+            onBlur={commitTitleEdit}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') commitTitleEdit();
+              if (e.key === 'Escape') {
+                setTitleDraft(title);
+                setEditingTitle(false);
+              }
+            }}
+            className="no-drag w-[190px] rounded-lg px-2 py-0.5 text-[13px] font-medium outline-none lg:w-[230px]"
+            style={{
+              backgroundColor: 'var(--hh-card)',
+              border: '1px solid var(--hh-accent)',
+              color: 'var(--hh-fg)'
+            }}
+          />
+        ) : (
+          <button
+            type="button"
+            onClick={startEditingTitle}
+            title={
+              canRenameTitle
+                ? `${title || t('top.newChat')}（点击编辑标题）`
+                : title || t('top.newChat')
+            }
+            className={`no-drag group hidden max-w-[190px] items-center gap-1.5 rounded-lg px-2 py-1 text-left text-[13px] font-medium transition md:inline-flex lg:max-w-[240px] ${
+              canRenameTitle ? 'cursor-text' : 'cursor-default'
+            }`}
+            style={{ color: 'var(--hh-fg)' }}
+            onMouseEnter={(e) => {
+              if (canRenameTitle) e.currentTarget.style.backgroundColor = 'var(--hh-muted)';
+            }}
+            onMouseLeave={(e) => {
+              e.currentTarget.style.backgroundColor = 'transparent';
+            }}
+          >
+            <span className="truncate">{title || t('top.newChat')}</span>
+            {canRenameTitle && (
+              <Edit3
+                className="h-3 w-3 shrink-0 opacity-0 transition-opacity duration-150 group-hover:opacity-55"
+                style={{ color: 'var(--hh-fg-muted)' }}
+              />
+            )}
+          </button>
+        )}
       </div>
 
       {/* Center: Truly Centered Segmented View Switch (never shifts with title length) */}
@@ -159,7 +243,7 @@ export const TopTitleBar: React.FC<{
         </nav>
       </div>
 
-      {/* Right: Update Pill / Git Branch / Status / Add Pane / Search / Right-Drawer Toggle + Window Controls */}
+      {/* Right: Update Pill / Git Branch / Status / Add Pane / Right-Drawer Toggle + Window Controls */}
       <div className="no-drag flex shrink-0 items-center">
         <div className="flex items-center gap-1.5 pr-2">
           {availableUpdateVersion && onOpenUpdateSettings && (
@@ -231,15 +315,6 @@ export const TopTitleBar: React.FC<{
               {t('top.addPane')}
             </button>
           )}
-
-          <button
-            type="button"
-            onClick={onOpenSearch}
-            title={`${t('top.search')} (Ctrl+K)`}
-            className="hh-btn-icon"
-          >
-            <Search className="h-3.5 w-3.5" />
-          </button>
 
           <button
             type="button"

@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   Archive,
   ChevronDown,
@@ -109,21 +110,44 @@ export const Sidebar: React.FC<{
 
   // AGY-style Sidebar Grouping / Sorting / Filtering / Archive state
   const [filterMenuOpen, setFilterMenuOpen] = useState(false);
+  const [filterMenuPos, setFilterMenuPos] = useState<{ top: number; left: number } | null>(null);
   const [groupBy, setGroupBy] = useState<GroupByMode>('project');
   const [sortBy, setSortBy] = useState<SortByMode>('updated');
   const [filterMode, setFilterMode] = useState<FilterMode>('all');
   const [archivedOnly, setArchivedOnly] = useState(false);
   const filterPopoverRef = useRef<HTMLDivElement | null>(null);
+  const filterMenuPortalRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     if (!filterMenuOpen) return;
+    const updatePos = () => {
+      const rect = filterPopoverRef.current?.getBoundingClientRect();
+      if (!rect) return;
+      const menuW = 224;
+      const left = Math.max(10, Math.min(rect.right - menuW, window.innerWidth - menuW - 10));
+      const top = Math.min(rect.bottom + 6, window.innerHeight - 220);
+      setFilterMenuPos({ top, left });
+    };
+    updatePos();
     const onDown = (e: MouseEvent) => {
-      if (filterPopoverRef.current && !filterPopoverRef.current.contains(e.target as Node)) {
+      const target = e.target as Node;
+      const inTrigger = filterPopoverRef.current?.contains(target);
+      const inPortal = filterMenuPortalRef.current?.contains(target);
+      if (!inTrigger && !inPortal) {
         setFilterMenuOpen(false);
       }
     };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setFilterMenuOpen(false);
+    };
     window.addEventListener('mousedown', onDown);
-    return () => window.removeEventListener('mousedown', onDown);
+    window.addEventListener('keydown', onKey);
+    window.addEventListener('resize', updatePos);
+    return () => {
+      window.removeEventListener('mousedown', onDown);
+      window.removeEventListener('keydown', onKey);
+      window.removeEventListener('resize', updatePos);
+    };
   }, [filterMenuOpen]);
 
   const toggleProject = (id: string) => {
@@ -469,94 +493,101 @@ export const Sidebar: React.FC<{
                   <SlidersHorizontal className="h-3.5 w-3.5" />
                 </button>
 
-                {filterMenuOpen && (
-                  <div className="hh-popover-surface absolute left-0 top-full z-50 mt-1.5 w-[224px] overflow-hidden rounded-2xl p-1.5 text-[12.5px]">
-                    <button
-                      type="button"
-                      onClick={cycleGroupBy}
-                      className="flex w-full items-center justify-between rounded-xl px-2.5 py-2 transition"
-                      style={{ color: 'var(--hh-fg)' }}
-                      onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = 'var(--hh-muted)')}
-                      onMouseLeave={(e) => (e.currentTarget.style.backgroundColor = 'transparent')}
-                    >
-                      <span>{t('side.groupBy')}</span>
-                      <span className="flex items-center gap-1 text-[11.5px]" style={{ color: 'var(--hh-fg-muted)' }}>
-                        {groupLabel}
-                        <ChevronRight className="h-3.5 w-3.5 opacity-60" />
-                      </span>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={cycleSortBy}
-                      className="flex w-full items-center justify-between rounded-xl px-2.5 py-2 transition"
-                      style={{ color: 'var(--hh-fg)' }}
-                      onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = 'var(--hh-muted)')}
-                      onMouseLeave={(e) => (e.currentTarget.style.backgroundColor = 'transparent')}
-                    >
-                      <span>{t('side.sortBy')}</span>
-                      <span className="flex items-center gap-1 text-[11.5px]" style={{ color: 'var(--hh-fg-muted)' }}>
-                        {sortLabel}
-                        <ChevronRight className="h-3.5 w-3.5 opacity-60" />
-                      </span>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={cycleFilterMode}
-                      className="flex w-full items-center justify-between rounded-xl px-2.5 py-2 transition"
-                      style={{ color: 'var(--hh-fg)' }}
-                      onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = 'var(--hh-muted)')}
-                      onMouseLeave={(e) => (e.currentTarget.style.backgroundColor = 'transparent')}
-                    >
-                      <span>{t('side.filter')}</span>
-                      <span className="flex items-center gap-1 text-[11.5px]" style={{ color: 'var(--hh-fg-muted)' }}>
-                        {filterLabel}
-                        <ChevronRight className="h-3.5 w-3.5 opacity-60" />
-                      </span>
-                    </button>
-
+                {filterMenuOpen &&
+                  filterMenuPos &&
+                  createPortal(
                     <div
-                      className="mt-1 flex items-center justify-between rounded-xl px-2.5 py-2"
-                      style={{ borderTop: '1px solid var(--hh-divider)', color: 'var(--hh-fg)' }}
+                      ref={filterMenuPortalRef}
+                      style={{ top: filterMenuPos.top, left: filterMenuPos.left }}
+                      className="hh-popover-surface fixed z-[9999] w-[224px] overflow-hidden rounded-2xl p-1.5 text-[12.5px]"
                     >
-                      <span>{t('side.archivedOnly')}</span>
                       <button
                         type="button"
-                        role="switch"
-                        aria-checked={archivedOnly}
-                        onClick={() => setArchivedOnly((v) => !v)}
-                        className="relative inline-flex h-[20px] w-[36px] shrink-0 cursor-pointer items-center rounded-full transition-colors"
-                        style={{
-                          backgroundColor: archivedOnly ? 'var(--hh-accent)' : 'var(--hh-border-strong)'
-                        }}
-                      >
-                        <span
-                          className="inline-block h-[16px] w-[16px] transform rounded-full bg-white shadow-sm transition-transform"
-                          style={{ transform: archivedOnly ? 'translateX(18px)' : 'translateX(2px)' }}
-                        />
-                      </button>
-                    </div>
-
-                    {hasNonDefaultFilter && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setGroupBy('project');
-                          setSortBy('updated');
-                          setFilterMode('all');
-                          setArchivedOnly(false);
-                        }}
-                        className="mt-1 w-full rounded-xl px-2.5 py-1.5 text-center text-[11.5px] font-medium transition"
-                        style={{ color: 'var(--hh-accent)' }}
-                        onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = 'var(--hh-accent-soft)')}
+                        onClick={cycleGroupBy}
+                        className="flex w-full items-center justify-between rounded-xl px-2.5 py-2 transition"
+                        style={{ color: 'var(--hh-fg)' }}
+                        onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = 'var(--hh-muted)')}
                         onMouseLeave={(e) => (e.currentTarget.style.backgroundColor = 'transparent')}
                       >
-                        重置筛选条件
+                        <span>{t('side.groupBy')}</span>
+                        <span className="flex items-center gap-1 text-[11.5px]" style={{ color: 'var(--hh-fg-muted)' }}>
+                          {groupLabel}
+                          <ChevronRight className="h-3.5 w-3.5 opacity-60" />
+                        </span>
                       </button>
-                    )}
-                  </div>
-                )}
+
+                      <button
+                        type="button"
+                        onClick={cycleSortBy}
+                        className="flex w-full items-center justify-between rounded-xl px-2.5 py-2 transition"
+                        style={{ color: 'var(--hh-fg)' }}
+                        onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = 'var(--hh-muted)')}
+                        onMouseLeave={(e) => (e.currentTarget.style.backgroundColor = 'transparent')}
+                      >
+                        <span>{t('side.sortBy')}</span>
+                        <span className="flex items-center gap-1 text-[11.5px]" style={{ color: 'var(--hh-fg-muted)' }}>
+                          {sortLabel}
+                          <ChevronRight className="h-3.5 w-3.5 opacity-60" />
+                        </span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={cycleFilterMode}
+                        className="flex w-full items-center justify-between rounded-xl px-2.5 py-2 transition"
+                        style={{ color: 'var(--hh-fg)' }}
+                        onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = 'var(--hh-muted)')}
+                        onMouseLeave={(e) => (e.currentTarget.style.backgroundColor = 'transparent')}
+                      >
+                        <span>{t('side.filter')}</span>
+                        <span className="flex items-center gap-1 text-[11.5px]" style={{ color: 'var(--hh-fg-muted)' }}>
+                          {filterLabel}
+                          <ChevronRight className="h-3.5 w-3.5 opacity-60" />
+                        </span>
+                      </button>
+
+                      <div
+                        className="mt-1 flex items-center justify-between rounded-xl px-2.5 py-2"
+                        style={{ borderTop: '1px solid var(--hh-divider)', color: 'var(--hh-fg)' }}
+                      >
+                        <span>{t('side.archivedOnly')}</span>
+                        <button
+                          type="button"
+                          role="switch"
+                          aria-checked={archivedOnly}
+                          onClick={() => setArchivedOnly((v) => !v)}
+                          className="relative inline-flex h-[20px] w-[36px] shrink-0 cursor-pointer items-center rounded-full transition-colors"
+                          style={{
+                            backgroundColor: archivedOnly ? 'var(--hh-accent)' : 'var(--hh-border-strong)'
+                          }}
+                        >
+                          <span
+                            className="inline-block h-[16px] w-[16px] transform rounded-full bg-white shadow-sm transition-transform"
+                            style={{ transform: archivedOnly ? 'translateX(18px)' : 'translateX(2px)' }}
+                          />
+                        </button>
+                      </div>
+
+                      {hasNonDefaultFilter && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setGroupBy('project');
+                            setSortBy('updated');
+                            setFilterMode('all');
+                            setArchivedOnly(false);
+                          }}
+                          className="mt-1 w-full rounded-xl px-2.5 py-1.5 text-center text-[11.5px] font-medium transition"
+                          style={{ color: 'var(--hh-accent)' }}
+                          onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = 'var(--hh-accent-soft)')}
+                          onMouseLeave={(e) => (e.currentTarget.style.backgroundColor = 'transparent')}
+                        >
+                          重置筛选条件
+                        </button>
+                      )}
+                    </div>,
+                    document.body
+                  )}
               </div>
             </div>
           </div>

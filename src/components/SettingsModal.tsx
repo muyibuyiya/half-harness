@@ -468,13 +468,13 @@ export const SettingsModal: React.FC<{
   return (
     <>
       <div
-        className="fixed inset-0 z-50 flex items-center justify-center bg-black/28 p-6 backdrop-blur-xs"
+        className="hh-modal-backdrop fixed inset-0 z-50 flex items-center justify-center bg-black/28 p-6 backdrop-blur-xs"
         onMouseDown={(e) => {
           if (e.target === e.currentTarget) onClose();
         }}
       >
         {/* Fixed-size Antigravity two-column modal */}
-        <div className="hh-popover-surface flex h-[640px] max-h-[88vh] w-[920px] max-w-[92vw] overflow-hidden rounded-[22px]">
+        <div className="hh-popover-surface hh-modal-panel flex h-[640px] max-h-[88vh] w-[920px] max-w-[92vw] overflow-hidden rounded-[22px]">
           {/* Left Navigation Sidebar */}
           <aside
             className="flex w-[216px] shrink-0 flex-col p-3"
@@ -601,7 +601,7 @@ export const SettingsModal: React.FC<{
               style={{ borderTop: '1px solid var(--hh-divider)', color: 'var(--hh-fg-subtle)' }}
             >
               <span>Half Harness</span>
-              <span className="hh-code-font">1.1.0</span>
+              <span className="hh-code-font">1.1.1</span>
             </div>
           </aside>
 

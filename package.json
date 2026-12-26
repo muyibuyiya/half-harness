@@ -1,8 +1,8 @@
 {
   "name": "half-harness",
   "productName": "Half Harness",
-  "version": "1.1.0",
-  "description": "Half Harness 1.1.0 — Modern Local AI Coding & Knowledge Workbench with Multi-Protocol Engines, Orchestrator & Ensemble Split Panes, Persistent Checkpoints, ConPTY Terminal, Ripgrep Search, Programmable Plugins (Creator Mode), and Document Parsing.",
+  "version": "1.1.1",
+  "description": "Half Harness 1.1.1 — Modern Local AI Coding & Knowledge Workbench with Multi-Protocol Engines, Orchestrator & Ensemble Split Panes, Persistent Checkpoints, ConPTY Terminal, Ripgrep Search, Programmable Plugins (Creator Mode), and Document Parsing.",
   "main": "dist-electron/main.cjs",
   "scripts": {
     "build:electron": "node scripts/build-electron.mjs",

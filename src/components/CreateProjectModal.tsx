@@ -65,7 +65,7 @@ export const CreateProjectModal: React.FC<{
 
   return (
     <div
-      className="fixed inset-0 z-[90] flex items-center justify-center p-4"
+      className="hh-modal-backdrop fixed inset-0 z-[90] flex items-center justify-center p-4"
       style={{
         backgroundColor: 'rgba(15, 23, 42, 0.36)',
         backdropFilter: 'blur(6px)',
@@ -74,7 +74,7 @@ export const CreateProjectModal: React.FC<{
       onClick={onClose}
     >
       <div
-        className="hh-popover-surface w-full max-w-[468px] rounded-[22px] p-5"
+        className="hh-popover-surface hh-modal-panel w-full max-w-[468px] rounded-[22px] p-5"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between">

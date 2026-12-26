@@ -107,7 +107,7 @@ export const UpdateCard: React.FC<{
             className="hh-code-font rounded-full px-2.5 py-0.5 text-[12px] font-medium"
             style={{ backgroundColor: 'var(--hh-well)', color: 'var(--hh-fg-secondary)' }}
           >
-            v1.1.0
+            v1.1.1
           </span>
           {result?.status === 'up-to-date' && (
             <span
