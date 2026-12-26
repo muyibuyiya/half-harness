@@ -529,7 +529,7 @@ export const FloatingComposer: React.FC<{
   if (pane.pendingApproval) {
     const req: ApprovalRequest = pane.pendingApproval;
     return (
-      <div className={`mx-auto w-full ${compact ? '' : 'max-w-[768px]'}`}>
+      <div className={`pointer-events-auto mx-auto w-full ${compact ? '' : 'max-w-[768px]'}`}>
         <div className="hh-popover-surface rounded-[22px] p-4">
           <div className="flex items-start gap-2.5">
             <div
@@ -623,9 +623,9 @@ export const FloatingComposer: React.FC<{
   const ringOffset = ringCirc * (1 - (usedPct ?? 0) / 100);
 
   return (
-    <div className={`relative mx-auto w-full ${compact ? '' : 'max-w-[768px]'}`}>
+    <div className={`pointer-events-none relative mx-auto w-full ${compact ? '' : 'max-w-[768px]'}`}>
       {slashMatches.length > 0 && (
-        <div className="hh-popover-surface absolute bottom-full left-0 right-0 z-30 mb-2 overflow-hidden rounded-2xl p-1.5">
+        <div className="hh-popover-surface pointer-events-auto absolute bottom-full left-0 right-0 z-30 mb-2 overflow-hidden rounded-2xl p-1.5">
           <div
             className="flex items-center gap-1.5 px-2.5 py-1 text-[10.5px] font-semibold"
             style={{ color: 'var(--hh-fg-subtle)' }}
@@ -666,7 +666,7 @@ export const FloatingComposer: React.FC<{
       )}
 
       {slashMatches.length === 0 && (fileMatches.length > 0 || peerMatches.length > 0) && (
-        <div className="hh-popover-surface absolute bottom-full left-0 right-0 z-30 mb-2 overflow-hidden rounded-2xl p-1.5">
+        <div className="hh-popover-surface pointer-events-auto absolute bottom-full left-0 right-0 z-30 mb-2 overflow-hidden rounded-2xl p-1.5">
           <div
             className="flex items-center gap-1.5 px-2.5 py-1 text-[10.5px] font-semibold"
             style={{ color: 'var(--hh-accent)' }}
@@ -719,12 +719,8 @@ export const FloatingComposer: React.FC<{
             appendImageFiles(e.dataTransfer.files);
           }
         }}
-        className="rounded-[22px] p-[2px] transition"
-        style={{
-          backgroundColor: 'var(--hh-well)',
-          border: dragActive ? '1.5px solid var(--hh-accent)' : '1px solid var(--hh-border)',
-          boxShadow: 'var(--hh-composer-shadow)'
-        }}
+        data-drag-active={dragActive ? 'true' : undefined}
+        className="hh-composer-shell pointer-events-auto relative rounded-[24px] p-[2px] transition"
       >
         {/* AGY-style New-Chat Workspace Selector Header Bar */}
         {!compact && pane.messages.length === 0 && onSelectProject && (
@@ -874,15 +870,7 @@ export const FloatingComposer: React.FC<{
           </div>
         )}
 
-        <div
-          className="rounded-[20px] px-3.5 pb-2 pt-3"
-          style={{
-            backgroundColor: 'var(--hh-card)',
-            backdropFilter: 'var(--hh-sheet-blur)',
-            WebkitBackdropFilter: 'var(--hh-sheet-blur)',
-            boxShadow: 'var(--hh-bevel)'
-          }}
-        >
+        <div className="hh-composer-inner rounded-[22px] px-3.5 pb-2 pt-3">
           {(images.length > 0 || attachedFiles.length > 0) && (
             <div className="mb-2 flex flex-wrap items-center gap-2">
               {images.map((img, imgIdx) => (
@@ -1517,9 +1505,12 @@ export const FloatingComposer: React.FC<{
       {!compact && config.layoutDensity === 'engineering' && (
         <div
           ref={telemetryBarRef}
-          className="tabular-nums relative mt-1.5 flex h-[24px] items-center justify-center gap-2 text-[11px]"
-          style={{ color: 'var(--hh-fg-subtle)' }}
+          className="tabular-nums pointer-events-none relative mt-2 flex justify-center text-[11px]"
         >
+          <div
+            className="hh-telemetry-pill pointer-events-auto inline-flex h-[26px] items-center justify-center gap-1.5 rounded-full px-2.5"
+            style={{ color: 'var(--hh-fg-subtle)' }}
+          >
           {/* 1. Session Stats Button + Popover */}
           <div className="relative">
             <button
@@ -1782,13 +1773,14 @@ export const FloatingComposer: React.FC<{
               </div>
             )}
           </div>
+          </div>
         </div>
       )}
 
       {/* Confirm dialog before enabling Unrestricted / YOLO mode */}
       {confirmUnrestricted && (
         <div
-          className="fixed inset-0 z-[95] flex items-center justify-center p-4"
+          className="pointer-events-auto fixed inset-0 z-[95] flex items-center justify-center p-4"
           style={{
             backgroundColor: 'rgba(15, 23, 42, 0.36)',
             backdropFilter: 'blur(6px)',

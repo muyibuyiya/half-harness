@@ -2048,6 +2048,40 @@ export const App: React.FC = () => {
       className="hh-shell-backdrop flex h-screen w-screen flex-col overflow-hidden"
       style={{ color: 'var(--hh-fg)' }}
     >
+      {/* Hidden GPU SVG optical refraction lens filter for Liquid Glass floating surfaces */}
+      <svg
+        aria-hidden="true"
+        width="0"
+        height="0"
+        style={{ position: 'fixed', width: 0, height: 0, pointerEvents: 'none' }}
+      >
+        <defs>
+          <filter
+            id="hh-liquid-glass-lens"
+            x="-4%"
+            y="-4%"
+            width="108%"
+            height="108%"
+            colorInterpolationFilters="sRGB"
+          >
+            <feTurbulence
+              type="fractalNoise"
+              baseFrequency="0.008 0.012"
+              numOctaves="2"
+              seed="7"
+              result="lensNoise"
+            />
+            <feGaussianBlur in="lensNoise" stdDeviation="6" result="smoothLens" />
+            <feDisplacementMap
+              in="SourceGraphic"
+              in2="smoothLens"
+              scale="10"
+              xChannelSelector="R"
+              yChannelSelector="G"
+            />
+          </filter>
+        </defs>
+      </svg>
       {/* Unified Full-Width Transparent Top Title Bar — Zero Window-Control Overlap */}
       {showPresets && config && <PresetDialog config={config} panes={panes} project={contextProject} unified={ensembleUnifiedInput}
         muted={activeConv?.muteEnsembleSuggestions}

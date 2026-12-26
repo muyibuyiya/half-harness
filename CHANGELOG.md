@@ -2,6 +2,17 @@
 
 [README](./README.md) · [路线图 / Roadmap](./ROADMAP.md) · [Downloads / 下载](https://github.com/muyibuyiya/half-harness/releases)
 
+## [1.2.2](https://github.com/muyibuyiya/half-harness/releases/tag/v1.2.2)
+
+- 聊天输入框重构为真正悬浮于对话流之上的独立圆角玻璃体（消息自然从输入框背后流过，底部用量统计收拢为独立悬浮小胶囊，彻底消除横贯底条与文字硬切边）。
+- Refactored the chat composer into a true floating rounded glass surface over the full-height message stream, with compact floating telemetry pills underneath and no horizontal slab cutoff.
+
+- 升级「液态玻璃（Liquid Glass）」主题光学质感：低乳白高通透渐变、非对称镜面高光与冷暖棱镜描边，以及 Chromium GPU 加速的轻量 SVG 边缘透镜折射滤镜，与「毛玻璃」主题清晰区分。
+- Reworked the Liquid Glass theme with low-milkiness crystal clarity, asymmetric specular rims, subtle chromatic highlights, and a GPU-accelerated SVG optical edge-refraction lens filter.
+
+- 重做 Windows 安装/自动更新进度界面：移除更新窗口中被裁切的 2×2 卡片，改为极简三段式进度胶囊与目标目录说明；修复 GitHub API 匿名出口 IP 触发 `HTTP 403` 限流问题（支持 `ETag/304` 缓存与 `halfharness.cn/api/latest` 自动回退）。
+- Redesigned the Windows update/install progress screen with a clean minimalist 3-stage stepper and zero clipping; added `ETag/304` caching and automatic `halfharness.cn/api/latest` fallback when GitHub API returns HTTP 403 rate limits.
+
 ## [1.2.1](https://github.com/muyibuyiya/half-harness/releases/tag/v1.2.1)
 
 - 新增跨平台底层适配与 Linux / macOS 打包方案：补齐 POSIX 进程树清理、macOS/Linux 启动 `PATH` 补全、macOS 原生红绿灯标题栏与 Edit 快捷键菜单、本地 CLI 跨平台发现及多平台更新包校验降级；新增 Linux `AppImage`/`.deb` 构建配置与 CI 流水线，以及 macOS 本机一键自打包脚本 `npm run package:mac`。

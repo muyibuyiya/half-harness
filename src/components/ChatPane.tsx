@@ -431,16 +431,22 @@ export const ChatPane: React.FC<{
         <MinimapRail messages={pane.messages} activeId={activeTurnId} onJump={jumpToMessage} />
       )}
 
-      {/* Main Scrollable Document Stream with generous bottom breathing room */}
+      {/* Main Scrollable Document Stream — extends cleanly behind the floating composer */}
       <div
         ref={scrollContainerRef}
         onScroll={handleMessageScroll}
-        className={`min-h-0 flex-1 overflow-y-auto ${
-          isSplitMode ? 'px-4 pb-10 pt-4' : 'px-10 pb-12 pt-6'
+        className={`hh-chat-scroll min-h-0 flex-1 overflow-y-auto ${
+          isSplitMode
+            ? hideComposer
+              ? 'px-4 pb-10 pt-4'
+              : 'px-4 pb-40 pt-4'
+            : hideComposer
+              ? 'px-10 pb-12 pt-6'
+              : 'px-10 pb-48 pt-6'
         }`}
       >
         {pane.messages.length === 0 ? (
-          <div className="mx-auto flex h-full max-w-[680px] flex-col items-center justify-center text-center">
+          <div className="mx-auto flex h-full max-w-[680px] flex-col items-center justify-center pb-10 text-center">
             <div className="mb-4">
               <BrandLogo variant="badge" size={50} />
             </div>
@@ -928,28 +934,27 @@ export const ChatPane: React.FC<{
         )}
       </div>
 
-      {/* Bottom Plan Checklist Card & Floating Composer with soft top fade mask */}
-      <div className={`relative shrink-0 ${isSplitMode ? 'px-3 pb-3 pt-1' : 'px-8 pb-3 pt-1'}`}>
-        {!hideComposer && (
-          <div
-            aria-hidden="true"
-            className="pointer-events-none absolute -top-7 inset-x-0 h-7"
-            style={{
-              background: 'linear-gradient(to bottom, transparent, var(--hh-sheet))'
-            }}
-          />
-        )}
+      {/* True Floating Bottom Overlay — zero horizontal slab bar; chat content scrolls behind */}
+      <div
+        className={`pointer-events-none absolute inset-x-0 bottom-0 z-20 ${
+          isSplitMode ? 'px-3 pb-2.5 pt-1' : 'px-8 pb-3 pt-1'
+        }`}
+      >
         {pane.plan && pane.plan.steps.length > 0 && (
-          <PlanCard
-            title={pane.plan.title}
-            steps={pane.plan.steps}
-            executionMode={pane.executionMode ?? 'execute'}
-            running={pane.running}
-            onApproveAndExecute={() => onApprovePlan(pane.id)}
-            onDismiss={() => onUpdatePane(pane.id, { plan: null })}
-          />
+          <div className="pointer-events-auto">
+            <PlanCard
+              title={pane.plan.title}
+              steps={pane.plan.steps}
+              executionMode={pane.executionMode ?? 'execute'}
+              running={pane.running}
+              onApproveAndExecute={() => onApprovePlan(pane.id)}
+              onDismiss={() => onUpdatePane(pane.id, { plan: null })}
+            />
+          </div>
         )}
-        <PromptQueue pane={pane} onAction={onQueueAction}/>
+        <div className="pointer-events-auto">
+          <PromptQueue pane={pane} onAction={onQueueAction}/>
+        </div>
         {(!hideComposer || pane.pendingApproval) && (
           <FloatingComposer
             conversationId={conversationId}
