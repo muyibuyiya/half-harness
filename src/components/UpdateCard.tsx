@@ -10,6 +10,7 @@ import {
   X
 } from 'lucide-react';
 import type { UpdateCheckResult, UpdateProgressEvent } from '../types';
+import { MarkdownRenderer } from './MarkdownRenderer';
 
 function formatBytes(bytes: number): string {
   if (!bytes || bytes <= 0) return '0 B';
@@ -38,6 +39,22 @@ export const UpdateCard: React.FC<{
   useEffect(() => {
     if (initialResult && !result) setResult(initialResult);
   }, [initialResult]);
+
+  // Hydrate live/completed download state from Main Process whenever UpdateCard mounts
+  useEffect(() => {
+    let alive = true;
+    void window.halfHarness
+      .getUpdateState()
+      .then((state) => {
+        if (!alive) return;
+        if (state.result) setResult((prev) => prev ?? state.result);
+        if (state.progress) setProgress(state.progress);
+      })
+      .catch(() => undefined);
+    return () => {
+      alive = false;
+    };
+  }, []);
 
   useEffect(() => {
     return window.halfHarness.onUpdateProgress((ev) => {
@@ -107,7 +124,7 @@ export const UpdateCard: React.FC<{
             className="hh-code-font rounded-full px-2.5 py-0.5 text-[12px] font-medium"
             style={{ backgroundColor: 'var(--hh-well)', color: 'var(--hh-fg-secondary)' }}
           >
-            v1.1.1
+            v1.1.2
           </span>
           {result?.status === 'up-to-date' && (
             <span
@@ -218,12 +235,12 @@ export const UpdateCard: React.FC<{
           </div>
 
           {result.releaseNotes && (
-            <pre
-              className="max-h-28 overflow-auto whitespace-pre-wrap break-words rounded-lg p-2 text-[11.5px] leading-5"
+            <div
+              className="max-h-40 overflow-auto rounded-lg px-3 py-2 text-[12px]"
               style={{ backgroundColor: 'var(--hh-card)', color: 'var(--hh-fg-secondary)' }}
             >
-              {result.releaseNotes.slice(0, 900)}
-            </pre>
+              <MarkdownRenderer content={result.releaseNotes} />
+            </div>
           )}
 
           {isDownloading && progress && (

@@ -19,7 +19,7 @@ namespace HalfHarnessSetup
     internal static class AppMeta
     {
         public const string AppName = "Half Harness";
-        public const string Version = "1.1.1";
+        public const string Version = "1.1.2";
         public const string Publisher = "Half Harness";
         public const string ExeName = "Half Harness.exe";
         public const string Magic = "HHSETUP_ZIP_V1!!"; // exactly 16 ASCII bytes

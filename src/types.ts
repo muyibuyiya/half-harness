@@ -113,6 +113,10 @@ export interface HalfHarnessApi {
   revealInExplorer: (targetPath: string) => Promise<{ ok: boolean }>;
   openFileWithDefaultApp: (targetPath: string) => Promise<{ ok: boolean; error?: string }>;
   openExternalUrl: (url: string) => Promise<{ ok: boolean }>;
+  getUpdateState: () => Promise<{
+    result: UpdateCheckResult | null;
+    progress: UpdateProgressEvent | null;
+  }>;
   checkForUpdates: () => Promise<UpdateCheckResult>;
   downloadUpdate: (opts: {
     downloadUrl: string;

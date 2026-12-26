@@ -1,9 +1,19 @@
 import crypto from 'node:crypto';
-import { createWriteStream, existsSync, mkdirSync, unlinkSync } from 'node:fs';
+import { createReadStream, createWriteStream, existsSync, mkdirSync, statSync, unlinkSync } from 'node:fs';
 import { spawn } from 'node:child_process';
 import os from 'node:os';
 import path from 'node:path';
 import type { UpdateCheckResult, UpdateProgressEvent } from './types';
+
+function computeFileSha256(filePath: string): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const hash = crypto.createHash('sha256');
+    const rs = createReadStream(filePath);
+    rs.on('data', (chunk) => hash.update(chunk));
+    rs.on('error', reject);
+    rs.on('end', () => resolve(hash.digest('hex').toLowerCase()));
+  });
+}
 
 export const GITHUB_RELEASE_API =
   'https://api.github.com/repos/muyibuyiya/half-harness/releases/latest';
@@ -59,11 +69,69 @@ interface GitHubReleaseResponse {
 
 export class AppUpdater {
   private downloadAbort: AbortController | null = null;
+  private lastCheckResult: UpdateCheckResult | null = null;
+  private lastProgress: UpdateProgressEvent | null = null;
+  private activeDownloadAsset: string | null = null;
 
   constructor(
     private currentVersion: string,
     private onProgress: (ev: UpdateProgressEvent) => void
   ) {}
+
+  private emitProgress(ev: UpdateProgressEvent): void {
+    this.lastProgress = ev;
+    this.onProgress(ev);
+  }
+
+  private getTargetFilePath(assetName: string): string {
+    const safeName = path.basename(assetName).replace(/[^A-Za-z0-9._-]/g, '_');
+    const dir = path.join(os.tmpdir(), 'HalfHarnessUpdates');
+    mkdirSync(dir, { recursive: true });
+    return path.join(dir, safeName);
+  }
+
+  /**
+   * Check whether a previously downloaded installer for this asset is already valid on disk.
+   */
+  private async verifyCachedInstaller(opts: {
+    assetName?: string;
+    expectedSha256?: string;
+    expectedSize?: number;
+  }): Promise<{ filePath: string; size: number; sha256?: string } | null> {
+    if (!opts.assetName) return null;
+    const targetFile = this.getTargetFilePath(opts.assetName);
+    if (!existsSync(targetFile)) return null;
+    try {
+      const st = statSync(targetFile);
+      if (!st.isFile() || st.size <= 0) return null;
+      if (opts.expectedSize && opts.expectedSize > 0 && st.size !== opts.expectedSize) {
+        return null;
+      }
+      if (opts.expectedSha256) {
+        const actual = await computeFileSha256(targetFile);
+        if (actual !== opts.expectedSha256.toLowerCase()) return null;
+        return { filePath: targetFile, size: st.size, sha256: actual };
+      }
+      return { filePath: targetFile, size: st.size };
+    } catch {
+      return null;
+    }
+  }
+
+  getState(): { result: UpdateCheckResult | null; progress: UpdateProgressEvent | null } {
+    // If we previously reported ready, ensure the file still exists on disk
+    if (
+      this.lastProgress?.stage === 'ready' &&
+      this.lastProgress.filePath &&
+      !existsSync(this.lastProgress.filePath)
+    ) {
+      this.lastProgress = null;
+    }
+    return {
+      result: this.lastCheckResult,
+      progress: this.lastProgress
+    };
+  }
 
   async checkForUpdates(): Promise<UpdateCheckResult> {
     const controller = new AbortController();
@@ -97,8 +165,9 @@ export class AppUpdater {
         (a) => /setup\.exe$/i.test(a.name) && a.browser_download_url
       );
       const isNewer = compareSemver(latestRaw, this.currentVersion) > 0;
+      const expectedSha256 = extractSha256FromNotes(data.body);
 
-      return {
+      const result: UpdateCheckResult = {
         status: isNewer ? 'available' : 'up-to-date',
         currentVersion: this.currentVersion,
         latestVersion: latestRaw,
@@ -108,8 +177,30 @@ export class AppUpdater {
         downloadUrl: setupAsset?.browser_download_url,
         assetName: setupAsset?.name,
         assetSize: setupAsset?.size,
-        expectedSha256: extractSha256FromNotes(data.body)
+        expectedSha256
       };
+      this.lastCheckResult = result;
+
+      // If not actively downloading, restore ready state automatically when cached installer is valid on disk
+      if (isNewer && !this.downloadAbort && setupAsset?.name) {
+        const cached = await this.verifyCachedInstaller({
+          assetName: setupAsset.name,
+          expectedSha256,
+          expectedSize: setupAsset.size
+        });
+        if (cached) {
+          this.emitProgress({
+            stage: 'ready',
+            downloadedBytes: cached.size,
+            totalBytes: cached.size,
+            percent: 100,
+            filePath: cached.filePath,
+            sha256: cached.sha256
+          });
+        }
+      }
+
+      return result;
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       return {
@@ -125,6 +216,7 @@ export class AppUpdater {
   cancelDownload(): void {
     this.downloadAbort?.abort();
     this.downloadAbort = null;
+    this.activeDownloadAsset = null;
   }
 
   async downloadUpdate(opts: {
@@ -136,16 +228,49 @@ export class AppUpdater {
       return { ok: false, error: '安全拦截：仅允许从官方 GitHub Releases 域名下载安装包' };
     }
 
+    // If this exact asset is already downloading, don't restart it
+    if (this.downloadAbort && this.activeDownloadAsset === opts.assetName) {
+      return { ok: true };
+    }
+
+    // Instant cache hit: if a valid SHA-256 verified file already exists on disk, reuse it immediately!
+    const cached = await this.verifyCachedInstaller({
+      assetName: opts.assetName,
+      expectedSha256: opts.expectedSha256,
+      expectedSize:
+        this.lastCheckResult?.assetName === opts.assetName
+          ? this.lastCheckResult.assetSize
+          : undefined
+    });
+    if (cached) {
+      this.emitProgress({
+        stage: 'ready',
+        downloadedBytes: cached.size,
+        totalBytes: cached.size,
+        percent: 100,
+        filePath: cached.filePath,
+        sha256: cached.sha256
+      });
+      return { ok: true, filePath: cached.filePath, sha256: cached.sha256 };
+    }
+
     this.cancelDownload();
     const controller = new AbortController();
     this.downloadAbort = controller;
+    this.activeDownloadAsset = opts.assetName;
 
-    const safeName = path.basename(opts.assetName).replace(/[^A-Za-z0-9._-]/g, '_');
-    const dir = path.join(os.tmpdir(), 'HalfHarnessUpdates');
-    mkdirSync(dir, { recursive: true });
-    const targetFile = path.join(dir, safeName);
+    const targetFile = this.getTargetFilePath(opts.assetName);
 
     try {
+      this.emitProgress({
+        stage: 'downloading',
+        downloadedBytes: 0,
+        totalBytes:
+          this.lastCheckResult?.assetName === opts.assetName
+            ? (this.lastCheckResult.assetSize ?? 0)
+            : 0,
+        percent: 0
+      });
       const res = await fetch(opts.downloadUrl, {
         signal: controller.signal,
         redirect: 'follow',
@@ -155,7 +280,7 @@ export class AppUpdater {
       });
       if (!res.ok || !res.body) {
         const error = `下载安装包失败 (HTTP ${res.status})`;
-        this.onProgress({ stage: 'error', downloadedBytes: 0, totalBytes: 0, percent: 0, error });
+        this.emitProgress({ stage: 'error', downloadedBytes: 0, totalBytes: 0, percent: 0, error });
         return { ok: false, error };
       }
 
@@ -189,7 +314,7 @@ export class AppUpdater {
             const elapsedSec = Math.max(0.1, (now - startedAt) / 1000);
             const percent =
               totalBytes > 0 ? Math.min(99, Math.round((downloadedBytes / totalBytes) * 100)) : 0;
-            this.onProgress({
+            this.emitProgress({
               stage: 'downloading',
               downloadedBytes,
               totalBytes,
@@ -213,7 +338,7 @@ export class AppUpdater {
         throw streamErr;
       }
 
-      this.onProgress({
+      this.emitProgress({
         stage: 'verifying',
         downloadedBytes,
         totalBytes: totalBytes || downloadedBytes,
@@ -228,11 +353,11 @@ export class AppUpdater {
           // ignore
         }
         const error = `SHA-256 校验不匹配，已删除损坏文件（预期 ${opts.expectedSha256.slice(0, 12)}…，实际 ${actualSha256.slice(0, 12)}…）`;
-        this.onProgress({ stage: 'error', downloadedBytes, totalBytes, percent: 0, error });
+        this.emitProgress({ stage: 'error', downloadedBytes, totalBytes, percent: 0, error });
         return { ok: false, error };
       }
 
-      this.onProgress({
+      this.emitProgress({
         stage: 'ready',
         downloadedBytes,
         totalBytes: totalBytes || downloadedBytes,
@@ -243,14 +368,17 @@ export class AppUpdater {
       return { ok: true, filePath: targetFile, sha256: actualSha256 };
     } catch (err) {
       if (controller.signal.aborted) {
-        this.onProgress({ stage: 'canceled', downloadedBytes: 0, totalBytes: 0, percent: 0 });
+        this.emitProgress({ stage: 'canceled', downloadedBytes: 0, totalBytes: 0, percent: 0 });
         return { ok: false, error: '已取消下载' };
       }
       const error = err instanceof Error ? err.message : String(err);
-      this.onProgress({ stage: 'error', downloadedBytes: 0, totalBytes: 0, percent: 0, error });
+      this.emitProgress({ stage: 'error', downloadedBytes: 0, totalBytes: 0, percent: 0, error });
       return { ok: false, error };
     } finally {
-      if (this.downloadAbort === controller) this.downloadAbort = null;
+      if (this.downloadAbort === controller) {
+        this.downloadAbort = null;
+        this.activeDownloadAsset = null;
+      }
     }
   }
 

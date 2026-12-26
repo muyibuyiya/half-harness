@@ -89,6 +89,10 @@ export interface HalfHarnessApi {
   revealInExplorer: (targetPath: string) => Promise<{ ok: boolean }>;
   openFileWithDefaultApp: (targetPath: string) => Promise<{ ok: boolean; error?: string }>;
   openExternalUrl: (url: string) => Promise<{ ok: boolean }>;
+  getUpdateState: () => Promise<{
+    result: UpdateCheckResult | null;
+    progress: UpdateProgressEvent | null;
+  }>;
   checkForUpdates: () => Promise<UpdateCheckResult>;
   downloadUpdate: (opts: {
     downloadUrl: string;
@@ -304,6 +308,7 @@ const api: HalfHarnessApi = {
   revealInExplorer: (targetPath) => ipcRenderer.invoke('shell:revealInFolder', targetPath),
   openFileWithDefaultApp: (targetPath) => ipcRenderer.invoke('shell:openPath', targetPath),
   openExternalUrl: (url) => ipcRenderer.invoke('browser:openExternal', url),
+  getUpdateState: () => ipcRenderer.invoke('update:getState'),
   checkForUpdates: () => ipcRenderer.invoke('update:check'),
   downloadUpdate: (opts) => ipcRenderer.invoke('update:download', opts),
   cancelUpdateDownload: () => ipcRenderer.invoke('update:cancel'),
