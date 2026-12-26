@@ -2,15 +2,17 @@
 
 <img src="./assets/icon.png" width="82" alt="Half Harness">
 <h1>Half Harness</h1>
-<p><strong>Many Models. One Workspace.</strong><br>A Windows workbench where AI models can plan, build, and review the same project together.</p>
+<p><strong>Many Models. One Workspace.</strong><br>A local AI workbench for Windows, Linux, and macOS (self-build) where multiple models plan, build, and review the same project together.</p>
 
 <p><strong>English</strong> · <a href="./README.zh-CN.md">简体中文</a> · <a href="./README.zh-TW.md">繁體中文</a> · <a href="./README.ja-JP.md">日本語</a></p>
 
 <a href="https://github.com/muyibuyiya/half-harness/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/muyibuyiya/half-harness?label=Release&color=2563eb&style=flat-square"></a>
-<img alt="Windows 10 / 11 x64" src="https://img.shields.io/badge/Windows-10%20%2F%2011%20x64-334155?style=flat-square">
+<a href="https://github.com/muyibuyiya/half-harness/releases/latest"><img alt="Windows 10 / 11 x64" src="https://img.shields.io/badge/Windows-10%20%2F%2011%20x64-334155?style=flat-square"></a>
+<a href="https://github.com/muyibuyiya/half-harness/releases/latest"><img alt="Linux AppImage / .deb" src="https://img.shields.io/badge/Linux-AppImage%20%2F%20.deb-475569?style=flat-square"></a>
+<a href="./docs/building.md"><img alt="macOS Self-Build" src="https://img.shields.io/badge/macOS-Self--Build-64748b?style=flat-square"></a>
 <a href="./LICENSE"><img alt="Apache License 2.0" src="https://img.shields.io/badge/License-Apache%202.0-047857?style=flat-square"></a>
 
-<p><a href="https://halfharness.cn/download/latest"><strong>↓ Download for Windows</strong></a>　·　<a href="https://halfharness.cn">Website</a>　·　<a href="https://github.com/muyibuyiya/half-harness/releases/latest">Release notes</a>　·　<a href="https://github.com/muyibuyiya/half-harness/issues">Report an issue</a></p>
+<p><a href="https://halfharness.cn/download/latest"><strong>↓ Download for Windows</strong></a>　·　<a href="https://github.com/muyibuyiya/half-harness/releases/latest">Linux AppImage / .deb</a>　·　<a href="./docs/building.md">macOS Self-Build</a>　·　<a href="https://halfharness.cn">Website</a>　·　<a href="https://github.com/muyibuyiya/half-harness/issues">Report an issue</a></p>
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="./docs/assets/ensemble-en-dark.png">
@@ -29,7 +31,7 @@
 
 **Half Harness doesn’t provide models or charge for model calls.**
 
-1. [Download the installer](https://halfharness.cn/download/latest) for Windows 10 or 11 (x64). The installer and `SHA256SUMS.txt` are also on [GitHub Releases](https://github.com/muyibuyiya/half-harness/releases/latest).
+1. [Download the Windows installer](https://halfharness.cn/download/latest) (Windows 10 / 11 x64) or grab the Linux `AppImage` / `.deb` packages and SHA-256 checksums from [GitHub Releases](https://github.com/muyibuyiya/half-harness/releases/latest). macOS users can run one-command local packaging via `npm run package:mac` (no official notarized `.dmg` is published yet — see [Cross-Platform Packaging Guide](./docs/building.md)).
 2. In **Settings → Models & API**, enter your endpoint and API key, or connect a CLI you’ve already configured. Select a model.
 3. Open a project folder and choose **Read-only**. Try a question you can verify against the source.
 

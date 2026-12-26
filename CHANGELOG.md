@@ -2,6 +2,17 @@
 
 [README](./README.md) · [路线图 / Roadmap](./ROADMAP.md) · [Downloads / 下载](https://github.com/muyibuyiya/half-harness/releases)
 
+## [1.2.4](https://github.com/muyibuyiya/half-harness/releases/tag/v1.2.4)
+
+- 左下角（及侧栏收起时右上角）更新胶囊改为直连轻量确认弹窗：点击「立即下载更新」后自动收起并在左下角显示后台下载进度，校验完成后再次点击直接弹出「立即重启并更新」确认窗。
+- Replaced the sidebar/top-bar update pill's jump-to-Settings action with a lightweight 3-state confirmation modal (one-click background download that auto-closes to the sidebar progress indicator, live progress/cancel dialog, and one-click restart-and-update prompt).
+
+- 单窗对话下点击「协奏」改为留在当前对话上弹出三选一居中窗，不再切走聊天内容；关闭「未关联项目」顶栏一次后永久记住；未手动选文件夹的新对话在首条消息时自动在工作目录下新建隔离的日期文件夹，避免多会话上下文污染。
+- Changed single-pane Ensemble launch to a centered in-chat modal; persisted dismissal of the unbound-project banner across restarts; auto-created isolated date-named workspace folders on the first message when no project was manually selected.
+
+- 放开发出消息后在回复进行中立刻撤回（自动安全中止当前生成并等待快照检查点就绪后支持文件回滚）；全应用统一替换为跟随主题的圆角自定义悬浮提示（`GlobalTooltip`），消除系统原生尖角黑框 `title`。
+- Enabled instant message revert while the model is still thinking or streaming (safely aborting the active run before checkpoint rollback); replaced native OS `title` tooltips app-wide with a theme-aware, viewport-clamped custom tooltip.
+
 ## [1.2.3](https://github.com/muyibuyiya/half-harness/releases/tag/v1.2.3)
 
 - 液态玻璃与毛玻璃新增 4 套「玻璃底色与氛围」可选（极简纯白 / 晴空棱镜 / 暖雾米白 / 深邃冰墨）；全站圆角卡片与按钮改用单层 1px 连续对角渐变描边彻底消除双边与弧线发粗；平衡液态玻璃悬浮输入框雾化浓度，杜绝背后正文文字串行。

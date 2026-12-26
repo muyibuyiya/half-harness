@@ -1,7 +1,7 @@
 # Conversation tasks · 会话任务
 
-Development build only. The published 1.1.5 installer does not include this panel.
-此功能尚未发布，已发布的 1.1.5 安装包不含任务面板。
+Available since `v1.2.0`. Covers the per-conversation task board, Ensemble presets & suggestions, isolated Git worktrees, project context notes, verification gates, and shared inference runtime recovery.
+自 `v1.2.0` 起已发布。本文档涵盖会话任务面板、协奏组合与建议、隔离 Git 工作树、项目上下文笔记、验收门禁以及独立推理子进程中断恢复机制。
 
 ## 协奏入门 · Ensemble quick start
 

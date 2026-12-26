@@ -2,15 +2,17 @@
 
 <img src="./assets/icon.png" width="82" alt="Half Harness">
 <h1>Half Harness</h1>
-<p><strong>Many Models. One Workspace.</strong><br>在 Windows 上，让多个模型在同一个项目里分工写代码、查资料、做评审。</p>
+<p><strong>Many Models. One Workspace.</strong><br>支持 Windows、Linux 与 macOS（本机一键打包）的本地多模型工作台，让多个模型在同一个项目里分工写代码、查资料、做评审。</p>
 
 <p><a href="./README.md">English</a> · <strong>简体中文</strong> · <a href="./README.zh-TW.md">繁體中文</a> · <a href="./README.ja-JP.md">日本語</a></p>
 
 <a href="https://github.com/muyibuyiya/half-harness/releases/latest"><img alt="最新版本" src="https://img.shields.io/github/v/release/muyibuyiya/half-harness?label=Release&color=2563eb&style=flat-square"></a>
-<img alt="Windows 10 / 11 x64" src="https://img.shields.io/badge/Windows-10%20%2F%2011%20x64-334155?style=flat-square">
+<a href="https://github.com/muyibuyiya/half-harness/releases/latest"><img alt="Windows 10 / 11 x64" src="https://img.shields.io/badge/Windows-10%20%2F%2011%20x64-334155?style=flat-square"></a>
+<a href="https://github.com/muyibuyiya/half-harness/releases/latest"><img alt="Linux AppImage / .deb" src="https://img.shields.io/badge/Linux-AppImage%20%2F%20.deb-475569?style=flat-square"></a>
+<a href="./docs/building.md"><img alt="macOS 本机打包" src="https://img.shields.io/badge/macOS-Self--Build-64748b?style=flat-square"></a>
 <a href="./LICENSE"><img alt="Apache License 2.0" src="https://img.shields.io/badge/License-Apache%202.0-047857?style=flat-square"></a>
 
-<p><a href="https://halfharness.cn/download/latest"><strong>↓ 下载 Windows 安装包</strong></a>　·　<a href="https://halfharness.cn">官网</a>　·　<a href="https://github.com/muyibuyiya/half-harness/releases/latest">版本说明</a>　·　<a href="https://github.com/muyibuyiya/half-harness/issues">反馈问题</a></p>
+<p><a href="https://halfharness.cn/download/latest"><strong>↓ 下载 Windows 安装包</strong></a>　·　<a href="https://github.com/muyibuyiya/half-harness/releases/latest">Linux AppImage / .deb</a>　·　<a href="./docs/building.md">macOS 本机打包</a>　·　<a href="https://halfharness.cn">官网</a>　·　<a href="https://github.com/muyibuyiya/half-harness/issues">反馈问题</a></p>
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="./docs/assets/ensemble-zh-dark.png">
@@ -29,7 +31,7 @@
 
 **Half Harness 不提供模型，也不收取模型调用费。**
 
-1. [下载安装包](https://halfharness.cn/download/latest)，在 Windows 10 或 11（x64）上安装。也可以从 [GitHub Releases](https://github.com/muyibuyiya/half-harness/releases/latest) 获取安装包和 `SHA256SUMS.txt`。
+1. [下载 Windows 安装包](https://halfharness.cn/download/latest)（Windows 10 / 11 x64），或从 [GitHub Releases](https://github.com/muyibuyiya/half-harness/releases/latest) 获取 Windows / Linux（`AppImage`、`.deb`）安装包及对应 SHA-256 校验和；macOS 暂未提供官方签名 `.dmg`，可通过 `npm run package:mac` 一键本机打包（详见 [跨平台构建指南](./docs/building.md)）。
 2. 打开 **设置 → 模型与 API**。添加自己的 API 端点与密钥，或者连接已在本机配置好的 CLI，再选择模型。
 3. 打开项目文件夹，选择**仅只读**。试着发出这条请求，看看模型能否找到正确的代码和测试。
 

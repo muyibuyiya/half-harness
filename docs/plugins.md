@@ -53,10 +53,10 @@ async function showStats() {
 Call `showStats()` from a panel button. `callTool` resolves to the output string and rejects on error. Use `textContent` for untrusted output. `sendToChat(text)` passes text to the host. `getState()` and `setState(value)` store small UI preferences. Keep secrets out of panel state.
 在面板按钮的点击事件中调用 `showStats()`。工具调用成功时返回输出字符串，失败时抛错。用 `textContent` 展示外部内容。可向对话传递文本，也可保存少量界面偏好。不要将密钥写入面板状态。
 
-### Agent hooks · 智能体钩子（未发布 / Unreleased）
+### Agent hooks · 智能体钩子（v1.2.0+）
 
-The published 1.1.5 build registers hooks without dispatching them. In the development build, enabled plugins can declare the following entries in `plugin.json`.
-已发布的 1.1.5 仅注册钩子。开发版会调用已启用插件的钩子，升级前请检查已有插件。工具参数可能含项目内容。
+Available since `v1.2.0`. Enabled plugins can declare the following entries in `plugin.json` to hook into the main agent execution loop. Review any third-party plugin before enabling it, as tool arguments may contain workspace contents.
+自 `v1.2.0` 起已启用。已启用的插件可在 `plugin.json` 中声明以下钩子接入主执行循环；启用第三方插件前请先审查代码，工具参数可能包含项目内容。
 
 ```json
 {

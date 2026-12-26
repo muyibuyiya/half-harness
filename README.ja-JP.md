@@ -2,15 +2,17 @@
 
 <img src="./assets/icon.png" width="82" alt="Half Harness">
 <h1>Half Harness</h1>
-<p><strong>Many Models. One Workspace.</strong><br>複数のモデルで、ひとつのプロジェクトを設計・実装・レビューできる Windows アプリ。</p>
+<p><strong>Many Models. One Workspace.</strong><br>Windows・Linux・macOS（ローカルビルド）対応。複数のモデルで、ひとつのプロジェクトを設計・実装・レビューできるローカル作業環境。</p>
 
 <p><a href="./README.md">English</a> · <a href="./README.zh-CN.md">简体中文</a> · <a href="./README.zh-TW.md">繁體中文</a> · <strong>日本語</strong></p>
 
 <a href="https://github.com/muyibuyiya/half-harness/releases/latest"><img alt="最新リリース" src="https://img.shields.io/github/v/release/muyibuyiya/half-harness?label=Release&color=2563eb&style=flat-square"></a>
-<img alt="Windows 10 / 11 x64" src="https://img.shields.io/badge/Windows-10%20%2F%2011%20x64-334155?style=flat-square">
+<a href="https://github.com/muyibuyiya/half-harness/releases/latest"><img alt="Windows 10 / 11 x64" src="https://img.shields.io/badge/Windows-10%20%2F%2011%20x64-334155?style=flat-square"></a>
+<a href="https://github.com/muyibuyiya/half-harness/releases/latest"><img alt="Linux AppImage / .deb" src="https://img.shields.io/badge/Linux-AppImage%20%2F%20.deb-475569?style=flat-square"></a>
+<a href="./docs/building.md"><img alt="macOS Self-Build" src="https://img.shields.io/badge/macOS-Self--Build-64748b?style=flat-square"></a>
 <a href="./LICENSE"><img alt="Apache License 2.0" src="https://img.shields.io/badge/License-Apache%202.0-047857?style=flat-square"></a>
 
-<p><a href="https://halfharness.cn/download/latest"><strong>↓ Windows 版をダウンロード</strong></a>　·　<a href="https://halfharness.cn">公式サイト</a>　·　<a href="https://github.com/muyibuyiya/half-harness/releases/latest">リリースノート</a>　·　<a href="https://github.com/muyibuyiya/half-harness/issues">問題を報告</a></p>
+<p><a href="https://halfharness.cn/download/latest"><strong>↓ Windows 版をダウンロード</strong></a>　·　<a href="https://github.com/muyibuyiya/half-harness/releases/latest">Linux AppImage / .deb</a>　·　<a href="./docs/building.md">macOS ビルド手順</a>　·　<a href="https://halfharness.cn">公式サイト</a>　·　<a href="https://github.com/muyibuyiya/half-harness/issues">問題を報告</a></p>
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="./docs/assets/ensemble-jp-dark.png">
@@ -29,7 +31,7 @@
 
 **Half Harness はモデルを提供しておらず、モデルの呼び出しに対する課金も行いません。**
 
-1. Windows 10 / 11（x64）用の[インストーラー](https://halfharness.cn/download/latest)を実行します。[GitHub Releases](https://github.com/muyibuyiya/half-harness/releases/latest) ではインストーラーと `SHA256SUMS.txt` を入手できます。
+1. Windows 10 / 11（x64）用の[インストーラー](https://halfharness.cn/download/latest)をダウンロードするか、[GitHub Releases](https://github.com/muyibuyiya/half-harness/releases/latest) から Windows / Linux（`AppImage`・`.deb`）パッケージと SHA-256 チェックサムを入手します。macOS 向け公式 `.dmg` は未配布のため、`npm run package:mac` によるローカルビルドをご利用ください（詳細は[クロスプラットフォームビルドガイド](./docs/building.md)）。
 2. **設定 → モデル & API** で、利用する API のエンドポイントとキーを入力するか、設定済みの CLI を接続し、モデルを選びます。
 3. プロジェクトのフォルダーを開き、**読み取り専用**にします。コードを見て答え合わせができる質問から始めましょう。
 

@@ -33,8 +33,10 @@ npm run package:linux
 ```
 
 Outputs under `release/cross-platform/`:
-- `Half-Harness-<version>-linux-x64.AppImage` (make executable with `chmod +x` and run directly)
-- `Half-Harness-<version>-linux-x64.deb` (install with `sudo apt install ./Half-Harness-<version>-linux-x64.deb`)
+- `Half-Harness-<version>-linux-x86_64.AppImage` (make executable with `chmod +x` and run directly)
+- `Half-Harness-<version>-linux-amd64.deb` (install with `sudo apt install ./Half-Harness-<version>-linux-amd64.deb`)
+
+Official CI-built Linux packages and `SHA256SUMS-linux.txt` are also attached to every tag on [GitHub Releases](https://github.com/muyibuyiya/half-harness/releases/latest).
 
 > **Keyring note**: Half Harness uses Electron `safeStorage` (libsecret / KWallet) to encrypt API keys at rest. On minimal Linux desktops without a Secret Service daemon, encryption may be unavailable and keys fall back to local config storage; check **Settings → Security** to verify keyring status.
 
