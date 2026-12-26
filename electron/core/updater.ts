@@ -1,9 +1,10 @@
 import crypto from 'node:crypto';
-import { createReadStream, createWriteStream, existsSync, mkdirSync, renameSync, statSync, unlinkSync } from 'node:fs';
+import { chmodSync, createReadStream, createWriteStream, existsSync, mkdirSync, renameSync, statSync, unlinkSync } from 'node:fs';
 import { pipeline } from 'node:stream/promises';
 import { spawn } from 'node:child_process';
 import os from 'node:os';
 import path from 'node:path';
+import { extractAssetSha256, selectReleaseAsset } from './platform';
 import type { UpdateCheckResult, UpdateProgressEvent } from './types';
 
 function computeFileSha256(filePath: string): Promise<string> {
@@ -57,12 +58,8 @@ export function compareSemver(a: string, b: string): number {
 /**
  * Extract a 64-character hex SHA-256 checksum from GitHub release notes when published.
  */
-export function extractSha256FromNotes(notes?: string): string | undefined {
-  if (!notes) return undefined;
-  const labeled = /sha-?256[^a-f0-9]{0,24}([a-f0-9]{64})/i.exec(notes);
-  if (labeled) return labeled[1].toLowerCase();
-  const bare = /\b([a-f0-9]{64})\b/i.exec(notes);
-  return bare ? bare[1].toLowerCase() : undefined;
+export function extractSha256FromNotes(notes?: string, assetName?: string): string | undefined {
+  return extractAssetSha256(notes, assetName);
 }
 
 interface GitHubReleaseAsset {
@@ -94,7 +91,9 @@ export class AppUpdater {
 
   constructor(
     private currentVersion: string,
-    private onProgress: (ev: UpdateProgressEvent) => void
+    private onProgress: (ev: UpdateProgressEvent) => void,
+    private platform: NodeJS.Platform = process.platform,
+    private arch: string = process.arch
   ) {}
 
   private emitProgress(ev: UpdateProgressEvent): void {
@@ -192,11 +191,9 @@ export class AppUpdater {
         };
       }
 
-      const setupAsset = (data.assets ?? []).find(
-        (a) => /setup\.exe$/i.test(a.name) && a.browser_download_url
-      );
+      const setupAsset = selectReleaseAsset(data.assets ?? [], this.platform, this.arch);
       const isNewer = compareSemver(latestRaw, this.currentVersion) > 0;
-      const notesHash = extractSha256FromNotes(data.body);
+      const notesHash = extractSha256FromNotes(data.body, setupAsset?.name);
       const assetHash = /^sha256:([0-9a-f]{64})$/i.exec(setupAsset?.digest ?? '')?.[1].toLowerCase();
       const expectedSha256 = assetHash && notesHash && assetHash !== notesHash
         ? undefined : assetHash ?? notesHash;
@@ -439,6 +436,24 @@ export class AppUpdater {
     if (!verified || verified.filePath !== opts.installerPath) {
       this.resetProgress();
       return { ok: false, error: '安装包已变化或损坏，请重新下载。' };
+    }
+
+    if (this.platform !== 'win32') {
+      if (/\.AppImage$/i.test(opts.installerPath)) {
+        try {
+          chmodSync(opts.installerPath, 0o755);
+        } catch {
+          // ignore chmod failures on read-only FS
+        }
+      }
+      return {
+        ok: true,
+        mode: 'dev_reveal',
+        message:
+          this.platform === 'linux'
+            ? '已在文件管理器中定位下载好的新版本（AppImage 已自动赋予可执行权限），关闭当前应用后替换运行即可。'
+            : '已在 Finder 中定位下载好的新版本，请手动替换应用。'
+      };
     }
 
     if (!opts.isPackaged) {

@@ -73,6 +73,7 @@ export interface ArtifactItem {
 }
 
 export interface HalfHarnessApi {
+  platform?: string;
   minimizeWindow: () => Promise<{ ok: boolean }>;
   toggleMaximizeWindow: () => Promise<{ maximized: boolean }>;
   closeWindow: () => Promise<{ ok: boolean }>;

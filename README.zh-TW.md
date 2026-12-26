@@ -181,6 +181,10 @@ npm.cmd run package:installer
 
 `package` 產生可攜版目錄。`package:installer` 另使用 .NET Framework 4.8 的 C# 編譯器建置 WPF 安裝程式。輸出目錄為 `release/`。
 
+**Linux 與 macOS 封裝：**
+- Linux（`AppImage` / `.deb`）：執行 `npm run package:linux`（或從 [GitHub Releases](https://github.com/muyibuyiya/half-harness/releases/latest) 取得 CI 建置的 x64 套件）。
+- macOS（Apple Silicon / Intel，本機一鍵封裝且無 Gatekeeper 隔離提示）：執行 `npm run package:mac`（加 `-- --install` 可直接複製至 `/Applications`）。詳見 [跨平台建置指南](./docs/building.md)。
+
 - [`src/`](./src) · [`shared/types.ts`](./shared/types.ts) — React 介面與共用型別
 - [`agent.ts`](./electron/core/agent.ts) · [`sessionManager.ts`](./electron/core/sessionManager.ts) — 代理執行迴圈、背景對話與窗格調度
 - [`providers/`](./electron/core/providers) · [`tools.ts`](./electron/core/tools.ts) · [`policy.ts`](./electron/core/policy.ts) — 模型介面、工具呼叫與核准規則

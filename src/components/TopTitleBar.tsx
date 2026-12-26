@@ -75,6 +75,8 @@ export const TopTitleBar: React.FC<{
   onAddSplitPane
 }) => {
   const { t,locale } = useI18n();
+  const isMac = window.halfHarness?.platform === 'darwin';
+  const modKey = isMac ? '⌘' : 'Ctrl';
   const [maximized, setMaximized] = useState(false);
   const [editingTitle, setEditingTitle] = useState(false);
   const [titleDraft, setTitleDraft] = useState(title);
@@ -113,8 +115,12 @@ export const TopTitleBar: React.FC<{
     <header className="drag-region relative flex h-[40px] w-full shrink-0 select-none items-center justify-between pr-0">
       {/* Left Zone: Keep outer flex-1 DRAGGABLE! Only interactive controls get no-drag. */}
       <div className="flex min-w-0 flex-1 items-center">
-        {/* Fixed 248px Brand + Nav block — constant spacing whether sidebar is open or collapsed */}
-        <div className="flex w-[248px] shrink-0 items-center justify-between pl-3 pr-2">
+        {/* Fixed Brand + Nav block — constant spacing whether sidebar is open or collapsed; leaves traffic-light inset on macOS */}
+        <div
+          className={`flex shrink-0 items-center justify-between pr-2 ${
+            isMac ? 'w-[308px] pl-[78px]' : 'w-[248px] pl-3'
+          }`}
+        >
           <div className="flex items-center gap-2" title={`Half Harness v${APP_VERSION}`}>
             <BrandLogo size={18} className="shrink-0" />
             <span className="text-[13px] font-semibold tracking-tight" style={{ color: 'var(--hh-fg)' }}>
@@ -156,7 +162,7 @@ export const TopTitleBar: React.FC<{
             <button
               type="button"
               onClick={onOpenSearch}
-              title={`${t('top.search')} (Ctrl+K)`}
+              title={`${t('top.search')} (${modKey}+K)`}
               className="hh-btn-icon"
             >
               <Search className="h-3.5 w-3.5" />
@@ -333,34 +339,38 @@ export const TopTitleBar: React.FC<{
           </button>
         </div>
 
-        <span className="h-4 w-px" style={{ backgroundColor: 'var(--hh-divider)' }} />
+        {!isMac && (
+          <>
+            <span className="h-4 w-px" style={{ backgroundColor: 'var(--hh-divider)' }} />
 
-        <div className="flex items-center">
-          <button
-            type="button"
-            aria-label="最小化"
-            onClick={() => void window.halfHarness.minimizeWindow()}
-            className="hh-win-btn"
-          >
-            <Minus className="h-3.5 w-3.5" />
-          </button>
-          <button
-            type="button"
-            aria-label={maximized ? '还原窗口' : '最大化'}
-            onClick={() => void window.halfHarness.toggleMaximizeWindow()}
-            className="hh-win-btn"
-          >
-            {maximized ? <Copy className="h-3 w-3" /> : <Square className="h-3 w-3" />}
-          </button>
-          <button
-            type="button"
-            aria-label="关闭窗口"
-            onClick={() => void window.halfHarness.closeWindow()}
-            className="hh-win-btn hh-win-close"
-          >
-            <X className="h-4 w-4" />
-          </button>
-        </div>
+            <div className="flex items-center">
+              <button
+                type="button"
+                aria-label="最小化"
+                onClick={() => void window.halfHarness.minimizeWindow()}
+                className="hh-win-btn"
+              >
+                <Minus className="h-3.5 w-3.5" />
+              </button>
+              <button
+                type="button"
+                aria-label={maximized ? '还原窗口' : '最大化'}
+                onClick={() => void window.halfHarness.toggleMaximizeWindow()}
+                className="hh-win-btn"
+              >
+                {maximized ? <Copy className="h-3 w-3" /> : <Square className="h-3 w-3" />}
+              </button>
+              <button
+                type="button"
+                aria-label="关闭窗口"
+                onClick={() => void window.halfHarness.closeWindow()}
+                className="hh-win-btn hh-win-close"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+          </>
+        )}
       </div>
     </header>
   );

@@ -13,6 +13,7 @@ import { saveProjectMemory } from './projectContext';
 import { readSkillContent } from './skills';
 import type { SnapshotStore } from './snapshots';
 import { toolRegistry } from './toolRegistry';
+import { terminateChildProcess } from './platform';
 import type { PlanStepItem, ToolDefinition } from './types';
 import { runFetchUrl, runWebSearch } from './webTools';
 
@@ -515,6 +516,44 @@ export function taskToolsFor(canDelegate: boolean) {
 
 export const ORCHESTRATOR_TOOLS: ToolDefinition[] = [
   {
+    name: 'delegate_subagent',
+    description:
+      'Dispatch a focused subtask to an isolated headless background subagent without opening split panes. Prefer this in single-pane Orchestrator mode (supports parallel read-only calls, or scoped execution when authorized).',
+    risk: 'read',
+    source: 'collab',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        role: {
+          type: 'string',
+          description: 'Short role title (e.g. "Codebase Analyst", "Test Reviewer", "Module Implementer").'
+        },
+        task: {
+          type: 'string',
+          description: 'Clear, self-contained task description and expected deliverable.'
+        },
+        mode: {
+          type: 'string',
+          enum: ['read-only', 'execute'],
+          description: 'Default "read-only". Use "execute" only for scoped edits/checks when permitted.'
+        },
+        model: {
+          type: 'string',
+          description: 'Optional authorized model ID from list_available_models (or omit to use configured worker/current model).'
+        },
+        scope_hint: {
+          type: 'string',
+          description: 'Optional directories, files, or symbols to focus on.'
+        },
+        max_steps: {
+          type: 'number',
+          description: 'Max reasoning/tool steps for this subagent (default 14, max 24).'
+        }
+      },
+      required: ['role', 'task']
+    }
+  },
+  {
     name: 'list_available_models',
     description: 'List models authorized for invitations (20 per page). Empty means no authorization. No connection test.',
     risk: 'read',
@@ -1007,6 +1046,15 @@ export function previewToolAction(
   }
   if (name === 'research_subagent') {
     return { summary: `Research subagent: ${String(args.goal ?? '').slice(0, 80)}` };
+  }
+
+  if (name === 'delegate_subagent') {
+    const role = String(args.role ?? 'Subagent').trim() || 'Subagent';
+    const mode = args.mode === 'execute' ? '执行' : '只读';
+    const model = typeof args.model === 'string' && args.model.trim() ? ` · ${args.model.trim()}` : '';
+    return {
+      summary: `无头子代理 [${role}] (${mode}${model}): ${String(args.task ?? '').slice(0, 72)}`
+    };
   }
 
   if (name === 'send_to_pane') {
@@ -1537,7 +1585,7 @@ function startShell(
             `[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; ${command}\nif (-not $?) { if ($LASTEXITCODE) { exit $LASTEXITCODE }; exit 1 }`
           ]
         : ['-c', command],
-      { cwd, env, windowsHide: true }
+      { cwd, env, windowsHide: true, detached: !isWin }
     );
 
     let combined = '';
@@ -1561,13 +1609,7 @@ function startShell(
     child.stderr?.on('data', pushChunk);
 
     const stop = () => {
-      if (isWin && child.pid && child.exitCode === null) {
-        const killer = spawn(path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'taskkill.exe'), ['/PID', String(child.pid), '/T', '/F'], { windowsHide: true });
-        killer.on('error', () => child.kill());
-        killer.on('close', code => { if (code) child.kill(); });
-      } else {
-        child.kill();
-      }
+      terminateChildProcess(child);
     };
     const finish = () => {
       settled = true;

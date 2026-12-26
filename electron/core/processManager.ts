@@ -1,4 +1,5 @@
 import {scheduler} from './scheduler';
+import { terminateChildProcess } from './platform';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import os from 'node:os';
@@ -77,6 +78,7 @@ export class BackgroundProcessManager {
           : spawn('/bin/sh', ['-c', opts.command], {
               cwd,
               env,
+              detached: true,
               stdio: ['ignore', 'pipe', 'pipe']
             });
     } catch (error) {
@@ -195,11 +197,7 @@ export class BackgroundProcessManager {
     this.notify();
 
     try {
-      if (process.platform === 'win32' && pid) {
-        spawn('taskkill', ['/pid', String(pid), '/t', '/f'], { windowsHide: true });
-      } else {
-        child.kill('SIGTERM');
-      }
+      terminateChildProcess(child, process.platform, 'SIGTERM');
     } catch {
       // ignore kill errors
     }

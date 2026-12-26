@@ -16,7 +16,7 @@ import { MAX_STEPS } from './runtimeProtocol';
 import { ledger } from './runtimeLedger';
 import { clampEffortToProfile, inferReasoningProfile } from './reasoning';
 import type { SnapshotStore } from './snapshots';
-import { runResearchSubagent } from './subagent';
+import { runHeadlessSubagent, runResearchSubagent } from './subagent';
 import { toolRegistry } from './toolRegistry';
 import {
   BUILTIN_TOOLS,
@@ -816,7 +816,8 @@ export class AgentRunner {
           preview: ReturnType<typeof previewToolAction>,
           record: ToolCallRecord,
           isCollabTool: boolean,
-          repeatCount: number
+          repeatCount: number,
+          approvedSubagentExecute = false
         ): Promise<LlmMessage> => {
           try {
             const before = await toolRegistry.runHooks('beforeTool', {
@@ -926,6 +927,69 @@ export class AgentRunner {
                     'No permission was granted. Continue independently without waiting or creating any panes.'
                 };
               }
+            } else if (tc.name === 'delegate_subagent') {
+              const live = this.getConfig();
+              if (ctx.role !== 'orchestrator' || !live.orchestrator.enabled) {
+                throw new Error('delegate_subagent requires an enabled Orchestrator pane.');
+              }
+              const subResult = await runHeadlessSubagent({
+                beforeSend,
+                isolated: !!ctx.workspaceId,
+                role: String(tc.args.role ?? 'Subagent'),
+                task: String(tc.args.task ?? ''),
+                mode: tc.args.mode === 'execute' ? 'execute' : 'read-only',
+                approvedExecute: approvedSubagentExecute,
+                requestedModel: typeof tc.args.model === 'string' ? tc.args.model : undefined,
+                scopeHint: typeof tc.args.scope_hint === 'string' ? tc.args.scope_hint : undefined,
+                maxSteps: typeof tc.args.max_steps === 'number' ? tc.args.max_steps : undefined,
+                parentApprovalMode: ctx.approvalMode,
+                parentExecutionMode: ctx.executionMode ?? 'execute',
+                turnMessageId: snapshotTurnTag,
+                config: live,
+                fallbackEndpoint: endpoint,
+                fallbackModel: activeModel,
+                workspaceDir: effectiveWorkspaceDir,
+                defaultScratchDir: live.defaultScratchDir,
+                mcpManager: this.mcpManager,
+                snapshotStore: this.snapshotStore,
+                onSnapshotsChanged: () =>
+                  this.emit({ type: 'snapshots_updated', snapshots: this.snapshotStore.list() }),
+                onProgress: (partial) => {
+                  record.result = partial;
+                  this.emit({
+                    type: 'tool_update',
+                    paneId: ctx.paneId,
+                    messageId,
+                    toolCall: { ...record }
+                  });
+                },
+                signal
+              });
+              for (const cf of subResult.changedFiles) {
+                const stats = countDiffStats(cf.diff);
+                const relPath = effectiveWorkspaceDir
+                  ? path.relative(effectiveWorkspaceDir, cf.filePath).replace(/\\/g, '/')
+                  : cf.filePath;
+                changedFilesMap.set(cf.filePath, {
+                  projectId: ctx.projectId,
+                  workspaceId: ctx.workspaceId,
+                  filePath: cf.filePath,
+                  relPath,
+                  additions: stats.additions,
+                  deletions: stats.deletions,
+                  diff: cf.diff
+                });
+              }
+              record.status = 'done';
+              record.result = subResult.output;
+              record.finishedAt = Date.now();
+              this.emit({ type: 'tool_update', paneId: ctx.paneId, messageId, toolCall: { ...record } });
+              return {
+                role: 'tool',
+                toolCallId: tc.id,
+                toolName: tc.name,
+                content: subResult.output
+              };
             } else if (isCollabTool) inspection = inspect(tc.name, tc.args);
             const res = isCollabTool
               ? { output: inspection ? JSON.stringify(inspection) : await this.executeCollabTool(ctx, tc.name, tc.args) }
@@ -1090,8 +1154,11 @@ export class AgentRunner {
             const candDef = toolMap.get(candidate.name);
             const candRisk = candDef?.risk ?? 'exec';
             const candCollab = candDef?.source === 'collab';
+            const isParallelSubagent =
+              candidate.name === 'delegate_subagent' && candidate.args?.mode !== 'execute';
             const canParallelize =
-              candRisk === 'read' && !candCollab && candidate.name !== 'update_plan';
+              (candRisk === 'read' && !candCollab && candidate.name !== 'update_plan') ||
+              isParallelSubagent;
             if (!canParallelize) break;
 
             const candSig = `${candidate.name}:${JSON.stringify(candidate.args ?? {})}`;
@@ -1178,7 +1245,8 @@ export class AgentRunner {
           const tc = turn.toolCalls[callIdx++];
           const liveConfig = this.getConfig();
           const def = toolMap.get(tc.name);
-          const risk = def?.risk ?? 'exec';
+          const isSubagentExec = tc.name === 'delegate_subagent' && tc.args.mode === 'execute';
+          const risk = isSubagentExec ? 'write' : (def?.risk ?? 'exec');
 
           // Strategy A: Lazily create a dated project folder inside defaultProjectsDir on first relative write
           let effectiveWorkspaceDir = pinnedWorkspaceDir;
@@ -1263,7 +1331,7 @@ export class AgentRunner {
             toolName: tc.name,
             args: tc.args,
             risk,
-            isCollabTool,
+            isCollabTool: isCollabTool && !isSubagentExec,
             executionMode: ctx.executionMode ?? 'execute',
             approvalMode: ctx.approvalMode,
             config: liveConfig,
@@ -1346,7 +1414,8 @@ export class AgentRunner {
             preview,
             record,
             isCollabTool,
-            identicalToolRepeats
+            identicalToolRepeats,
+            isSubagentExec && policy.action === 'ask'
           );
           workingMessages.push(toolResultMsg);
         }

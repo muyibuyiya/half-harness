@@ -36,31 +36,48 @@ function firstExisting(candidates: string[]): string | null {
  */
 export function detectLocalClis(): DetectedCliInfo[] {
   const home = os.homedir();
+  const isWin = process.platform === 'win32';
   const appData = process.env.APPDATA || path.join(home, 'AppData', 'Roaming');
   const localAppData = process.env.LOCALAPPDATA || path.join(home, 'AppData', 'Local');
+  const posixBinDirs = ['/opt/homebrew/bin', '/usr/local/bin', path.join(home, '.local', 'bin'), path.join(home, '.npm-global', 'bin')];
 
   const dshPath =
-    findInPath(['dsh.cmd', 'dsh.exe', 'dsh']) ??
-    firstExisting([
-      'C:\\Program Files\\DeepSeek Harness\\resources\\runtime\\cli\\bin\\dsh.cmd',
-      path.join(localAppData, 'Programs', 'DeepSeek Harness', 'resources', 'runtime', 'cli', 'bin', 'dsh.cmd')
-    ]);
+    findInPath(isWin ? ['dsh.cmd', 'dsh.exe', 'dsh'] : ['dsh']) ??
+    firstExisting(
+      isWin
+        ? [
+            'C:\\Program Files\\DeepSeek Harness\\resources\\runtime\\cli\\bin\\dsh.cmd',
+            path.join(localAppData, 'Programs', 'DeepSeek Harness', 'resources', 'runtime', 'cli', 'bin', 'dsh.cmd')
+          ]
+        : [
+            ...posixBinDirs.map((d) => path.join(d, 'dsh')),
+            '/Applications/DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh'
+          ]
+    );
 
   const codexPath =
-    findInPath(['codex.cmd', 'codex.exe', 'codex']) ??
-    firstExisting([
-      path.join(appData, 'npm', 'codex.cmd'),
-      path.join(home, '.local', 'bin', 'codex.exe'),
-      path.join(localAppData, 'Programs', 'codex', 'codex.exe')
-    ]);
+    findInPath(isWin ? ['codex.cmd', 'codex.exe', 'codex'] : ['codex']) ??
+    firstExisting(
+      isWin
+        ? [
+            path.join(appData, 'npm', 'codex.cmd'),
+            path.join(home, '.local', 'bin', 'codex.exe'),
+            path.join(localAppData, 'Programs', 'codex', 'codex.exe')
+          ]
+        : posixBinDirs.map((d) => path.join(d, 'codex'))
+    );
 
   const claudePath =
-    findInPath(['claude.cmd', 'claude.exe', 'claude']) ??
-    firstExisting([
-      path.join(appData, 'npm', 'claude.cmd'),
-      path.join(home, '.local', 'bin', 'claude.exe'),
-      path.join(localAppData, 'Programs', 'claude', 'claude.exe')
-    ]);
+    findInPath(isWin ? ['claude.cmd', 'claude.exe', 'claude'] : ['claude']) ??
+    firstExisting(
+      isWin
+        ? [
+            path.join(appData, 'npm', 'claude.cmd'),
+            path.join(home, '.local', 'bin', 'claude.exe'),
+            path.join(localAppData, 'Programs', 'claude', 'claude.exe')
+          ]
+        : posixBinDirs.map((d) => path.join(d, 'claude'))
+    );
 
   return [
     {

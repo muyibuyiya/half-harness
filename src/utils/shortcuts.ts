@@ -59,7 +59,10 @@ export function matchesShortcut(e: KeyboardEvent, combo: string | undefined): bo
 }
 
 export function prettyShortcutLabel(combo: string): string {
+  const isMac = typeof window !== 'undefined' && window.halfHarness?.platform === 'darwin';
   return combo
+    .replace(/\bCtrl\b/g, isMac ? '⌘' : 'Ctrl')
+    .replace(/\bAlt\b/g, isMac ? '⌥' : 'Alt')
     .replace('ArrowLeft', '←')
     .replace('ArrowRight', '→')
     .replace('ArrowUp', '↑')

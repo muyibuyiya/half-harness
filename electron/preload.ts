@@ -41,6 +41,7 @@ import type {
 } from './core/types';
 
 export interface HalfHarnessApi {
+  platform: NodeJS.Platform;
   minimizeWindow: () => Promise<{ ok: boolean }>;
   toggleMaximizeWindow: () => Promise<{ maximized: boolean }>;
   closeWindow: () => Promise<{ ok: boolean }>;
@@ -278,6 +279,7 @@ export interface HalfHarnessApi {
 }
 
 const api: HalfHarnessApi = {
+  platform: process.platform,
   minimizeWindow: () => ipcRenderer.invoke('window:minimize'),
   toggleMaximizeWindow: () => ipcRenderer.invoke('window:toggleMaximize'),
   closeWindow: () => ipcRenderer.invoke('window:close'),

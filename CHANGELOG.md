@@ -2,6 +2,14 @@
 
 [README](./README.md) · [路线图 / Roadmap](./ROADMAP.md) · [Downloads / 下载](https://github.com/muyibuyiya/half-harness/releases)
 
+## [1.2.1](https://github.com/muyibuyiya/half-harness/releases/tag/v1.2.1)
+
+- 新增跨平台底层适配与 Linux / macOS 打包方案：补齐 POSIX 进程树清理、macOS/Linux 启动 `PATH` 补全、macOS 原生红绿灯标题栏与 Edit 快捷键菜单、本地 CLI 跨平台发现及多平台更新包校验降级；新增 Linux `AppImage`/`.deb` 构建配置与 CI 流水线，以及 macOS 本机一键自打包脚本 `npm run package:mac`。
+- Added cross-platform core support and Linux/macOS packaging: POSIX process-group termination, GUI `PATH` hydration, native macOS `hiddenInset` titlebar & Edit menu, cross-platform CLI discovery, multi-platform updater matching, Linux `AppImage`/`.deb` builds + CI, and a local one-click macOS self-packaging script (`npm run package:mac`).
+
+- 区分「编排器」与「协奏」定位并新增单窗无头编排与聚焦单窗：单对话下默认可通过底栏一键开启无头子代理编排（`delegate_subagent`，支持并行只读调研与受权限/模型池约束的受控执行，不强制分屏）；用户手动开启多窗口协奏时，支持在「并排分屏」与「聚焦单窗」间自由切换并在顶部席位栏实时展示运行与待审批状态。
+- Clarified Orchestrator vs Ensemble workflows: added single-pane headless subagent orchestration (`delegate_subagent` with authorized model pool checks, permission ceilings, snapshots, and parallel read-only delegation without opening split panes) alongside a manual Focus Single-Window toggle for multi-window Ensemble sessions.
+
 ## [1.2.0](https://github.com/muyibuyiya/half-harness/releases/tag/v1.2.0)
 
 - 修复临时席位压缩和调研请求可能发往未授权模型的问题。模型池授权仅保存在本机。修复保存失败后无法重试、历史建议混入后续对话和单席时临时标识消失的问题。

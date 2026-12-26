@@ -125,6 +125,8 @@ export const UpdateCard: React.FC<{
     }
   };
 
+  const isWindows = !window.halfHarness?.platform || window.halfHarness.platform === 'win32';
+  const isMac = window.halfHarness?.platform === 'darwin';
   const isDownloading = progress?.stage === 'downloading' || progress?.stage === 'verifying';
   const isReady =
     progress?.stage === 'ready' &&
@@ -311,7 +313,7 @@ export const UpdateCard: React.FC<{
                 className="hh-btn-primary px-3.5 py-1.5 text-[12px]"
               >
                 <RotateCw className="h-3.5 w-3.5" />
-                立即重启并应用更新
+                {isWindows ? '立即重启并应用更新' : '在文件管理器中打开更新包'}
               </button>
             ) : result.downloadUrl && !result.expectedSha256 ? (
               <span style={{ color: 'var(--hh-fg-muted)' }}>发布包缺少有效或一致的 SHA-256 校验值，暂不可自动安装。</span>
@@ -322,8 +324,24 @@ export const UpdateCard: React.FC<{
                 className="hh-btn-primary px-3.5 py-1.5 text-[12px]"
               >
                 <Download className="h-3.5 w-3.5" />
-                下载新版本安装包
+                {isWindows ? '下载新版本安装包' : '下载当前平台更新包'}
               </button>
+            ) : result.releaseUrl ? (
+              <div className="flex flex-wrap items-center gap-2">
+                {isMac && (
+                  <span className="text-[11.5px]" style={{ color: 'var(--hh-fg-muted)' }}>
+                    macOS 可拉取最新源码后运行 <code className="hh-code-font">npm run package:mac</code> 本地打包
+                  </span>
+                )}
+                <button
+                  type="button"
+                  onClick={() => void window.halfHarness.openExternalUrl(result.releaseUrl!)}
+                  className="hh-btn-primary px-3.5 py-1.5 text-[12px]"
+                >
+                  <ExternalLink className="h-3.5 w-3.5" />
+                  前往 GitHub Releases
+                </button>
+              </div>
             ) : null}
           </div>
         </div>

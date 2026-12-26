@@ -9,6 +9,7 @@ import {
   ClipboardList,
   Command,
   Copy,
+  Crown,
   Database,
   Eraser,
   FileCode2,
@@ -117,6 +118,7 @@ export const FloatingComposer: React.FC<{
   onPreviewImages: (images: ImageAttachment[], index: number) => void;
   onIgnoreDenyRule?: (rule: string, requestId: string) => void;
   onUpdatePane: (patch: Partial<PaneState>) => void;
+  onToggleOrchestrator?: () => void;
   onSend: (text: string, images?: ImageAttachment[]) => void;
   onQueuePrompt: (text:string,images?:ImageAttachment[],draft?:import('../types').QueuedPrompt['draft'],immediate?:boolean)=>void;
   onAbort: () => void;
@@ -145,6 +147,7 @@ export const FloatingComposer: React.FC<{
   onPreviewImages,
   onIgnoreDenyRule,
   onUpdatePane,
+  onToggleOrchestrator,
   onSend,
   onQueuePrompt,
   onAbort,
@@ -1405,6 +1408,33 @@ export const FloatingComposer: React.FC<{
             <div className="flex shrink-0 items-center gap-1">
               {!compact && (
                 <>
+                  {/* Single-pane Headless Orchestrator toggle (distinct from multi-window Ensemble) */}
+                  {config.orchestrator.enabled && !pane.temporary && onToggleOrchestrator && (
+                    <button
+                      type="button"
+                      onClick={onToggleOrchestrator}
+                      title={
+                        pane.role === 'orchestrator'
+                          ? '编排器已开启（无头子代理模式）：当前单窗口可直接调度后台子代理并行调研或分步执行，不切换分屏；点击关闭'
+                          : '开启编排器（无头子代理模式）：在当前单窗口内调度后台无头子代理协作，不强制分屏'
+                      }
+                      className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium transition"
+                      style={{
+                        backgroundColor:
+                          pane.role === 'orchestrator' ? 'var(--hh-accent-soft)' : 'var(--hh-well)',
+                        color:
+                          pane.role === 'orchestrator' ? 'var(--hh-accent)' : 'var(--hh-fg-secondary)',
+                        border:
+                          pane.role === 'orchestrator'
+                            ? '1px solid var(--hh-accent)'
+                            : '1px solid var(--hh-border)'
+                      }}
+                    >
+                      <Crown className="h-3 w-3" />
+                      <span>{pane.role === 'orchestrator' ? '编排中' : '编排'}</span>
+                    </button>
+                  )}
+
                   {/* Plan Mode vs Execute Mode compact pill */}
                   <div className="hh-segmented text-[11px]" title="切换规划模式（只读出计划）与执行模式">
                     {(

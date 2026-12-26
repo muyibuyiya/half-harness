@@ -181,6 +181,10 @@ npm.cmd run package:installer
 
 `package` creates a portable directory. `package:installer` also builds the WPF installer using the .NET Framework 4.8 C# compiler. Both write to `release/`.
 
+**Linux & macOS packaging:**
+- Linux (`AppImage` / `.deb`): `npm run package:linux` (or download x64 packages from [GitHub Releases](https://github.com/muyibuyiya/half-harness/releases/latest)).
+- macOS (Apple Silicon / Intel, local self-build with no Gatekeeper quarantine): `npm run package:mac` (add `-- --install` to copy into `/Applications`). See [Cross-Platform Packaging Guide](./docs/building.md).
+
 - [`src/`](./src) · [`shared/types.ts`](./shared/types.ts) — React interface and shared types
 - [`agent.ts`](./electron/core/agent.ts) · [`sessionManager.ts`](./electron/core/sessionManager.ts) — Agent loop, background sessions and pane coordination
 - [`providers/`](./electron/core/providers) · [`tools.ts`](./electron/core/tools.ts) · [`policy.ts`](./electron/core/policy.ts) — Model adapters, tools and approval policies

@@ -132,6 +132,7 @@ export function buildSystemPrompt(opts: {
       [
         '## Tool & Environment Guidelines',
         `- Platform: ${process.platform} (${process.arch})`,
+        `- Shell: ${process.platform === 'win32' ? 'PowerShell (Windows)' : process.env.SHELL || '/bin/sh'}`,
         workspaceLine,
         ...runtimeIdentityLines,
         `- ${modeNote}`,
@@ -194,21 +195,25 @@ export function buildSystemPrompt(opts: {
 
   // Orchestrator instructions injected independently from regular prompt presets
   if (opts.paneRole === 'orchestrator' && opts.orchestrator.enabled) {
+    const isMultiPane = opts.peers.length > 1;
     const workerHint = opts.orchestrator.workerModel
       ? `Preferred lightweight worker model: \`${opts.orchestrator.workerModel}\` (approval mode: \`${opts.orchestrator.workerApprovalMode}\`).`
-      : 'Use existing seats first. `spawn_pane` only requests a user-reviewed invitation.';
+      : 'No dedicated worker model set; headless subagents inherit your active model unless an authorized model from `list_available_models` is chosen.';
     sections.push(
       [
         '## Orchestrator Role',
         opts.orchestrator.plannerInstruction || DEFAULT_ORCHESTRATOR_INSTRUCTION,
         `- ${workerHint}`,
-        'Invitations require human confirmation. Never assume a new pane exists or send it work until listed. Do not wait or poll.',
+        isMultiPane
+          ? `- Mode: **Multi-Window Ensemble Orchestrator** (${opts.peers.length} visible seats). Coordinate existing visible seats first via \`create_task\` / \`send_to_pane\` / \`read_pane_summary\`. Use \`delegate_subagent\` only for quick disposable read-only lookups so background subagents never duplicate tracked tasks on visible seats.`
+          : '- Mode: **Single-Pane Headless Orchestrator** (distinct from multi-window Ensemble). Prefer `delegate_subagent` to dispatch focused background research, reviews, or scoped subtasks without opening split panes; you may invoke multiple read-only `delegate_subagent` calls in parallel. Do NOT call `spawn_pane` unless the user explicitly asks to open interactive multi-window Ensemble seats.',
+        'Invitations via `spawn_pane` require human confirmation. Never assume a new pane exists or send it work until listed. Do not wait or poll.',
         ...(opts.tools.some(t => t.name === 'list_available_models')
-          ? ['- When unsure about delegation, check `get_capabilities`. Before choosing a non-default worker model, use `list_available_models` and select an authorized model. The user confirms the final endpoint and model.']
+          ? ['- When unsure about delegation, check `get_capabilities`. Before choosing a non-default worker model, use `list_available_models` and select an authorized model.']
           : []),
-        opts.tools.some(t => t.name === 'create_task')
+        opts.tools.some(t => t.name === 'create_task') && isMultiPane
           ? '- For tracked work, use only existing panes confirmed by `list_panes`. Use `create_task` once per assignment with acceptance criteria. Use returned IDs for dependencies. Parent IDs group tasks only. Task updates arrive at the next inference step. Use `list_tasks` for an overview or `get_task_result` for evidence by ID. Do not poll. A human must accept each result. Never duplicate the same task via relay.'
-          : '- Request invitations via `spawn_pane` and `read_pane_summary` to collect their output.'
+          : '- Synthesize subagent reports concisely and verify key deliverables before answering.'
       ].join('\n')
     );
   }

@@ -287,6 +287,8 @@ export const App: React.FC = () => {
   const broadcastDrafts=useRef(new Map<string,{text:string;excludedIds:Set<string>}>());
   const unifiedPrefs=useRef(new Map<string,boolean>());
   const [ensembleUnifiedInput, setEnsembleUnifiedInput] = useState(false);
+  const [ensembleFocusMode, setEnsembleFocusMode] = useState(false);
+  const [focusedEnsemblePaneId, setFocusedEnsemblePaneId] = useState<string | null>(null);
   const [updateCheckResult, setUpdateCheckResult] = useState<UpdateCheckResult | null>(null);
   const [updateProgress, setUpdateProgress] = useState<UpdateProgressEvent | null>(null);
 
@@ -1323,9 +1325,13 @@ export const App: React.FC = () => {
     });
 
     showToast(
-      promoting
-        ? `已将唯一总控移交至 @${target.handle}`
-        : `已取消 @${target.handle} 的总控身份（恢复平等协奏）`
+      panesRef.current.length <= 1
+        ? promoting
+          ? '已开启编排器（单窗无头子代理模式）'
+          : '已关闭编排器模式'
+        : promoting
+          ? `已将唯一总控移交至 @${target.handle}`
+          : `已取消 @${target.handle} 的总控身份（恢复平等协奏）`
     );
   };
 
@@ -2397,6 +2403,26 @@ export const App: React.FC = () => {
                   busMessages={busMessages}
                   ensembleConfig={config.ensemble}
                   unifiedInputMode={ensembleUnifiedInput}
+                  focusMode={ensembleFocusMode && panes.length > 1}
+                  focusedPaneId={
+                    focusedEnsemblePaneId && panes.some((p) => p.id === focusedEnsemblePaneId)
+                      ? focusedEnsemblePaneId
+                      : (panes.find((p) => p.role === 'orchestrator')?.id ?? panes[0]?.id ?? null)
+                  }
+                  onToggleFocusMode={() => {
+                    setEnsembleFocusMode((prev) => {
+                      const next = !prev;
+                      if (next && (!focusedEnsemblePaneId || !panes.some((p) => p.id === focusedEnsemblePaneId))) {
+                        setFocusedEnsemblePaneId(
+                          panes.find((p) => p.role === 'orchestrator')?.id ?? panes[0]?.id ?? null
+                        );
+                      }
+                      return next;
+                    });
+                  }}
+                  onSelectFocusPane={(paneId) => {
+                    setFocusedEnsemblePaneId(paneId);
+                  }}
                   onToggleUnifiedInput={() => setEnsembleUnifiedInput((v) => !v)}
                   onAddPane={() => void addSplitPane()}
                   onUpdateBoard={(content) => {
@@ -2410,7 +2436,14 @@ export const App: React.FC = () => {
                   }}
                 />
                 <div className="flex min-h-0 flex-1 gap-2 overflow-x-auto">
-                {panes.map((pane) => (
+                {(ensembleFocusMode && panes.length > 1
+                  ? [
+                      panes.find((p) => p.id === focusedEnsemblePaneId) ??
+                        panes.find((p) => p.role === 'orchestrator') ??
+                        panes[0]
+                    ].filter(Boolean)
+                  : panes
+                ).map((pane) => (
                   <ChatPane
                     onSuggestion={panes.length<4&&!activeConv?.muteEnsembleSuggestions&&config.ensemble.suggestions!=='off'?onSuggestion:undefined}
                     key={pane.id}
@@ -2426,6 +2459,7 @@ export const App: React.FC = () => {
                     sharedBoard={sharedBoard}
                     projectMemory={projectContext.memoryContent}
                     isSplitMode={true}
+                    fullWidthFocus={ensembleFocusMode && panes.length > 1}
                     hideComposer={ensembleUnifiedInput}
                     canClose={panes.length > 1}
                     externalDraft={paneDrafts[pane.id] ?? null}

@@ -103,7 +103,7 @@ function Render-Icon([int]$size, [string]$outPath) {
   $bmp.Dispose()
 }
 
-$sizes = @(16, 24, 32, 48, 64, 128, 256)
+$sizes = @(16, 24, 32, 48, 64, 128, 256, 512)
 foreach ($sz in $sizes) {
   $out = Join-Path "${TMP_DIR.replace(/\\/g, '\\\\')}" ("icon-" + $sz + ".png")
   Render-Icon $sz $out
@@ -116,9 +116,9 @@ execFileSync('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-Fi
   stdio: 'inherit'
 });
 
-// Copy 256px PNG as assets/icon.png
-const png256 = readFileSync(path.join(TMP_DIR, 'icon-256.png'));
-writeFileSync(path.join(ASSETS_DIR, 'icon.png'), png256);
+// Copy 512px PNG as assets/icon.png (meets Linux AppImage/deb & macOS icns high-res icon requirements)
+const png512 = readFileSync(path.join(TMP_DIR, 'icon-512.png'));
+writeFileSync(path.join(ASSETS_DIR, 'icon.png'), png512);
 
 // Pack multi-resolution PNG-encoded ICO file (supported natively by Windows Vista/7/10/11 & Electron)
 const icoSizes = [16, 24, 32, 48, 64, 128, 256];

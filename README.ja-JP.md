@@ -181,6 +181,10 @@ npm.cmd run package:installer
 
 `package` でポータブル版を作成します。`package:installer` では .NET Framework 4.8 の C# コンパイラを使って WPF インストーラーも作成します。出力先は `release/` です。
 
+**Linux・macOS 向けパッケージ：**
+- Linux（`AppImage` / `.deb`）：`npm run package:linux` を実行するか、[GitHub Releases](https://github.com/muyibuyiya/half-harness/releases/latest) から x64 版を入手できます。
+- macOS（Apple Silicon / Intel、ローカルワンクリックビルド・Gatekeeper 検疫なし）：`npm run package:mac`（`-- --install` で `/Applications` へコピー）。詳細は [クロスプラットフォームビルドガイド](./docs/building.md) を参照してください。
+
 - [`src/`](./src) · [`shared/types.ts`](./shared/types.ts) — React の画面と共有型
 - [`agent.ts`](./electron/core/agent.ts) · [`sessionManager.ts`](./electron/core/sessionManager.ts) — エージェントの実行ループ、バックグラウンドセッション、ペイン管理
 - [`providers/`](./electron/core/providers) · [`tools.ts`](./electron/core/tools.ts) · [`policy.ts`](./electron/core/policy.ts) — モデル接続、ツール、承認ポリシー

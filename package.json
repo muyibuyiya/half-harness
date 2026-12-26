@@ -1,7 +1,7 @@
 {
   "name": "half-harness",
   "productName": "Half Harness",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "description": "Half Harness — Modern Local AI Coding & Knowledge Workbench with Multi-Protocol Engines, Orchestrator & Ensemble Split Panes, Persistent Checkpoints, ConPTY Terminal, Ripgrep Search, Programmable Plugins (Creator Mode), and Document Parsing.",
   "main": "dist-electron/main.cjs",
   "scripts": {
@@ -12,6 +12,8 @@
     "start": "npm run build && node scripts/launch-electron.mjs",
     "package": "npm run build && node scripts/package-release.mjs",
     "package:installer": "npm run package && node scripts/build-installer.mjs",
+    "package:linux": "npm run build && electron-builder --config electron-builder.yml --linux",
+    "package:mac": "node scripts/package-mac.mjs",
     "test": "vitest run",
     "typecheck": "tsc --noEmit && tsc -p tsconfig.node.json --noEmit"
   },
@@ -38,6 +40,7 @@
     "concurrently": "^9.1.2",
     "cross-env": "^7.0.3",
     "electron": "^35.4.0",
+    "electron-builder": "^26.18.0",
     "esbuild": "^0.25.4",
     "rcedit": "^5.0.2",
     "tailwindcss": "^4.1.7",

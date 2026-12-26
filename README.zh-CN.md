@@ -181,6 +181,10 @@ npm.cmd run package:installer
 
 `package` 生成便携目录，`package:installer` 另生成 WPF 安装包。产物在 `release/`，构建安装器需要 .NET Framework 4.8 的 C# 编译器。
 
+**Linux 与 macOS 打包：**
+- Linux（`AppImage` / `.deb`）：运行 `npm run package:linux`（或在 [GitHub Releases](https://github.com/muyibuyiya/half-harness/releases/latest) 获取 CI 构建的 x64 产物）。
+- macOS（Apple Silicon / Intel，本机一键构建且无 Gatekeeper 隔离拦截）：运行 `npm run package:mac`（加 `-- --install` 可直接安装至 `/Applications`）。详见 [跨平台构建与打包指南](./docs/building.md)。
+
 - [`src/`](./src) · [`shared/types.ts`](./shared/types.ts) — React 界面与共享类型
 - [`agent.ts`](./electron/core/agent.ts) · [`sessionManager.ts`](./electron/core/sessionManager.ts) — 智能体执行循环、后台会话与分屏调度
 - [`providers/`](./electron/core/providers) · [`tools.ts`](./electron/core/tools.ts) · [`policy.ts`](./electron/core/policy.ts) — 模型适配、工具调用与审批策略

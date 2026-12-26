@@ -126,6 +126,7 @@ export const ChatPane: React.FC<{
   sharedBoard: string;
   projectMemory: string;
   isSplitMode: boolean;
+  fullWidthFocus?: boolean;
   hideComposer?: boolean;
   canClose: boolean;
   externalDraft?: { text: string; nonce: number } | null;
@@ -176,6 +177,7 @@ export const ChatPane: React.FC<{
   sharedBoard,
   projectMemory,
   isSplitMode,
+  fullWidthFocus = false,
   hideComposer = false,
   canClose,
   externalDraft,
@@ -961,7 +963,7 @@ export const ChatPane: React.FC<{
             customCommands={customCommands}
             sharedBoard={sharedBoard}
             projectMemory={projectMemory}
-            compact={isSplitMode}
+            compact={isSplitMode && !fullWidthFocus}
             externalDraft={externalDraft}
             onDraftChange={onDraftChange}
             onSelectProject={onSelectProject}
@@ -969,6 +971,7 @@ export const ChatPane: React.FC<{
             onPreviewImages={onPreviewImages}
             onIgnoreDenyRule={onIgnoreDenyRule}
             onUpdatePane={(patch) => onUpdatePane(pane.id, patch)}
+            onToggleOrchestrator={() => onToggleOrchestrator(pane.id)}
             onSend={(txt, imgs) => onSend(pane.id, txt, imgs)}
             onQueuePrompt={(...args) => onQueuePrompt(pane.id,...args)}
             onAbort={() => onAbort(pane.id)}

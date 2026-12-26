@@ -63,6 +63,7 @@ import {
   resolveWorkspacePath
 } from './core/tools';
 import { AppUpdater } from './core/updater';
+import { hydratePosixPath } from './core/platform';
 import { UsageStore } from './core/usageStore';
 import { APP_VERSION } from '../shared/version';
 import { registerRuntimeIpc } from './ipc/registerRuntimeIpc';
@@ -95,6 +96,8 @@ let isQuitting = false;
 app.setName('Half Harness');
 if (process.platform === 'win32') {
   app.setAppUserModelId('Half Harness');
+} else {
+  hydratePosixPath();
 }
 
 function extractStartupFolderArg(argv: string[]): string | null {
@@ -206,16 +209,81 @@ const terminalManager = new TerminalManager({
 });
 
 function resolveAppIconPath(): string | undefined {
-  const candidates = [
-    path.join(__dirname, '../assets/icon.ico'),
-    path.join(__dirname, '../assets/icon.png'),
-    path.join(process.cwd(), 'assets/icon.ico'),
-    path.join(process.cwd(), 'assets/icon.png')
-  ];
+  const candidates =
+    process.platform === 'win32'
+      ? [
+          path.join(__dirname, '../assets/icon.ico'),
+          path.join(__dirname, '../assets/icon.png'),
+          path.join(process.cwd(), 'assets/icon.ico'),
+          path.join(process.cwd(), 'assets/icon.png')
+        ]
+      : [
+          path.join(__dirname, '../assets/icon.png'),
+          path.join(process.cwd(), 'assets/icon.png')
+        ];
   for (const p of candidates) {
     if (existsSync(p)) return p;
   }
   return undefined;
+}
+
+function setupApplicationMenu(): void {
+  if (process.platform !== 'darwin') return;
+  Menu.setApplicationMenu(
+    Menu.buildFromTemplate([
+      {
+        label: 'Half Harness',
+        submenu: [
+          { role: 'about' },
+          { type: 'separator' },
+          { role: 'services' },
+          { type: 'separator' },
+          { role: 'hide' },
+          { role: 'hideOthers' },
+          { role: 'unhide' },
+          { type: 'separator' },
+          { role: 'quit' }
+        ]
+      },
+      {
+        label: 'Edit',
+        submenu: [
+          { role: 'undo' },
+          { role: 'redo' },
+          { type: 'separator' },
+          { role: 'cut' },
+          { role: 'copy' },
+          { role: 'paste' },
+          { role: 'pasteAndMatchStyle' },
+          { role: 'delete' },
+          { role: 'selectAll' }
+        ]
+      },
+      {
+        label: 'View',
+        submenu: [
+          { role: 'reload' },
+          { role: 'forceReload' },
+          { role: 'toggleDevTools' },
+          { type: 'separator' },
+          { role: 'resetZoom' },
+          { role: 'zoomIn' },
+          { role: 'zoomOut' },
+          { type: 'separator' },
+          { role: 'togglefullscreen' }
+        ]
+      },
+      {
+        label: 'Window',
+        submenu: [
+          { role: 'minimize' },
+          { role: 'zoom' },
+          { type: 'separator' },
+          { role: 'front' }
+        ]
+      }
+    ])
+  );
 }
 
 function getConfigPath(): string {
@@ -527,34 +595,38 @@ function applySystemBehaviors(cfg: HarnessConfig): void {
   // System Tray ("保留在托盘中")
   if (cfg.minimizeToTray) {
     if (!tray) {
-      const iconPath = resolveAppIconPath();
-      const icon = iconPath ? nativeImage.createFromPath(iconPath) : nativeImage.createEmpty();
-      tray = new Tray(icon);
-      tray.setToolTip('Half Harness');
-      tray.setContextMenu(
-        Menu.buildFromTemplate([
-          {
-            label: '显示 Half Harness',
-            click: () => {
-              if (!mainWindow) createWindow();
-              mainWindow?.show();
-              mainWindow?.focus();
+      try {
+        const iconPath = resolveAppIconPath();
+        const icon = iconPath ? nativeImage.createFromPath(iconPath) : nativeImage.createEmpty();
+        tray = new Tray(icon);
+        tray.setToolTip('Half Harness');
+        tray.setContextMenu(
+          Menu.buildFromTemplate([
+            {
+              label: '显示 Half Harness',
+              click: () => {
+                if (!mainWindow) createWindow();
+                mainWindow?.show();
+                mainWindow?.focus();
+              }
+            },
+            { type: 'separator' },
+            {
+              label: '退出',
+              click: () => {
+                app.quit();
+              }
             }
-          },
-          { type: 'separator' },
-          {
-            label: '退出',
-            click: () => {
-              app.quit();
-            }
-          }
-        ])
-      );
-      tray.on('click', () => {
-        if (!mainWindow) createWindow();
-        else if (mainWindow.isVisible()) mainWindow.focus();
-        else mainWindow.show();
-      });
+          ])
+        );
+        tray.on('click', () => {
+          if (!mainWindow) createWindow();
+          else if (mainWindow.isVisible()) mainWindow.focus();
+          else mainWindow.show();
+        });
+      } catch {
+        tray = null;
+      }
     }
   } else if (tray) {
     tray.destroy();
@@ -652,6 +724,7 @@ const sessionManager = new SessionManager(
 function createWindow(): void {
   const c = getChromeColors(currentConfig.theme);
   const iconPath = resolveAppIconPath();
+  const isMac = process.platform === 'darwin';
   mainWindow = new BrowserWindow({
     width: 1440,
     height: 920,
@@ -660,8 +733,15 @@ function createWindow(): void {
     backgroundColor: c.bg,
     title: 'Half Harness',
     icon: iconPath,
-    frame: false,
-    thickFrame: true,
+    ...(isMac
+      ? {
+          titleBarStyle: 'hiddenInset' as const,
+          trafficLightPosition: { x: 14, y: 12 }
+        }
+      : {
+          frame: false,
+          thickFrame: process.platform === 'win32'
+        }),
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
       contextIsolation: true,
@@ -804,6 +884,7 @@ app.whenReady().then(async () => {
     }
   );
   automationManager.start();
+  setupApplicationMenu();
   applySystemBehaviors(currentConfig);
   createWindow();
 

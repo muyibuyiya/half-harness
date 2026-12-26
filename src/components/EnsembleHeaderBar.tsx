@@ -3,8 +3,10 @@ import {
   ArrowRight,
   ArrowRightLeft,
   ClipboardList,
+  Columns2,
   Crown,
   Loader2,
+  Maximize2,
   MessageSquareMore,
   PauseCircle,
   PlayCircle,
@@ -33,6 +35,10 @@ export const EnsembleHeaderBar: React.FC<{
   busMessages: CollabBusMessage[];
   ensembleConfig: EnsembleConfig;
   unifiedInputMode: boolean;
+  focusMode: boolean;
+  focusedPaneId: string | null;
+  onToggleFocusMode: () => void;
+  onSelectFocusPane: (paneId: string) => void;
   onToggleUnifiedInput: () => void;
   onAddPane: () => void;
   onUpdateBoard: (content: string) => void;
@@ -47,6 +53,10 @@ export const EnsembleHeaderBar: React.FC<{
   busMessages,
   ensembleConfig,
   unifiedInputMode,
+  focusMode,
+  focusedPaneId,
+  onToggleFocusMode,
+  onSelectFocusPane,
   onToggleUnifiedInput,
   onAddPane,
   onUpdateBoard,
@@ -63,36 +73,80 @@ export const EnsembleHeaderBar: React.FC<{
           {panes.map((p) => {
             const ep = config.endpoints.find((e) => e.id === p.endpointId);
             const isOrch = p.role === 'orchestrator';
+            const isFocused = focusMode && focusedPaneId === p.id;
+            const needsApproval = Boolean(p.pendingApproval);
             return (
-              <div
+              <button
+                type="button"
                 key={p.id}
-                className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11.5px]"
+                onClick={() => onSelectFocusPane(p.id)}
+                className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11.5px] transition hover:opacity-95"
                 style={{
-                  backgroundColor: isOrch ? 'var(--hh-accent-soft)' : 'var(--hh-well)',
-                  border: isOrch ? '1px solid var(--hh-accent)' : '1px solid var(--hh-border)',
-                  color: 'var(--hh-fg)'
+                  backgroundColor: isFocused
+                    ? 'var(--hh-accent)'
+                    : isOrch
+                      ? 'var(--hh-accent-soft)'
+                      : 'var(--hh-well)',
+                  border: isFocused
+                    ? '1px solid var(--hh-accent)'
+                    : needsApproval
+                      ? '1px solid var(--hh-amber)'
+                      : isOrch
+                        ? '1px solid var(--hh-accent)'
+                        : '1px solid var(--hh-border)',
+                  color: isFocused ? 'var(--hh-accent-fg)' : 'var(--hh-fg)'
                 }}
-                title={`${p.handle} · ${p.model || '未选模型'} · ${p.running ? p.focus || '运行中' : '就绪'}`}
+                title={`${p.handle} · ${p.model || '未选模型'} · ${needsApproval ? '等待审批' : p.running ? p.focus || '运行中' : '就绪'}${focusMode ? '（点击切换聚焦席位）' : ''}`}
               >
                 {p.running ? (
-                  <Loader2 className="h-3 w-3 animate-spin" style={{ color: 'var(--hh-accent)' }} />
+                  <Loader2
+                    className="h-3 w-3 animate-spin"
+                    style={{ color: isFocused ? 'var(--hh-accent-fg)' : 'var(--hh-accent)' }}
+                  />
                 ) : (
                   <span
                     className="h-2 w-2 rounded-full"
-                    style={{ backgroundColor: isOrch ? 'var(--hh-accent)' : 'var(--hh-green)' }}
+                    style={{
+                      backgroundColor: needsApproval
+                        ? 'var(--hh-amber)'
+                        : isFocused
+                          ? 'var(--hh-accent-fg)'
+                          : isOrch
+                            ? 'var(--hh-accent)'
+                            : 'var(--hh-green)'
+                    }}
                   />
                 )}
-                {isOrch && <Crown className="h-3 w-3" style={{ color: 'var(--hh-accent)' }} />}
+                {isOrch && (
+                  <Crown
+                    className="h-3 w-3"
+                    style={{ color: isFocused ? 'var(--hh-accent-fg)' : 'var(--hh-accent)' }}
+                  />
+                )}
                 <span className="hh-code-font font-semibold">@{p.handle}</span>
+                {needsApproval && !isFocused && (
+                  <span
+                    className="rounded-full px-1.5 text-[10px] font-semibold"
+                    style={{ backgroundColor: 'var(--hh-amber-bg)', color: 'var(--hh-amber)' }}
+                  >
+                    待审批
+                  </span>
+                )}
                 {p.model && (
                   <>
                     <ModelBrandIcon modelId={p.model} providerName={ep?.name} size={13} />
-                    <span className="max-w-[110px] truncate text-[11px]" style={{ color: 'var(--hh-fg-muted)' }}>
+                    <span
+                      className="max-w-[110px] truncate text-[11px]"
+                      style={{
+                        color: isFocused ? 'var(--hh-accent-fg)' : 'var(--hh-fg-muted)',
+                        opacity: isFocused ? 0.9 : 1
+                      }}
+                    >
                       {p.model}
                     </span>
                   </>
                 )}
-              </div>
+              </button>
             );
           })}
 
@@ -114,6 +168,26 @@ export const EnsembleHeaderBar: React.FC<{
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5">
+          {panes.length > 1 && (
+            <button
+              type="button"
+              onClick={onToggleFocusMode}
+              title={
+                focusMode
+                  ? '当前：聚焦单窗（点击上方席位胶囊切换查看，点此恢复并排分屏）'
+                  : '切换为聚焦单窗：保留所有后台席位运行，全宽聚焦当前席位阅读'
+              }
+              className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11.5px] font-medium transition"
+              style={{
+                backgroundColor: focusMode ? 'var(--hh-accent)' : 'var(--hh-well)',
+                color: focusMode ? 'var(--hh-accent-fg)' : 'var(--hh-fg-secondary)',
+                border: focusMode ? '1px solid var(--hh-accent)' : '1px solid var(--hh-border)'
+              }}
+            >
+              {focusMode ? <Maximize2 className="h-3.5 w-3.5" /> : <Columns2 className="h-3.5 w-3.5" />}
+              {focusMode ? '聚焦单窗' : '并排分屏'}
+            </button>
+          )}
           <button className="hh-btn-secondary px-2 py-1 text-xs" onClick={onPresets}><ClipboardList size={14}/>{labels.title}</button>
           <EnsembleGuide panes={panes} initial={!hasConversation} unified={unifiedInputMode} toggle={onToggleUnifiedInput} leadChange={onToggleLead} enabled={config.orchestrator.enabled} bus={ensembleConfig.busEnabled}/>
           <button
