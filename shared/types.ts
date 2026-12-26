@@ -87,6 +87,8 @@ export interface SkillsSnapshot {
 
 export type ThemeMode = 'light' | 'dark' | 'frosted' | 'liquid';
 
+export type GlassTint = 'prism' | 'snow' | 'warm' | 'obsidian';
+
 export type ReasoningEffort = 'off' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max';
 
 export type ReasoningProfileKind =
@@ -401,6 +403,7 @@ export interface ProjectCustomizationSummary {
 
 export interface HarnessConfig {
   theme: ThemeMode;
+  glassTint?: GlassTint;
   layoutDensity: LayoutDensity;
   sendShortcut: SendShortcut;
   queueBehavior: QueueBehavior;

@@ -309,6 +309,7 @@ const DEFAULT_SHORTCUTS: Record<ShortcutActionId, string> = {
 function defaultConfig(): HarnessConfig {
   return {
     theme: 'light',
+    glassTint: 'prism',
     layoutDensity: 'engineering',
     sendShortcut: 'enter',
     queueBehavior: 'queue',

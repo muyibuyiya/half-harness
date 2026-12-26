@@ -141,10 +141,10 @@
   --hh-red-bg: rgba(220, 38, 38, 0.12);
   --hh-amber: #b45309;
   --hh-amber-bg: rgba(217, 119, 6, 0.13);
-  --hh-sheet-shadow: 0 8px 30px -12px rgba(30, 58, 138, 0.1), inset 0 1px 0 rgba(255, 255, 255, 0.85);
-  --hh-composer-shadow: 0 14px 34px -12px rgba(30, 58, 138, 0.14), inset 0 1px 0 rgba(255, 255, 255, 0.9);
-  --hh-popover-shadow: 0 18px 44px -10px rgba(30, 58, 138, 0.18), inset 0 1px 0 rgba(255, 255, 255, 0.92);
-  --hh-bevel: inset 0 1px 0 rgba(255, 255, 255, 0.92);
+  --hh-sheet-shadow: 0 8px 28px -12px rgba(30, 58, 138, 0.11);
+  --hh-composer-shadow: 0 14px 34px -12px rgba(30, 58, 138, 0.14);
+  --hh-popover-shadow: 0 18px 44px -10px rgba(30, 58, 138, 0.18);
+  --hh-bevel: none;
 }
 
 /* ==========================================================================
@@ -173,7 +173,7 @@
   --hh-fg-secondary: #223044;
   --hh-fg-muted: #4b5d75;
   --hh-fg-subtle: #70829c;
-  --hh-border: rgba(255, 255, 255, 0.74);
+  --hh-border: rgba(255, 255, 255, 0.72);
   --hh-divider: rgba(100, 116, 139, 0.11);
   --hh-border-strong: rgba(15, 23, 42, 0.14);
   --hh-accent: #1d6bf3;
@@ -186,23 +186,16 @@
   --hh-amber: #b45309;
   --hh-amber-bg: rgba(217, 119, 6, 0.15);
   --hh-sheet-shadow:
-    0 12px 36px -14px rgba(31, 64, 130, 0.16),
-    inset 0 1.5px 0 rgba(255, 255, 255, 0.94),
-    inset 1px 0 0 rgba(255, 255, 255, 0.55),
-    inset 0 -1px 0 rgba(147, 197, 253, 0.22);
+    0 12px 34px -14px rgba(31, 64, 130, 0.16),
+    inset 0 1px 14px rgba(255, 255, 255, 0.28);
   --hh-composer-shadow:
-    0 18px 42px -12px rgba(20, 62, 148, 0.22),
-    0 3px 12px -2px rgba(15, 23, 42, 0.08),
-    inset 0 1.5px 0 rgba(255, 255, 255, 0.98),
-    inset 1px 0 0 rgba(255, 255, 255, 0.72),
-    inset 0 -1.5px 2px rgba(147, 197, 253, 0.34),
-    inset -1px 0 1.5px rgba(196, 181, 253, 0.26);
+    0 18px 42px -12px rgba(20, 62, 148, 0.2),
+    0 3px 12px -2px rgba(15, 23, 42, 0.07),
+    inset 0 1px 16px rgba(255, 255, 255, 0.3);
   --hh-popover-shadow:
-    0 22px 52px -12px rgba(20, 50, 120, 0.24),
-    inset 0 1.5px 0 rgba(255, 255, 255, 0.98),
-    inset 1px 0 0 rgba(255, 255, 255, 0.68),
-    inset 0 -1.5px 2px rgba(147, 197, 253, 0.3);
-  --hh-bevel: inset 0 1.5px 0 rgba(255, 255, 255, 0.96), inset 0 -1px 0 rgba(255, 255, 255, 0.3);
+    0 22px 52px -12px rgba(20, 50, 120, 0.22),
+    inset 0 1px 14px rgba(255, 255, 255, 0.28);
+  --hh-bevel: none;
 }
 
 html,
@@ -263,29 +256,68 @@ body,
 }
 
 /* Liquid Glass Optical Upgrades:
-   Low-milkiness crystal clarity + subtle GPU SVG edge refraction + asymmetric specular sheen */
+   Low-milkiness crystal clarity + smooth single-pixel diagonal gradient rim (zero corner double-edge) */
+[data-theme="liquid"] .hh-sheet-surface,
+[data-theme="liquid"] .hh-composer-shell,
+[data-theme="liquid"] .hh-telemetry-pill,
+[data-theme="liquid"] .hh-popover-surface,
+[data-theme="liquid"] .hh-segmented,
+[data-theme="liquid"] .hh-btn-secondary {
+  border-color: transparent;
+}
+[data-theme="liquid"] .hh-sheet-surface:not(.fixed):not(.absolute),
+[data-theme="liquid"] .hh-btn-secondary:not(.fixed):not(.absolute),
+[data-theme="liquid"] .hh-segmented:not(.fixed):not(.absolute),
+[data-theme="liquid"] .hh-telemetry-pill:not(.fixed):not(.absolute) {
+  position: relative;
+}
+[data-theme="liquid"] .hh-sheet-surface::after,
+[data-theme="liquid"] .hh-composer-shell::after,
+[data-theme="liquid"] .hh-telemetry-pill::after,
+[data-theme="liquid"] .hh-popover-surface::after,
+[data-theme="liquid"] .hh-segmented::after,
+[data-theme="liquid"] .hh-btn-secondary::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  padding: 1px;
+  border-radius: inherit;
+  pointer-events: none;
+  background: linear-gradient(
+    135deg,
+    rgba(255, 255, 255, 0.94) 0%,
+    rgba(255, 255, 255, 0.42) 38%,
+    rgba(255, 255, 255, 0.22) 68%,
+    rgba(255, 255, 255, 0.72) 100%
+  );
+  -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+}
+[data-theme="liquid"] .hh-composer-shell[data-drag-active="true"]::after {
+  background: var(--hh-accent);
+}
 [data-theme="liquid"] .hh-composer-shell {
   background: linear-gradient(
     158deg,
-    rgba(255, 255, 255, 0.44) 0%,
-    rgba(255, 255, 255, 0.22) 52%,
-    rgba(235, 246, 255, 0.34) 100%
+    rgba(255, 255, 255, 0.74) 0%,
+    rgba(248, 251, 255, 0.58) 54%,
+    rgba(240, 247, 255, 0.68) 100%
   );
-  border: 1px solid rgba(255, 255, 255, 0.84);
-  backdrop-filter: blur(11px) saturate(195%) brightness(1.06) contrast(1.03);
-  backdrop-filter: url(#hh-liquid-glass-lens) blur(10px) saturate(195%) brightness(1.06) contrast(1.03);
-  -webkit-backdrop-filter: blur(11px) saturate(195%) brightness(1.06) contrast(1.03);
+  backdrop-filter: blur(18px) saturate(195%) brightness(1.04) contrast(1.02);
+  backdrop-filter: url(#hh-liquid-glass-lens) blur(17px) saturate(195%) brightness(1.04) contrast(1.02);
+  -webkit-backdrop-filter: blur(18px) saturate(195%) brightness(1.04) contrast(1.02);
   overflow: visible;
 }
 [data-theme="liquid"] .hh-composer-shell::before {
   content: "";
   position: absolute;
-  inset: 0;
+  inset: 1px;
   border-radius: inherit;
   pointer-events: none;
   background:
-    radial-gradient(ellipse 90% 42% at 24% 0%, rgba(255, 255, 255, 0.62), transparent 64%),
-    linear-gradient(180deg, rgba(255, 255, 255, 0.28) 0%, transparent 32%, rgba(147, 197, 253, 0.08) 100%);
+    radial-gradient(ellipse 88% 36% at 24% 0%, rgba(255, 255, 255, 0.52), transparent 62%),
+    linear-gradient(180deg, rgba(255, 255, 255, 0.22) 0%, transparent 32%, rgba(147, 197, 253, 0.05) 100%);
 }
 [data-theme="liquid"] .hh-composer-inner {
   position: relative;
@@ -298,54 +330,163 @@ body,
 [data-theme="liquid"] .hh-telemetry-pill {
   background: linear-gradient(
     150deg,
-    rgba(255, 255, 255, 0.48) 0%,
-    rgba(255, 255, 255, 0.24) 60%,
-    rgba(236, 246, 255, 0.36) 100%
+    rgba(255, 255, 255, 0.72) 0%,
+    rgba(248, 251, 255, 0.56) 60%,
+    rgba(240, 247, 255, 0.66) 100%
   );
-  border: 1px solid rgba(255, 255, 255, 0.84);
-  box-shadow:
-    0 8px 22px -8px rgba(20, 62, 148, 0.2),
-    inset 0 1px 0 rgba(255, 255, 255, 0.95),
-    inset 0 -1px 1px rgba(147, 197, 253, 0.28);
-  backdrop-filter: blur(10px) saturate(190%) brightness(1.05);
-  backdrop-filter: url(#hh-liquid-glass-lens) blur(9px) saturate(190%) brightness(1.05);
-  -webkit-backdrop-filter: blur(10px) saturate(190%) brightness(1.05);
+  box-shadow: 0 8px 22px -8px rgba(20, 62, 148, 0.18), inset 0 1px 10px rgba(255, 255, 255, 0.24);
+  backdrop-filter: blur(14px) saturate(190%) brightness(1.04);
+  backdrop-filter: url(#hh-liquid-glass-lens) blur(13px) saturate(190%) brightness(1.04);
+  -webkit-backdrop-filter: blur(14px) saturate(190%) brightness(1.04);
 }
 [data-theme="liquid"] .hh-popover-surface {
   background: linear-gradient(
     158deg,
-    rgba(255, 255, 255, 0.56) 0%,
-    rgba(255, 255, 255, 0.34) 56%,
-    rgba(238, 247, 255, 0.46) 100%
+    rgba(255, 255, 255, 0.78) 0%,
+    rgba(250, 252, 255, 0.64) 56%,
+    rgba(242, 248, 255, 0.74) 100%
   );
-  border: 1px solid rgba(255, 255, 255, 0.86);
-  backdrop-filter: blur(14px) saturate(200%) brightness(1.06);
-  backdrop-filter: url(#hh-liquid-glass-lens) blur(12px) saturate(200%) brightness(1.06);
-  -webkit-backdrop-filter: blur(14px) saturate(200%) brightness(1.06);
+  backdrop-filter: blur(18px) saturate(200%) brightness(1.04);
+  backdrop-filter: url(#hh-liquid-glass-lens) blur(16px) saturate(200%) brightness(1.04);
+  -webkit-backdrop-filter: blur(18px) saturate(200%) brightness(1.04);
+}
+
+/* ==========================================================================
+   Glass Backdrop / Tint Presets (applies to Frosted & Liquid Glass)
+   ========================================================================== */
+[data-theme="frosted"][data-glass-tint="snow"],
+[data-theme="liquid"][data-glass-tint="snow"] {
+  --hh-shell-bg:
+    radial-gradient(ellipse 68% 58% at 16% 12%, rgba(226, 232, 240, 0.42), transparent 58%),
+    radial-gradient(ellipse 60% 52% at 86% 86%, rgba(241, 245, 249, 0.62), transparent 56%),
+    linear-gradient(145deg, #f7f8fa 0%, #ffffff 52%, #f3f5f8 100%);
+  --hh-sheet-shadow: 0 10px 30px -14px rgba(15, 23, 42, 0.09);
+  --hh-composer-shadow: 0 16px 36px -12px rgba(15, 23, 42, 0.12), 0 2px 8px -2px rgba(15, 23, 42, 0.05);
+  --hh-popover-shadow: 0 18px 44px -10px rgba(15, 23, 42, 0.14);
+}
+[data-theme="liquid"][data-glass-tint="snow"] .hh-sheet-surface::after,
+[data-theme="liquid"][data-glass-tint="snow"] .hh-composer-shell::after,
+[data-theme="liquid"][data-glass-tint="snow"] .hh-telemetry-pill::after,
+[data-theme="liquid"][data-glass-tint="snow"] .hh-popover-surface::after,
+[data-theme="liquid"][data-glass-tint="snow"] .hh-segmented::after,
+[data-theme="liquid"][data-glass-tint="snow"] .hh-btn-secondary::after {
+  background: linear-gradient(
+    135deg,
+    rgba(255, 255, 255, 0.95) 0%,
+    rgba(15, 23, 42, 0.1) 45%,
+    rgba(15, 23, 42, 0.07) 72%,
+    rgba(255, 255, 255, 0.85) 100%
+  );
+}
+[data-theme="liquid"][data-glass-tint="snow"] .hh-composer-shell {
+  background: linear-gradient(158deg, rgba(255, 255, 255, 0.86) 0%, rgba(250, 251, 253, 0.74) 100%);
+}
+[data-theme="liquid"][data-glass-tint="snow"] .hh-telemetry-pill {
+  background: linear-gradient(150deg, rgba(255, 255, 255, 0.86) 0%, rgba(248, 250, 252, 0.74) 100%);
+}
+
+[data-theme="frosted"][data-glass-tint="warm"],
+[data-theme="liquid"][data-glass-tint="warm"] {
+  --hh-shell-bg:
+    radial-gradient(ellipse 68% 58% at 14% 12%, rgba(253, 224, 189, 0.44), transparent 56%),
+    radial-gradient(ellipse 60% 54% at 86% 18%, rgba(248, 214, 214, 0.34), transparent 54%),
+    radial-gradient(ellipse 64% 52% at 52% 92%, rgba(251, 236, 206, 0.4), transparent 56%),
+    linear-gradient(145deg, #fbf6ee 0%, #f8f1eb 50%, #f5efe7 100%);
+  --hh-sheet-shadow: 0 10px 30px -14px rgba(120, 74, 34, 0.11);
+  --hh-composer-shadow: 0 16px 38px -12px rgba(120, 74, 34, 0.14), 0 2px 8px -2px rgba(120, 74, 34, 0.05);
+}
+
+[data-theme="frosted"][data-glass-tint="obsidian"],
+[data-theme="liquid"][data-glass-tint="obsidian"] {
+  color-scheme: dark;
+  --hh-shell: rgba(15, 19, 30, 0.42);
+  --hh-shell-bg:
+    radial-gradient(ellipse 66% 56% at 14% 12%, rgba(56, 130, 246, 0.28), transparent 54%),
+    radial-gradient(ellipse 58% 52% at 86% 14%, rgba(139, 92, 246, 0.24), transparent 54%),
+    radial-gradient(ellipse 64% 50% at 50% 94%, rgba(14, 165, 233, 0.22), transparent 54%),
+    linear-gradient(145deg, #0b101d 0%, #121426 50%, #091320 100%);
+  --hh-sheet: rgba(17, 21, 33, 0.68);
+  --hh-well: rgba(255, 255, 255, 0.06);
+  --hh-card: rgba(24, 30, 46, 0.68);
+  --hh-popover: rgba(22, 27, 42, 0.78);
+  --hh-muted: rgba(255, 255, 255, 0.07);
+  --hh-secondary: rgba(255, 255, 255, 0.1);
+  --hh-selected: rgba(255, 255, 255, 0.12);
+  --hh-user-bubble: rgba(255, 255, 255, 0.1);
+  --hh-fg: #f4f6fb;
+  --hh-fg-secondary: #d4dce9;
+  --hh-fg-muted: #93a1b8;
+  --hh-fg-subtle: #697791;
+  --hh-border: rgba(255, 255, 255, 0.14);
+  --hh-divider: rgba(255, 255, 255, 0.08);
+  --hh-border-strong: rgba(255, 255, 255, 0.2);
+  --hh-accent: #5b9bff;
+  --hh-accent-fg: #ffffff;
+  --hh-accent-soft: rgba(91, 155, 255, 0.18);
+  --hh-green: #4ade80;
+  --hh-green-bg: rgba(74, 222, 128, 0.15);
+  --hh-red: #f87171;
+  --hh-red-bg: rgba(248, 113, 113, 0.15);
+  --hh-amber: #fbbf24;
+  --hh-amber-bg: rgba(251, 191, 36, 0.15);
+  --hh-sheet-shadow: 0 16px 40px -14px rgba(0, 0, 0, 0.6), inset 0 1px 14px rgba(255, 255, 255, 0.05);
+  --hh-composer-shadow: 0 20px 46px -12px rgba(0, 0, 0, 0.68), inset 0 1px 14px rgba(255, 255, 255, 0.06);
+  --hh-popover-shadow: 0 22px 52px -12px rgba(0, 0, 0, 0.72);
+}
+[data-theme="liquid"][data-glass-tint="obsidian"] .hh-sheet-surface::after,
+[data-theme="liquid"][data-glass-tint="obsidian"] .hh-composer-shell::after,
+[data-theme="liquid"][data-glass-tint="obsidian"] .hh-telemetry-pill::after,
+[data-theme="liquid"][data-glass-tint="obsidian"] .hh-popover-surface::after,
+[data-theme="liquid"][data-glass-tint="obsidian"] .hh-segmented::after,
+[data-theme="liquid"][data-glass-tint="obsidian"] .hh-btn-secondary::after {
+  background: linear-gradient(
+    135deg,
+    rgba(255, 255, 255, 0.34) 0%,
+    rgba(255, 255, 255, 0.12) 42%,
+    rgba(255, 255, 255, 0.06) 72%,
+    rgba(147, 197, 253, 0.24) 100%
+  );
+}
+[data-theme="liquid"][data-glass-tint="obsidian"] .hh-composer-shell {
+  background: linear-gradient(158deg, rgba(28, 36, 56, 0.8) 0%, rgba(18, 24, 38, 0.72) 100%);
+}
+[data-theme="liquid"][data-glass-tint="obsidian"] .hh-composer-shell::before {
+  background:
+    radial-gradient(ellipse 88% 36% at 24% 0%, rgba(255, 255, 255, 0.12), transparent 62%),
+    linear-gradient(180deg, rgba(255, 255, 255, 0.06) 0%, transparent 32%);
+}
+[data-theme="liquid"][data-glass-tint="obsidian"] .hh-telemetry-pill,
+[data-theme="liquid"][data-glass-tint="obsidian"] .hh-popover-surface {
+  background: linear-gradient(158deg, rgba(26, 33, 52, 0.84) 0%, rgba(17, 22, 36, 0.78) 100%);
+}
+[data-theme="liquid"][data-glass-tint="obsidian"] .hh-segmented {
+  background: linear-gradient(155deg, rgba(255, 255, 255, 0.09), rgba(255, 255, 255, 0.04));
+}
+[data-theme="liquid"][data-glass-tint="obsidian"] .hh-segmented-item[data-active="true"] {
+  background: linear-gradient(160deg, rgba(255, 255, 255, 0.18), rgba(255, 255, 255, 0.1));
+}
+[data-theme="liquid"][data-glass-tint="obsidian"] .hh-btn-secondary {
+  background: linear-gradient(160deg, rgba(255, 255, 255, 0.12), rgba(255, 255, 255, 0.06));
+}
+[data-theme="frosted"][data-glass-tint="obsidian"] .hh-composer-shell {
+  background-color: rgba(20, 25, 39, 0.72);
+}
+[data-theme="frosted"][data-glass-tint="obsidian"] .hh-composer-inner {
+  background-color: rgba(24, 30, 46, 0.76);
 }
 [data-theme="liquid"] .hh-segmented {
   background: linear-gradient(155deg, rgba(255, 255, 255, 0.36), rgba(255, 255, 255, 0.18));
-  border: 1px solid rgba(255, 255, 255, 0.78);
-  box-shadow:
-    0 6px 18px -8px rgba(20, 62, 148, 0.18),
-    inset 0 1px 0 rgba(255, 255, 255, 0.92),
-    inset 0 -1px 1px rgba(147, 197, 253, 0.22);
+  box-shadow: 0 6px 18px -8px rgba(20, 62, 148, 0.16), inset 0 1px 10px rgba(255, 255, 255, 0.22);
   backdrop-filter: blur(12px) saturate(195%) brightness(1.05);
   -webkit-backdrop-filter: blur(12px) saturate(195%) brightness(1.05);
 }
 [data-theme="liquid"] .hh-segmented-item[data-active="true"] {
-  background: linear-gradient(160deg, rgba(255, 255, 255, 0.84), rgba(242, 248, 255, 0.62));
-  box-shadow:
-    0 2px 8px -2px rgba(20, 62, 148, 0.16),
-    inset 0 1px 0 rgba(255, 255, 255, 0.98),
-    inset 0 -1px 0 rgba(147, 197, 253, 0.26);
+  background: linear-gradient(160deg, rgba(255, 255, 255, 0.84), rgba(242, 248, 255, 0.64));
+  box-shadow: 0 2px 8px -2px rgba(20, 62, 148, 0.15);
 }
 [data-theme="liquid"] .hh-btn-secondary {
-  background: linear-gradient(160deg, rgba(255, 255, 255, 0.56), rgba(255, 255, 255, 0.28));
-  border: 1px solid rgba(255, 255, 255, 0.82);
-  box-shadow:
-    0 4px 12px -6px rgba(20, 62, 148, 0.16),
-    inset 0 1px 0 rgba(255, 255, 255, 0.94);
+  background: linear-gradient(160deg, rgba(255, 255, 255, 0.52), rgba(255, 255, 255, 0.26));
+  box-shadow: 0 4px 12px -6px rgba(20, 62, 148, 0.15), inset 0 1px 10px rgba(255, 255, 255, 0.22);
   backdrop-filter: blur(10px) saturate(185%);
   -webkit-backdrop-filter: blur(10px) saturate(185%);
 }
@@ -360,6 +501,12 @@ body,
 }
 [data-theme="frosted"] .hh-composer-inner {
   background-color: rgba(255, 255, 255, 0.58);
+}
+
+/* Antigravity-style seamless alpha fade at bottom of sidebar scroll list */
+.hh-sidebar-scroll {
+  mask-image: linear-gradient(to bottom, #000 0%, #000 calc(100% - 28px), transparent 100%);
+  -webkit-mask-image: linear-gradient(to bottom, #000 0%, #000 calc(100% - 28px), transparent 100%);
 }
 
 /* Soft bottom fade mask on scrolled chat stream in opaque themes only */

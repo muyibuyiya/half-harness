@@ -138,15 +138,18 @@ export function TaskPanel({
   id,
   panes,
   bind,
-  draft
+  draft,
+  alwaysShow = true
 }: {
   id: string;
   panes: PaneState[];
   bind: Bind;
   draft: (pane: string, text: string) => void;
+  alwaysShow?: boolean;
 }) {
   const w = useWorkspaceLabels();
   const [items, setItems] = useState<WorktreeInfo[]>([]);
+  const [hasInterruptions, setHasInterruptions] = useState(false);
   useEffect(() => {
     let current = true;
     void window.halfHarness
@@ -155,6 +158,12 @@ export function TaskPanel({
         if (current) setItems(res.items);
       })
       .catch((e) => warn(String(e)));
+    void window.halfHarness
+      .interruptions?.(id)
+      .then((list) => {
+        if (current) setHasInterruptions(Array.isArray(list) && list.length > 0);
+      })
+      .catch(() => undefined);
     return () => {
       current = false;
     };
@@ -205,6 +214,9 @@ export function TaskPanel({
   const failed = tasks.filter((x) => x.status === 'failed').length;
   const paused = tasks.filter((x) => x.status === 'paused').length;
   const review = tasks.filter((x) => x.status === 'reviewing').length;
+  if (!alwaysShow && tasks.length === 0 && items.length === 0 && !hasInterruptions && !open && !adding) {
+    return null;
+  }
   return (
     <section className="shrink-0 max-h-[45%] overflow-y-auto text-xs border-b border-[var(--hh-border)]">
       <Interruptions
@@ -305,7 +317,7 @@ export function TaskPanel({
                 placeholder={t.criteria}
                 maxLength={2000}
               />
-              <div className="flex flex-wrap gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <select
                   className={field + ' max-w-full'}
                   name="assignee"
@@ -323,8 +335,9 @@ export function TaskPanel({
                     </option>
                   ))}
                 </select>
-                <label>
-                  <input type="checkbox" name="report" /> {w.report}
+                <label className="inline-flex cursor-pointer select-none items-center gap-1.5 rounded-full px-2 py-1 text-[12px]" style={{ color: 'var(--hh-fg-secondary)' }}>
+                  <input type="checkbox" name="report" className="h-3.5 w-3.5 accent-[var(--hh-accent)]" />
+                  <span>{w.report}</span>
                 </label>
                 <select className={field} name="priority" aria-label={t.priority} defaultValue="normal">
                   {levels.map((v) => (

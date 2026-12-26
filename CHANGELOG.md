@@ -2,6 +2,20 @@
 
 [README](./README.md) · [路线图 / Roadmap](./ROADMAP.md) · [Downloads / 下载](https://github.com/muyibuyiya/half-harness/releases)
 
+## [1.2.3](https://github.com/muyibuyiya/half-harness/releases/tag/v1.2.3)
+
+- 液态玻璃与毛玻璃新增 4 套「玻璃底色与氛围」可选（极简纯白 / 晴空棱镜 / 暖雾米白 / 深邃冰墨）；全站圆角卡片与按钮改用单层 1px 连续对角渐变描边彻底消除双边与弧线发粗；平衡液态玻璃悬浮输入框雾化浓度，杜绝背后正文文字串行。
+- Added four Glass Backdrop / Tint presets (Pure White, Prism, Warm Mist, Dark Obsidian) for Frosted & Liquid Glass; replaced stacked inset rims with single-pixel continuous gradient rims to eliminate corner double-edges; tuned Liquid Glass floating composer readability over scrolled content.
+
+- 单窗普通对话默认隐藏顶部任务条（有任务、中断恢复、隔离工作区、开启编排器或进入多窗口协奏时自动呈现），并修复任务表单内「仅报告」复选框垂直对齐问题。
+- Hid the top task bar by default in plain single-pane chats (auto-shown for active tasks, interruptions, isolated worktrees, Orchestrator mode, or multi-window Ensemble) and aligned the report-only checkbox.
+
+- 点击「协奏」在单席会话下不再静默强塞 `@reviewer` 分屏，改为展示内置三选一启动页（扩展当前对话 / 新建空白协奏 / 从组合与模板启动），零副作用不污染原对话。
+- Added a non-destructive 3-choice Ensemble Launchpad when opening Ensemble from a single-pane chat (extend current chat, start fresh 2-seat Ensemble, or launch from presets/templates).
+
+- 左侧边栏去掉底部横线改为 AGY 风格透明渐隐，移除项目文件夹前的冗余折叠箭头使左侧图标垂直对齐；同步包含 Windows 安装器标准胶囊圆角修正。
+- Removed the sidebar footer divider in favor of an alpha fade mask, removed redundant project chevrons for crisp vertical icon alignment, and fixed WPF installer stadium pill corners.
+
 ## [1.2.2](https://github.com/muyibuyiya/half-harness/releases/tag/v1.2.2)
 
 - 聊天输入框重构为真正悬浮于对话流之上的独立圆角玻璃体（消息自然从输入框背后流过，底部用量统计收拢为独立悬浮小胶囊，彻底消除横贯底条与文字硬切边）。

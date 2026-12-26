@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { Columns2, Layers, Plus, Sparkles } from 'lucide-react';
 import { ChatPane } from './components/ChatPane';
 import { CommandPalette } from './components/CommandPalette';
 import { CreateProjectModal } from './components/CreateProjectModal';
@@ -392,6 +393,7 @@ export const App: React.FC = () => {
     if (!config) return;
     const root = document.documentElement;
     root.setAttribute('data-theme', config.theme);
+    root.setAttribute('data-glass-tint', config.glassTint || 'prism');
     root.setAttribute('data-contrast', config.highContrast ? 'high' : 'default');
     root.style.setProperty('--hh-font-size', `${config.fontSize || 14}px`);
     root.style.setProperty('--hh-font-weight', String(config.fontWeight || 400));
@@ -1637,15 +1639,21 @@ export const App: React.FC = () => {
   };
 
   const openEnsembleView = () => {
-    if (panes.length < 2) {
-      addSplitPane({
-        handle: 'reviewer',
-        approvalMode: 'read-only',
-        promptProfileId: 'code-review'
-      });
-    } else {
-      setCenterView('ensemble');
+    setCenterView('ensemble');
+    if (panes.length >= 2) {
+      setSidebarOpen(false);
     }
+  };
+
+  const startFreshEnsembleConversation = async () => {
+    if (!config) return;
+    await startNewConversation(activeConv ? activeConv.projectId : draftProjectId);
+    addSplitPane({
+      handle: 'reviewer',
+      approvalMode: 'read-only',
+      promptProfileId: 'code-review'
+    });
+    setCenterView('ensemble');
     setSidebarOpen(false);
   };
 
@@ -2128,7 +2136,7 @@ export const App: React.FC = () => {
           void window.halfHarness.getGitStatus().then(setGitStatus);
         }}
         onSelectCenterView={(id) => {
-          if (id === 'ensemble' && panes.length < 2) openEnsembleView();
+          if (id === 'ensemble') openEnsembleView();
           else setCenterView(id);
         }}
         onOpenCollabDrawer={() => {
@@ -2240,11 +2248,22 @@ export const App: React.FC = () => {
               centerView === 'ensemble' ? '' : 'hh-sheet-surface'
             }`}
           >
-            {activeConvId && panes.length > 0 && (centerView === 'chat' || centerView === 'ensemble') && (
-              <TaskPanel key={activeConvId} id={activeConvId} panes={panes} draft={(pane,text)=>{
-                if(panes.length>1)setCenterView('ensemble');
-                pushDraftToPane(pane,text);
-              }} bind={(id,workspaceId)=>handleUpdatePane(id,{workspaceId})} />
+            {activeConvId && panes.length > 0 && (centerView === 'chat' || (centerView === 'ensemble' && panes.length > 1)) && (
+              <TaskPanel
+                key={activeConvId}
+                id={activeConvId}
+                panes={panes}
+                alwaysShow={
+                  centerView === 'ensemble' ||
+                  panes.length > 1 ||
+                  panes.some((p) => p.role === 'orchestrator' || Boolean(p.workspaceId))
+                }
+                draft={(pane, text) => {
+                  if (panes.length > 1) setCenterView('ensemble');
+                  pushDraftToPane(pane, text);
+                }}
+                bind={(id, workspaceId) => handleUpdatePane(id, { workspaceId })}
+              />
             )}
             {config && store && centerView === 'chat' && panes[0] && (
               <ChatPane
@@ -2425,7 +2444,104 @@ export const App: React.FC = () => {
               )}
             </React.Suspense>
 
-            {config && store && centerView === 'ensemble' && (
+            {config && store && centerView === 'ensemble' && panes.length < 2 && (
+              <div className="hh-sheet-surface flex min-h-0 flex-1 flex-col items-center justify-center overflow-y-auto rounded-[14px] px-8 py-10">
+                <div className="w-full max-w-[740px] space-y-6">
+                  <div className="text-center">
+                    <div
+                      className="mx-auto mb-3.5 inline-flex h-12 w-12 items-center justify-center rounded-2xl"
+                      style={{ backgroundColor: 'var(--hh-accent-soft)', color: 'var(--hh-accent)' }}
+                    >
+                      <Columns2 className="h-6 w-6" />
+                    </div>
+                    <h2 className="text-[20px] font-semibold tracking-tight" style={{ color: 'var(--hh-fg)' }}>
+                      开启协奏工作区（Ensemble）
+                    </h2>
+                    <p className="mx-auto mt-1.5 max-w-[520px] text-[13px] leading-6" style={{ color: 'var(--hh-fg-muted)' }}>
+                      协奏支持 2–4 个独立模型席位同屏协作、共享白板、交叉审查与聚焦单窗切换。请选择启动方式（不会修改你当前的单窗对话，除非主动选择扩展）：
+                    </p>
+                  </div>
+
+                  <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        addSplitPane({
+                          handle: 'reviewer',
+                          approvalMode: 'read-only',
+                          promptProfileId: 'code-review'
+                        });
+                        setSidebarOpen(false);
+                      }}
+                      className="hh-sheet-surface group flex flex-col items-start rounded-2xl p-4 text-left transition hover:-translate-y-0.5"
+                    >
+                      <div
+                        className="mb-3 inline-flex h-9 w-9 items-center justify-center rounded-xl"
+                        style={{ backgroundColor: 'var(--hh-accent-soft)', color: 'var(--hh-accent)' }}
+                      >
+                        <Plus className="h-4 w-4" />
+                      </div>
+                      <div className="text-[13.5px] font-semibold" style={{ color: 'var(--hh-fg)' }}>
+                        扩展当前对话
+                      </div>
+                      <p className="mt-1 text-[12px] leading-5" style={{ color: 'var(--hh-fg-muted)' }}>
+                        保留当前聊天记录，立即在右侧添加一个只读审查席位进入分屏协作。
+                      </p>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={startFreshEnsembleConversation}
+                      className="hh-sheet-surface group flex flex-col items-start rounded-2xl p-4 text-left transition hover:-translate-y-0.5"
+                    >
+                      <div
+                        className="mb-3 inline-flex h-9 w-9 items-center justify-center rounded-xl"
+                        style={{ backgroundColor: 'var(--hh-green-bg)', color: 'var(--hh-green)' }}
+                      >
+                        <Sparkles className="h-4 w-4" />
+                      </div>
+                      <div className="text-[13.5px] font-semibold" style={{ color: 'var(--hh-fg)' }}>
+                        新建空白协奏
+                      </div>
+                      <p className="mt-1 text-[12px] leading-5" style={{ color: 'var(--hh-fg-muted)' }}>
+                        不影响现有单窗对话，直接开启一个干净的 2 席协奏会话。
+                      </p>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => openPresets(true)}
+                      className="hh-sheet-surface group flex flex-col items-start rounded-2xl p-4 text-left transition hover:-translate-y-0.5"
+                    >
+                      <div
+                        className="mb-3 inline-flex h-9 w-9 items-center justify-center rounded-xl"
+                        style={{ backgroundColor: 'var(--hh-amber-bg)', color: 'var(--hh-amber)' }}
+                      >
+                        <Layers className="h-4 w-4" />
+                      </div>
+                      <div className="text-[13.5px] font-semibold" style={{ color: 'var(--hh-fg)' }}>
+                        从组合与模板启动
+                      </div>
+                      <p className="mt-1 text-[12px] leading-5" style={{ color: 'var(--hh-fg-muted)' }}>
+                        一键选用双模型对比、开发与审查、总控小队模板或导入 JSON 组合。
+                      </p>
+                    </button>
+                  </div>
+
+                  <div className="flex justify-center">
+                    <button
+                      type="button"
+                      onClick={() => setCenterView('chat')}
+                      className="hh-btn-secondary px-4 py-1.5 text-[12px]"
+                    >
+                      返回当前对话
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {config && store && centerView === 'ensemble' && panes.length >= 2 && (
               <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
                 <EnsembleHeaderBar
                   onPresets={()=>openPresets(true)}

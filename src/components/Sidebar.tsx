@@ -471,7 +471,7 @@ export const Sidebar: React.FC<{
       </div>
 
       {/* Projects & Conversations Tree + Filter/Group/Sort/Archive Popover */}
-      <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-2.5 py-2">
+      <div className="hh-sidebar-scroll min-h-0 flex-1 space-y-4 overflow-y-auto px-2.5 pb-7 pt-2">
         <div>
           <div className="relative mb-1.5 flex items-center justify-between px-2">
             <span className="text-[11.5px] font-medium" style={{ color: 'var(--hh-fg-muted)' }}>
@@ -670,17 +670,12 @@ export const Sidebar: React.FC<{
                             type="button"
                             onClick={() => toggleProject(proj.id)}
                             title={proj.path}
-                            className="flex min-w-0 flex-1 items-center gap-1.5 text-left"
+                            className="flex min-w-0 flex-1 items-center gap-2 text-left"
                           >
                             {isCollapsed ? (
-                              <ChevronRight className="h-3 w-3 shrink-0" style={{ color: 'var(--hh-fg-subtle)' }} />
+                              <Folder className="h-4 w-4 shrink-0" style={{ color: 'var(--hh-fg-muted)' }} />
                             ) : (
-                              <ChevronDown className="h-3 w-3 shrink-0" style={{ color: 'var(--hh-fg-subtle)' }} />
-                            )}
-                            {isCollapsed ? (
-                              <Folder className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--hh-fg-muted)' }} />
-                            ) : (
-                              <FolderOpen className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--hh-fg-muted)' }} />
+                              <FolderOpen className="h-4 w-4 shrink-0" style={{ color: 'var(--hh-fg-muted)' }} />
                             )}
                             <span className="truncate">{proj.name}</span>
                           </button>
@@ -706,7 +701,7 @@ export const Sidebar: React.FC<{
                         </div>
 
                         {!isCollapsed && (
-                          <div className="mt-0.5 space-y-0.5 pl-3.5">
+                          <div className="mt-0.5 space-y-0.5 pl-2">
                             {visibleConvs.map(renderConvRow)}
                             {hiddenCount > 0 && (
                               <button
@@ -731,8 +726,7 @@ export const Sidebar: React.FC<{
               {unassociatedConvs.length > 0 && (
                 <div className="mt-4">
                   <div className="mb-1 flex items-center justify-between px-2">
-                    <span className="flex items-center gap-1 text-[11.5px] font-medium" style={{ color: 'var(--hh-fg-muted)' }}>
-                      <MessageSquare className="h-3 w-3" />
+                    <span className="text-[11.5px] font-medium" style={{ color: 'var(--hh-fg-muted)' }}>
                       {t('side.unassociated')}
                     </span>
                     <button
@@ -786,11 +780,8 @@ export const Sidebar: React.FC<{
         </div>
       </div>
 
-      {/* Sidebar Footer */}
-      <div
-        className="flex items-center justify-between gap-1.5 px-3 py-2.5"
-        style={{ borderTop: '1px solid var(--hh-divider)' }}
-      >
+      {/* Sidebar Footer (borderless — list above fades cleanly via alpha mask) */}
+      <div className="flex items-center justify-between gap-1.5 px-3 py-2.5">
         <div className="flex min-w-0 items-center gap-1.5">
           <button
             type="button"

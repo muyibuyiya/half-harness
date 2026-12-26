@@ -1115,6 +1115,88 @@ export const SettingsModal: React.FC<{
                     })}
                   </div>
 
+                  {/* Glass Backdrop / Tint selector when Frosted or Liquid Glass is active */}
+                  {(config.theme === 'frosted' || config.theme === 'liquid') && (
+                    <div
+                      className="rounded-2xl p-3.5"
+                      style={{ backgroundColor: 'var(--hh-well)', border: '1px solid var(--hh-border)' }}
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                          <div className="text-[13px] font-medium" style={{ color: 'var(--hh-fg)' }}>
+                            玻璃底色与氛围
+                          </div>
+                          <div className="mt-0.5 text-[11.5px]" style={{ color: 'var(--hh-fg-muted)' }}>
+                            自定义毛玻璃 / 液态玻璃的底层背景色调，支持极简纯白或深色冰墨
+                          </div>
+                        </div>
+                      </div>
+                      <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
+                        {(
+                          [
+                            {
+                              id: 'snow',
+                              name: '极简纯白',
+                              desc: '素白银灰，零彩噪',
+                              swatch: 'linear-gradient(145deg, #ffffff 0%, #f1f4f8 55%, #eef2f7 100%)'
+                            },
+                            {
+                              id: 'prism',
+                              name: '晴空棱镜',
+                              desc: '冰蓝淡紫空气感',
+                              swatch: 'linear-gradient(145deg, #b8d8ff 0%, #dcd0ff 50%, #baefff 100%)'
+                            },
+                            {
+                              id: 'warm',
+                              name: '暖雾米白',
+                              desc: '象牙米白淡暖光',
+                              swatch: 'linear-gradient(145deg, #fbf5ea 0%, #f7ece4 55%, #f5efe6 100%)'
+                            },
+                            {
+                              id: 'obsidian',
+                              name: '深邃冰墨',
+                              desc: '暗黑透光玻璃',
+                              swatch: 'linear-gradient(145deg, #0f172a 0%, #1c2038 52%, #0c1f2e 100%)'
+                            }
+                          ] as const
+                        ).map((opt) => {
+                          const currentTint = config.glassTint || 'prism';
+                          const selected = currentTint === opt.id;
+                          return (
+                            <button
+                              key={opt.id}
+                              type="button"
+                              onClick={() => onUpdateConfig({ glassTint: opt.id })}
+                              className="flex items-center gap-2.5 rounded-xl px-2.5 py-2 text-left transition"
+                              style={{
+                                backgroundColor: selected ? 'var(--hh-card)' : 'transparent',
+                                border: selected
+                                  ? '1.5px solid var(--hh-accent)'
+                                  : '1px solid var(--hh-border)'
+                              }}
+                            >
+                              <span
+                                className="h-6 w-6 shrink-0 rounded-full shadow-sm"
+                                style={{
+                                  background: opt.swatch,
+                                  border: '1px solid rgba(128, 138, 155, 0.28)'
+                                }}
+                              />
+                              <div className="min-w-0">
+                                <div className="truncate text-[12px] font-semibold" style={{ color: 'var(--hh-fg)' }}>
+                                  {opt.name}
+                                </div>
+                                <div className="truncate text-[10.5px]" style={{ color: 'var(--hh-fg-muted)' }}>
+                                  {opt.desc}
+                                </div>
+                              </div>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+
                   {/* HyperOS-style MiSans VF Typography & Dual Size/Weight Sliders */}
                   <div className="space-y-2">
                     <div className="text-[13px] font-medium" style={{ color: 'var(--hh-fg)' }}>
