@@ -170,11 +170,13 @@ export interface UpdateCheckResult {
 }
 
 export interface UpdateProgressEvent {
-  stage: 'downloading' | 'verifying' | 'ready' | 'error' | 'canceled';
+  stage: 'idle' | 'downloading' | 'verifying' | 'ready' | 'error' | 'canceled';
   downloadedBytes: number;
   totalBytes: number;
   percent: number;
   speedBytesPerSec?: number;
+  version?: string;
+  assetName?: string;
   filePath?: string;
   sha256?: string;
   error?: string;

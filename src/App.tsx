@@ -275,27 +275,33 @@ export const App: React.FC = () => {
     void window.halfHarness
       .getUpdateState()
       .then((st) => {
-        if (st.result?.status === 'available') setUpdateCheckResult(st.result);
-        if (st.progress) setUpdateProgress(st.progress);
+        if (st.result) setUpdateCheckResult(st.result);
+        if (st.progress && st.progress.stage !== 'idle') setUpdateProgress(st.progress);
       })
       .catch(() => undefined);
     return window.halfHarness.onUpdateProgress((ev) => {
-      setUpdateProgress(ev);
+      setUpdateProgress(ev.stage === 'idle' ? null : ev);
     });
   }, []);
 
+  const configLoaded = Boolean(config);
+  const autoCheckEnabled = config?.autoCheckUpdates !== false;
+
   useEffect(() => {
-    if (!config || config.autoCheckUpdates === false) return;
+    if (!configLoaded || !autoCheckEnabled) return;
     const timer = window.setTimeout(() => {
       void window.halfHarness
         .checkForUpdates()
         .then((res) => {
-          if (res.status === 'available') setUpdateCheckResult(res);
+          if (res.status === 'available' || res.status === 'up-to-date') {
+            setUpdateCheckResult(res);
+            if (res.status === 'up-to-date') setUpdateProgress(null);
+          }
         })
         .catch(() => undefined);
     }, 8000);
     return () => window.clearTimeout(timer);
-  }, [config?.autoCheckUpdates]);
+  }, [configLoaded, autoCheckEnabled]);
 
   const handleInspectTrace = (paneId: string, messageId: string, toolCallId?: string) => {
     setTrajectoryFocus({ paneId, messageId, toolCallId, nonce: Date.now() });
@@ -1589,6 +1595,18 @@ export const App: React.FC = () => {
     const target = panesRef.current.find((p) => p.id === paneId);
     if (!target || !config) return;
 
+    // Guarantee both draft slot and any one-shot external draft for this pane are cleared on send
+    const sentDraftKey = getDraftKey(activeConvIdRef.current, target);
+    setComposerDrafts((prev) =>
+      prev[sentDraftKey] ? { ...prev, [sentDraftKey]: EMPTY_COMPOSER_DRAFT } : prev
+    );
+    setPaneDrafts((prev) => {
+      if (!(paneId in prev)) return prev;
+      const next = { ...prev };
+      delete next[paneId];
+      return next;
+    });
+
     if (raw.startsWith('/')) {
       const [cmd, ...restParts] = raw.trim().split(/\s+/);
       const arg = restParts[0];
@@ -2419,7 +2437,12 @@ export const App: React.FC = () => {
           }}
           onReopenOnboarding={() => setManualOnboardingOpen(true)}
           initialUpdateCheck={updateCheckResult}
-          onUpdateFound={(res) => setUpdateCheckResult(res)}
+          onUpdateFound={(res) => {
+            if (res.status === 'available' || res.status === 'up-to-date') {
+              setUpdateCheckResult(res);
+              if (res.status === 'up-to-date') setUpdateProgress(null);
+            }
+          }}
           onClose={() => setSettingsModal((s) => ({ ...s, open: false }))}
         />
         </ErrorBoundary>

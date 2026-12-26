@@ -8,7 +8,8 @@
     <strong>日本語</strong>
   </p>
   <p>
-    <a href="https://github.com/muyibuyiya/half-harness/releases/latest">v1.0.0 インストーラーをダウンロード</a> ·
+    <a href="https://halfharness.cn">公式サイト</a> ·
+    <a href="https://halfharness.cn/download/latest">最新インストーラーをダウンロード</a> ·
     <a href="./LICENSE">Apache-2.0 ライセンス</a>
   </p>
 </div>
@@ -56,7 +57,7 @@
 ## クイックスタート
 
 ### 方法 1：Windows インストーラーをダウンロード（推奨）
-[Releases](https://github.com/muyibuyiya/half-harness/releases/latest) から **`Half-Harness-1.0.0-Setup.exe`** をダウンロードして実行してください。
+[halfharness.cn/download/latest](https://halfharness.cn/download/latest) または [Releases](https://github.com/muyibuyiya/half-harness/releases/latest) から最新の **`Half-Harness-<version>-Setup.exe`** をダウンロードして実行してください。
 
 ### 方法 2：ソースからビルド・起動
 ```powershell

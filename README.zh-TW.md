@@ -8,7 +8,8 @@
     <a href="./README.ja-JP.md">日本語</a>
   </p>
   <p>
-    <a href="https://github.com/muyibuyiya/half-harness/releases/latest">下載 v1.0.0 安裝包</a> ·
+    <a href="https://halfharness.cn">官方網站</a> ·
+    <a href="https://halfharness.cn/download/latest">下載最新版安裝包</a> ·
     <a href="./LICENSE">Apache-2.0 授權條款</a>
   </p>
 </div>
@@ -56,7 +57,7 @@
 ## 快速開始
 
 ### 方式一：下載 Windows 安裝包（推薦）
-至 [Releases](https://github.com/muyibuyiya/half-harness/releases/latest) 下載 **`Half-Harness-1.0.0-Setup.exe`** 並直接執行安裝。
+直接點擊 [halfharness.cn/download/latest](https://halfharness.cn/download/latest) 或至 [Releases](https://github.com/muyibuyiya/half-harness/releases/latest) 下載最新版 **`Half-Harness-<version>-Setup.exe`** 並直接執行安裝。
 
 ### 方式二：從原始碼建置與開發
 ```powershell

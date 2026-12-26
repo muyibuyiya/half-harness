@@ -4,14 +4,18 @@ import {
   createWriteStream,
   existsSync,
   mkdirSync,
+  readFileSync,
   rmSync,
-  statSync
+  statSync,
+  writeFileSync
 } from 'node:fs';
 import path from 'node:path';
 import { rcedit } from 'rcedit';
 
 const ROOT = process.cwd();
-const DISPLAY_VERSION = '1.1.3';
+const PKG = JSON.parse(readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
+const DISPLAY_VERSION = String(PKG.version);
+const PE_VERSION = `${DISPLAY_VERSION.split('-')[0]}.0`;
 const RELEASE_DIR = path.join(ROOT, 'release', `Half-Harness-${DISPLAY_VERSION}`);
 const OUT_SETUP_EXE = path.join(ROOT, 'release', `Half-Harness-${DISPLAY_VERSION}-Setup.exe`);
 const BUILD_TMP = path.join(ROOT, 'release', '.installer-build');
@@ -38,6 +42,12 @@ rmSync(OUT_SETUP_EXE, { force: true });
 
 console.log('1/4 Compiling Per-Monitor DPI v2 WPF Vector Setup stub...');
 const srcFile = path.join(ROOT, 'installer', 'HalfHarnessSetup', 'Program.cs');
+const genVersionFile = path.join(BUILD_TMP, 'AppVersion.g.cs');
+writeFileSync(
+  genVersionFile,
+  `namespace HalfHarnessSetup { internal static class GeneratedVersion { public const string Value = "${DISPLAY_VERSION}"; } }\n`,
+  'utf8'
+);
 const manifestFile = path.join(ROOT, 'installer', 'HalfHarnessSetup', 'app.manifest');
 const iconFile = path.join(ROOT, 'assets', 'icon.ico');
 
@@ -57,7 +67,8 @@ const cscArgs = [
   `/r:${path.join(fxDir, 'System.IO.Compression.dll')}`,
   `/r:${path.join(fxDir, 'System.IO.Compression.FileSystem.dll')}`,
   `/r:${path.join(fxDir, 'Microsoft.CSharp.dll')}`,
-  srcFile
+  srcFile,
+  genVersionFile
 ];
 
 execFileSync(cscExe, cscArgs, { stdio: 'inherit', windowsHide: true });
@@ -72,8 +83,8 @@ await rcedit(STUB_EXE, {
     OriginalFilename: `Half-Harness-${DISPLAY_VERSION}-Setup.exe`,
     InternalName: 'HalfHarnessSetup'
   },
-  'file-version': '1.1.3.0',
-  'product-version': '1.1.3.0'
+  'file-version': PE_VERSION,
+  'product-version': PE_VERSION
 });
 
 console.log(`3/4 Compressing Half-Harness-${DISPLAY_VERSION} payload into ZIP...`);

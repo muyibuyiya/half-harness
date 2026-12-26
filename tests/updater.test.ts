@@ -2,10 +2,14 @@ import crypto from 'node:crypto';
 import { mkdirSync, unlinkSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AppUpdater, compareSemver, extractSha256FromNotes } from '../electron/core/updater';
 
 describe('AppUpdater utilities', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
   it('compares semantic versions including v-prefix and prereleases accurately', () => {
     expect(compareSemver('1.1.0', '1.0.0')).toBeGreaterThan(0);
     expect(compareSemver('v1.2.0', '1.1.9')).toBeGreaterThan(0);
@@ -44,9 +48,84 @@ describe('AppUpdater utilities', () => {
       expect(events).toEqual(['ready']);
       expect(updater.getState().progress?.stage).toBe('ready');
       expect(updater.getState().progress?.filePath).toBe(cachedPath);
+      expect(updater.getState().progress?.assetName).toBe(assetName);
     } finally {
       try {
         unlinkSync(cachedPath);
+      } catch {
+        // ignore cleanup
+      }
+    }
+  });
+
+  it('clears stale ready state from 1.1.4 when a newer 1.1.5 release is discovered', async () => {
+    const stamp = Date.now();
+    const asset114 = `Half-Harness-1.1.4-${stamp}-Setup.exe`;
+    const asset115 = `Half-Harness-1.1.5-${stamp}-Setup.exe`;
+    const cacheDir = path.join(os.tmpdir(), 'HalfHarnessUpdates');
+    mkdirSync(cacheDir, { recursive: true });
+    const cached114 = path.join(cacheDir, asset114);
+    const payload114 = Buffer.from('mock-1.1.4-installer');
+    const sha114 = crypto.createHash('sha256').update(payload114).digest('hex');
+    const sha115 = 'b'.repeat(64);
+    writeFileSync(cached114, payload114);
+
+    try {
+      const stages: string[] = [];
+      const updater = new AppUpdater('1.1.3', (ev) => stages.push(ev.stage));
+
+      // Step 1: Discover 1.1.4 (already cached on disk -> becomes ready)
+      vi.stubGlobal(
+        'fetch',
+        vi.fn().mockResolvedValueOnce({
+          ok: true,
+          json: async () => ({
+            tag_name: 'v1.1.4',
+            body: `SHA-256: \`${sha114}\``,
+            assets: [
+              {
+                name: asset114,
+                size: payload114.byteLength,
+                browser_download_url: `https://github.com/muyibuyiya/half-harness/releases/download/v1.1.4/${asset114}`
+              }
+            ]
+          })
+        })
+      );
+
+      const first = await updater.checkForUpdates();
+      expect(first.status).toBe('available');
+      expect(first.latestVersion).toBe('1.1.4');
+      expect(updater.getState().progress?.stage).toBe('ready');
+      expect(updater.getState().progress?.assetName).toBe(asset114);
+
+      // Step 2: 1.1.5 is published -> re-checking MUST clear stale 1.1.4 ready state
+      vi.stubGlobal(
+        'fetch',
+        vi.fn().mockResolvedValueOnce({
+          ok: true,
+          json: async () => ({
+            tag_name: 'v1.1.5',
+            body: `SHA-256: \`${sha115}\``,
+            assets: [
+              {
+                name: asset115,
+                size: 123456,
+                browser_download_url: `https://github.com/muyibuyiya/half-harness/releases/download/v1.1.5/${asset115}`
+              }
+            ]
+          })
+        })
+      );
+
+      const second = await updater.checkForUpdates();
+      expect(second.status).toBe('available');
+      expect(second.latestVersion).toBe('1.1.5');
+      expect(updater.getState().progress).toBeNull();
+      expect(stages).toEqual(['ready', 'idle']);
+    } finally {
+      try {
+        unlinkSync(cached114);
       } catch {
         // ignore cleanup
       }

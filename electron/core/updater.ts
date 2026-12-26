@@ -79,7 +79,7 @@ export class AppUpdater {
   ) {}
 
   private emitProgress(ev: UpdateProgressEvent): void {
-    this.lastProgress = ev;
+    this.lastProgress = ev.stage === 'idle' ? null : ev;
     this.onProgress(ev);
   }
 
@@ -119,13 +119,20 @@ export class AppUpdater {
   }
 
   getState(): { result: UpdateCheckResult | null; progress: UpdateProgressEvent | null } {
-    // If we previously reported ready, ensure the file still exists on disk
-    if (
-      this.lastProgress?.stage === 'ready' &&
-      this.lastProgress.filePath &&
-      !existsSync(this.lastProgress.filePath)
-    ) {
-      this.lastProgress = null;
+    // If we previously reported ready, ensure the file still exists AND still matches the latest checked release
+    if (this.lastProgress?.stage === 'ready') {
+      const missingOnDisk = Boolean(
+        this.lastProgress.filePath && !existsSync(this.lastProgress.filePath)
+      );
+      const staleUpToDate = this.lastCheckResult?.status === 'up-to-date';
+      const staleAssetMismatch = Boolean(
+        this.lastCheckResult?.status === 'available' &&
+          this.lastCheckResult.assetName &&
+          this.lastProgress.assetName !== this.lastCheckResult.assetName
+      );
+      if (missingOnDisk || staleUpToDate || staleAssetMismatch) {
+        this.lastProgress = null;
+      }
     }
     return {
       result: this.lastCheckResult,
@@ -181,21 +188,42 @@ export class AppUpdater {
       };
       this.lastCheckResult = result;
 
-      // If not actively downloading, restore ready state automatically when cached installer is valid on disk
-      if (isNewer && !this.downloadAbort && setupAsset?.name) {
-        const cached = await this.verifyCachedInstaller({
-          assetName: setupAsset.name,
-          expectedSha256,
-          expectedSize: setupAsset.size
-        });
-        if (cached) {
+      // If not actively downloading, reconcile lastProgress against the freshly checked release
+      if (!this.downloadAbort) {
+        if (isNewer && setupAsset?.name) {
+          const cached = await this.verifyCachedInstaller({
+            assetName: setupAsset.name,
+            expectedSha256,
+            expectedSize: setupAsset.size
+          });
+          if (cached) {
+            this.emitProgress({
+              stage: 'ready',
+              downloadedBytes: cached.size,
+              totalBytes: cached.size,
+              percent: 100,
+              version: latestRaw,
+              assetName: setupAsset.name,
+              filePath: cached.filePath,
+              sha256: cached.sha256
+            });
+          } else if (this.lastProgress && this.lastProgress.assetName !== setupAsset.name) {
+            // Clear stale ready/error progress from an older version (e.g. 1.1.4 when 1.1.5 is now latest)
+            this.emitProgress({
+              stage: 'idle',
+              downloadedBytes: 0,
+              totalBytes: 0,
+              percent: 0,
+              version: latestRaw,
+              assetName: setupAsset.name
+            });
+          }
+        } else if (!isNewer && this.lastProgress) {
           this.emitProgress({
-            stage: 'ready',
-            downloadedBytes: cached.size,
-            totalBytes: cached.size,
-            percent: 100,
-            filePath: cached.filePath,
-            sha256: cached.sha256
+            stage: 'idle',
+            downloadedBytes: 0,
+            totalBytes: 0,
+            percent: 0
           });
         }
       }
@@ -233,6 +261,11 @@ export class AppUpdater {
       return { ok: true };
     }
 
+    const resolvedVersion =
+      this.lastCheckResult?.assetName === opts.assetName
+        ? this.lastCheckResult.latestVersion
+        : undefined;
+
     // Instant cache hit: if a valid SHA-256 verified file already exists on disk, reuse it immediately!
     const cached = await this.verifyCachedInstaller({
       assetName: opts.assetName,
@@ -248,6 +281,8 @@ export class AppUpdater {
         downloadedBytes: cached.size,
         totalBytes: cached.size,
         percent: 100,
+        version: resolvedVersion,
+        assetName: opts.assetName,
         filePath: cached.filePath,
         sha256: cached.sha256
       });
@@ -269,7 +304,9 @@ export class AppUpdater {
           this.lastCheckResult?.assetName === opts.assetName
             ? (this.lastCheckResult.assetSize ?? 0)
             : 0,
-        percent: 0
+        percent: 0,
+        version: resolvedVersion,
+        assetName: opts.assetName
       });
       const res = await fetch(opts.downloadUrl, {
         signal: controller.signal,
@@ -280,7 +317,15 @@ export class AppUpdater {
       });
       if (!res.ok || !res.body) {
         const error = `下载安装包失败 (HTTP ${res.status})`;
-        this.emitProgress({ stage: 'error', downloadedBytes: 0, totalBytes: 0, percent: 0, error });
+        this.emitProgress({
+          stage: 'error',
+          downloadedBytes: 0,
+          totalBytes: 0,
+          percent: 0,
+          version: resolvedVersion,
+          assetName: opts.assetName,
+          error
+        });
         return { ok: false, error };
       }
 
@@ -301,8 +346,16 @@ export class AppUpdater {
           hash.update(value);
           await new Promise<void>((resolve, reject) => {
             if (!writer.write(value)) {
-              writer.once('drain', resolve);
-              writer.once('error', reject);
+              const onDrain = () => {
+                writer.removeListener('error', onErr);
+                resolve();
+              };
+              const onErr = (e: Error) => {
+                writer.removeListener('drain', onDrain);
+                reject(e);
+              };
+              writer.once('drain', onDrain);
+              writer.once('error', onErr);
             } else {
               resolve();
             }
@@ -319,13 +372,23 @@ export class AppUpdater {
               downloadedBytes,
               totalBytes,
               percent,
-              speedBytesPerSec: Math.round(downloadedBytes / elapsedSec)
+              speedBytesPerSec: Math.round(downloadedBytes / elapsedSec),
+              version: resolvedVersion,
+              assetName: opts.assetName
             });
           }
         }
         await new Promise<void>((resolve, reject) => {
-          writer.on('finish', resolve);
-          writer.on('error', reject);
+          const onFinish = () => {
+            writer.removeListener('error', onErr);
+            resolve();
+          };
+          const onErr = (e: Error) => {
+            writer.removeListener('finish', onFinish);
+            reject(e);
+          };
+          writer.once('finish', onFinish);
+          writer.once('error', onErr);
           writer.end();
         });
       } catch (streamErr) {
@@ -342,7 +405,9 @@ export class AppUpdater {
         stage: 'verifying',
         downloadedBytes,
         totalBytes: totalBytes || downloadedBytes,
-        percent: 99
+        percent: 99,
+        version: resolvedVersion,
+        assetName: opts.assetName
       });
 
       const actualSha256 = hash.digest('hex').toLowerCase();
@@ -353,7 +418,15 @@ export class AppUpdater {
           // ignore
         }
         const error = `SHA-256 校验不匹配，已删除损坏文件（预期 ${opts.expectedSha256.slice(0, 12)}…，实际 ${actualSha256.slice(0, 12)}…）`;
-        this.emitProgress({ stage: 'error', downloadedBytes, totalBytes, percent: 0, error });
+        this.emitProgress({
+          stage: 'error',
+          downloadedBytes,
+          totalBytes,
+          percent: 0,
+          version: resolvedVersion,
+          assetName: opts.assetName,
+          error
+        });
         return { ok: false, error };
       }
 
@@ -362,17 +435,34 @@ export class AppUpdater {
         downloadedBytes,
         totalBytes: totalBytes || downloadedBytes,
         percent: 100,
+        version: resolvedVersion,
+        assetName: opts.assetName,
         filePath: targetFile,
         sha256: actualSha256
       });
       return { ok: true, filePath: targetFile, sha256: actualSha256 };
     } catch (err) {
       if (controller.signal.aborted) {
-        this.emitProgress({ stage: 'canceled', downloadedBytes: 0, totalBytes: 0, percent: 0 });
+        this.emitProgress({
+          stage: 'canceled',
+          downloadedBytes: 0,
+          totalBytes: 0,
+          percent: 0,
+          version: resolvedVersion,
+          assetName: opts.assetName
+        });
         return { ok: false, error: '已取消下载' };
       }
       const error = err instanceof Error ? err.message : String(err);
-      this.emitProgress({ stage: 'error', downloadedBytes: 0, totalBytes: 0, percent: 0, error });
+      this.emitProgress({
+        stage: 'error',
+        downloadedBytes: 0,
+        totalBytes: 0,
+        percent: 0,
+        version: resolvedVersion,
+        assetName: opts.assetName,
+        error
+      });
       return { ok: false, error };
     } finally {
       if (this.downloadAbort === controller) {

@@ -42,6 +42,7 @@ import type {
   StepDetailLevel,
   ThemeMode
 } from '../types';
+import { APP_VERSION } from '../../shared/version';
 import { useI18n } from '../i18n';
 import { protocolShortLabel } from '../utils/reasoning';
 import { playNotificationChime } from '../utils/sound';
@@ -601,7 +602,7 @@ export const SettingsModal: React.FC<{
               style={{ borderTop: '1px solid var(--hh-divider)', color: 'var(--hh-fg-subtle)' }}
             >
               <span>Half Harness</span>
-              <span className="hh-code-font">1.1.3</span>
+              <span className="hh-code-font">{APP_VERSION}</span>
             </div>
           </aside>
 

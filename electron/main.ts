@@ -58,6 +58,7 @@ import {
 } from './core/tools';
 import { AppUpdater } from './core/updater';
 import { UsageStore } from './core/usageStore';
+import { APP_VERSION } from '../shared/version';
 import { registerRuntimeIpc } from './ipc/registerRuntimeIpc';
 import type {
   ApiEndpointConfig,
@@ -217,6 +218,7 @@ function defaultConfig(): HarnessConfig {
     defaultProjectsDir: path.join(os.homedir(), 'HalfHarnessProjects'),
     defaultScratchDir: path.join(os.homedir(), '.halfharness', 'scratch'),
     onboardingCompleted: false,
+    autoCheckUpdates: true,
     activePromptProfileId: 'engineering',
     promptProfiles: structuredClone(DEFAULT_PROMPT_PROFILES),
     endpoints: [],
@@ -594,7 +596,7 @@ function createWindow(): void {
     minWidth: 960,
     minHeight: 620,
     backgroundColor: c.bg,
-    title: 'Half Harness 1.0.0',
+    title: 'Half Harness',
     icon: iconPath,
     frame: false,
     thickFrame: true,
@@ -1009,7 +1011,7 @@ ipcMain.handle('shell:openPath', async (_event, targetPath: string) => {
 });
 
 // --- Built-in In-App Auto-Updater IPC ---
-const appUpdater = new AppUpdater(app.getVersion() || '1.1.3', (ev) => {
+const appUpdater = new AppUpdater(app.getVersion() || APP_VERSION, (ev) => {
   if (mainWindow && !mainWindow.isDestroyed()) {
     mainWindow.webContents.send('update:progress', ev);
   }
@@ -1202,7 +1204,7 @@ ipcMain.handle('diagnostics:export', async () => {
   const storeData = workspaceStore.getData();
   const activeConv = storeData.conversations.find((c) => c.id === storeData.activeConversationId) ?? null;
   const bundle = buildSanitizedDiagnosticBundle({
-    appVersion: '1.0.0',
+    appVersion: app.getVersion() || APP_VERSION,
     config: currentConfig,
     plugins: pluginManager.listInstalled(),
     mcpStatus: mcpManager.getStatus(),

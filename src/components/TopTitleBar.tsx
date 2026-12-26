@@ -15,6 +15,7 @@ import {
   Square,
   X
 } from 'lucide-react';
+import { APP_VERSION } from '../../shared/version';
 import { useI18n } from '../i18n';
 import { BrandLogo } from './BrandLogo';
 
@@ -110,7 +111,7 @@ export const TopTitleBar: React.FC<{
       <div className="flex min-w-0 flex-1 items-center">
         {/* Fixed 248px Brand + Nav block — constant spacing whether sidebar is open or collapsed */}
         <div className="flex w-[248px] shrink-0 items-center justify-between pl-3 pr-2">
-          <div className="flex items-center gap-2" title="Half Harness v1.1.3">
+          <div className="flex items-center gap-2" title={`Half Harness v${APP_VERSION}`}>
             <BrandLogo size={18} className="shrink-0" />
             <span className="text-[13px] font-semibold tracking-tight" style={{ color: 'var(--hh-fg)' }}>
               Half Harness

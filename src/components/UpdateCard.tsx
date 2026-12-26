@@ -9,6 +9,7 @@ import {
   ShieldCheck,
   X
 } from 'lucide-react';
+import { APP_VERSION } from '../../shared/version';
 import type { UpdateCheckResult, UpdateProgressEvent } from '../types';
 import { MarkdownRenderer } from './MarkdownRenderer';
 
@@ -58,6 +59,10 @@ export const UpdateCard: React.FC<{
 
   useEffect(() => {
     return window.halfHarness.onUpdateProgress((ev) => {
+      if (ev.stage === 'idle') {
+        setProgress(null);
+        return;
+      }
       setProgress(ev);
       if (ev.stage === 'error' && ev.error) {
         setStatusNote(ev.error);
@@ -73,8 +78,18 @@ export const UpdateCard: React.FC<{
     try {
       const res = await window.halfHarness.checkForUpdates();
       setResult(res);
-      if (res.status === 'available') {
+      if (res.status === 'available' || res.status === 'up-to-date') {
         onUpdateFound?.(res);
+      }
+      if (res.status === 'up-to-date') {
+        setProgress(null);
+      } else if (res.status === 'available') {
+        const latestState = await window.halfHarness.getUpdateState().catch(() => null);
+        setProgress(
+          latestState?.progress && latestState.progress.stage !== 'idle'
+            ? latestState.progress
+            : null
+        );
       } else if (res.status === 'error' && res.error) {
         setStatusNote(res.error);
       }
@@ -108,7 +123,10 @@ export const UpdateCard: React.FC<{
   };
 
   const isDownloading = progress?.stage === 'downloading' || progress?.stage === 'verifying';
-  const isReady = progress?.stage === 'ready' && Boolean(progress.filePath);
+  const isReady =
+    progress?.stage === 'ready' &&
+    Boolean(progress.filePath) &&
+    (!result?.assetName || !progress.assetName || progress.assetName === result.assetName);
 
   return (
     <div
@@ -124,7 +142,7 @@ export const UpdateCard: React.FC<{
             className="hh-code-font rounded-full px-2.5 py-0.5 text-[12px] font-medium"
             style={{ backgroundColor: 'var(--hh-well)', color: 'var(--hh-fg-secondary)' }}
           >
-            v1.1.3
+            v{APP_VERSION}
           </span>
           {result?.status === 'up-to-date' && (
             <span

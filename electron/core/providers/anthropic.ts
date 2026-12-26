@@ -5,6 +5,7 @@ import type {
   ReasoningEffort,
   ToolDefinition
 } from '../types';
+import { APP_VERSION } from '../../../shared/version';
 import { resolveApiUrl } from './url';
 import { fetchWithRetry, type RetryNotice } from './retry';
 
@@ -175,7 +176,7 @@ export async function runAnthropicTurn(opts: {
   const headers = {
     'Content-Type': 'application/json',
     Accept: 'text/event-stream',
-    'User-Agent': 'Half-Harness/1.0.0',
+    'User-Agent': `Half-Harness/${APP_VERSION}`,
     'x-api-key': endpoint.apiKey.trim(),
     'anthropic-version': '2023-06-01'
   };

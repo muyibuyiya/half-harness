@@ -5,6 +5,7 @@ import type {
   ReasoningEffort,
   ToolDefinition
 } from '../types';
+import { APP_VERSION } from '../../../shared/version';
 import { resolveApiUrl } from './url';
 import { fetchWithRetry, type RetryNotice } from './retry';
 
@@ -122,7 +123,7 @@ export async function runOpenAiResponsesTurn(opts: {
   const headers = {
     'Content-Type': 'application/json',
     Accept: 'text/event-stream',
-    'User-Agent': 'Half-Harness/1.0.0',
+    'User-Agent': `Half-Harness/${APP_VERSION}`,
     Authorization: `Bearer ${endpoint.apiKey.trim()}`
   };
 

@@ -8,7 +8,8 @@
     <a href="./README.ja-JP.md">日本語</a>
   </p>
   <p>
-    <a href="https://github.com/muyibuyiya/half-harness/releases/latest">下载 v1.0.0 安装包</a> ·
+    <a href="https://halfharness.cn">官方网站</a> ·
+    <a href="https://halfharness.cn/download/latest">下载最新版安装包</a> ·
     <a href="./LICENSE">Apache-2.0 开源协议</a>
   </p>
 </div>
@@ -64,7 +65,7 @@
 ## 快速开始
 
 ### 方式一：直接下载 Windows 安装包（推荐）
-前往 [Releases 页面](https://github.com/muyibuyiya/half-harness/releases/latest) 下载 **`Half-Harness-1.0.0-Setup.exe`**，双击即可完成高分安装。
+直接点击 [halfharness.cn/download/latest](https://halfharness.cn/download/latest) 或前往 [Releases 页面](https://github.com/muyibuyiya/half-harness/releases/latest) 下载最新版 **`Half-Harness-<version>-Setup.exe`**，双击即可完成高分安装（应用内置自动更新，后续版本可一键静默升级）。
 
 ### 方式二：从源码运行与构建
 
@@ -91,10 +92,10 @@ npm run dev
 
 #### 构建便携版与单文件安装程序
 ```powershell
-# 打包独立便携版目录：release/Half-Harness-1.0.0/
+# 打包独立便携版目录：release/Half-Harness-<version>/
 npm run package
 
-# 打包便携版 + 高分矢量单文件安装包：release/Half-Harness-1.0.0-Setup.exe
+# 打包便携版 + 高分矢量单文件安装包：release/Half-Harness-<version>-Setup.exe
 npm run package:installer
 ```
 

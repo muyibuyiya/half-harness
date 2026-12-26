@@ -314,8 +314,15 @@ export const FloatingComposer: React.FC<{
     }
   };
 
+  const consumedExternalNoncesRef = useRef<Set<number>>(new Set());
+
   useEffect(() => {
-    if (externalDraft && externalDraft.text) {
+    if (
+      externalDraft &&
+      externalDraft.text &&
+      !consumedExternalNoncesRef.current.has(externalDraft.nonce)
+    ) {
+      consumedExternalNoncesRef.current.add(externalDraft.nonce);
       setText((prev) => (prev ? `${prev}\n${externalDraft.text}` : externalDraft.text));
       textareaRef.current?.focus();
     }
@@ -445,10 +452,10 @@ export const FloatingComposer: React.FC<{
       finalVal = finalVal ? `${finalVal}\n\n${blocks}` : blocks;
     }
 
-    setText('');
     if (!override) {
-      setImages([]);
-      setAttachedFiles([]);
+      onDraftChange(() => EMPTY_COMPOSER_DRAFT);
+    } else {
+      setText('');
     }
     if (pane.running && !finalVal.startsWith('/')) {
       if (config.queueBehavior === 'steer') {
@@ -1015,6 +1022,7 @@ export const FloatingComposer: React.FC<{
               ])
             }
             onKeyDown={(e) => {
+              if (e.nativeEvent.isComposing) return;
               const sendByCtrlEnter = config.sendShortcut === 'ctrl+enter';
               const isSendTrigger = sendByCtrlEnter
                 ? e.key === 'Enter' && (e.ctrlKey || e.metaKey)

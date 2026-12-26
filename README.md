@@ -8,7 +8,8 @@
     <a href="./README.ja-JP.md">日本語</a>
   </p>
   <p>
-    <a href="https://github.com/muyibuyiya/half-harness/releases/latest">Download v1.0.0 Installer</a> ·
+    <a href="https://halfharness.cn">Official Website</a> ·
+    <a href="https://halfharness.cn/download/latest">Download Latest Installer</a> ·
     <a href="./LICENSE">Apache-2.0 License</a>
   </p>
 </div>
@@ -64,7 +65,7 @@
 ## Quick Start
 
 ### Option 1: Download Windows Installer (Recommended)
-Download **`Half-Harness-1.0.0-Setup.exe`** from the [Releases](https://github.com/muyibuyiya/half-harness/releases/latest) page and run it directly. No administrator privileges required.
+Download the latest **`Half-Harness-<version>-Setup.exe`** directly from [halfharness.cn/download/latest](https://halfharness.cn/download/latest) or the [Releases](https://github.com/muyibuyiya/half-harness/releases/latest) page and run it directly. No administrator privileges required.
 
 ### Option 2: Run or Build from Source
 
@@ -91,10 +92,10 @@ npm run dev
 
 #### Packaging Portable & Single-File Windows Installer
 ```powershell
-# Build standalone portable folder: release/Half-Harness-1.0.0/
+# Build standalone portable folder: release/Half-Harness-<version>/
 npm run package
 
-# Build portable + single-file HiDPI WPF installer: release/Half-Harness-1.0.0-Setup.exe
+# Build portable + single-file HiDPI WPF installer: release/Half-Harness-<version>-Setup.exe
 npm run package:installer
 ```
 

@@ -19,7 +19,7 @@ namespace HalfHarnessSetup
     internal static class AppMeta
     {
         public const string AppName = "Half Harness";
-        public const string Version = "1.1.3";
+        public const string Version = GeneratedVersion.Value;
         public const string Publisher = "Half Harness";
         public const string ExeName = "Half Harness.exe";
         public const string Magic = "HHSETUP_ZIP_V1!!"; // exactly 16 ASCII bytes
@@ -1038,17 +1038,93 @@ namespace HalfHarnessSetup
             {
                 await Task.Run(() =>
                 {
+                    string fullTargetDir = System.IO.Path.GetFullPath(targetDir);
                     if (_waitPid > 0)
                     {
                         UpdateProgress(0.04, "正在等待旧版本安全退出…");
+                        Process proc = null;
                         try
                         {
-                            var proc = Process.GetProcessById(_waitPid);
-                            proc.WaitForExit(15000);
+                            proc = Process.GetProcessById(_waitPid);
                         }
-                        catch { }
+                        catch
+                        {
+                            proc = null;
+                        }
+
+                        if (proc != null)
+                        {
+                            bool exited = false;
+                            try
+                            {
+                                exited = proc.WaitForExit(15000);
+                                if (!exited && !proc.HasExited)
+                                {
+                                    UpdateProgress(0.05, "正在请求旧版本窗口关闭…");
+                                    try { proc.CloseMainWindow(); } catch { }
+                                    exited = proc.WaitForExit(5000);
+                                }
+                                if (!exited && !proc.HasExited)
+                                {
+                                    UpdateProgress(0.06, "旧版本响应超时，正在结束残留进程…");
+                                    try { proc.Kill(); } catch { }
+                                    exited = proc.WaitForExit(5000);
+                                }
+                            }
+                            catch (InvalidOperationException)
+                            {
+                                exited = true;
+                            }
+
+                            if (!exited)
+                            {
+                                throw new InvalidOperationException(
+                                    "旧版本 Half Harness 进程未能退出，为防止部分文件损坏已中止更新。请手动完全退出应用后重试。");
+                            }
+                        }
                         System.Threading.Thread.Sleep(500);
                     }
+
+                    // Ensure no sibling Half Harness process from the same target directory holds file locks
+                    try
+                    {
+                        var siblings = Process.GetProcessesByName("Half Harness");
+                        for (int si = 0; si < siblings.Length; si++)
+                        {
+                            var sp = siblings[si];
+                            try
+                            {
+                                if (sp.Id == Process.GetCurrentProcess().Id) continue;
+                                string modPath = sp.MainModule != null ? sp.MainModule.FileName : null;
+                                if (!string.IsNullOrEmpty(modPath) &&
+                                    modPath.StartsWith(fullTargetDir, StringComparison.OrdinalIgnoreCase))
+                                {
+                                    if (!sp.WaitForExit(5000) && !sp.HasExited)
+                                    {
+                                        try { sp.Kill(); } catch { }
+                                        if (!sp.WaitForExit(5000) && !sp.HasExited)
+                                        {
+                                            throw new InvalidOperationException(
+                                                "检测到安装目录内仍有运行中的 Half Harness 进程，无法安全覆盖文件，请关闭后重试。");
+                                        }
+                                    }
+                                }
+                            }
+                            catch (InvalidOperationException)
+                            {
+                                throw;
+                            }
+                            catch
+                            {
+                                // Ignore processes we cannot inspect or that exited concurrently
+                            }
+                        }
+                    }
+                    catch (InvalidOperationException)
+                    {
+                        throw;
+                    }
+                    catch { }
 
                     long stubLen, zipOffset, zipLen;
                     if (!PayloadReader.TryFindPayload(_selfPath, out stubLen, out zipOffset, out zipLen))

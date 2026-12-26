@@ -1,4 +1,5 @@
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
+import { APP_VERSION } from '../../shared/version';
 import type { McpServerConfig, McpStatusItem, ToolDefinition } from './types';
 
 interface PendingStdioReq {
@@ -77,7 +78,7 @@ export class McpManager {
       const initRes = await this.rpc(state, 'initialize', {
         protocolVersion: '2025-03-26',
         capabilities: {},
-        clientInfo: { name: 'half-harness', version: '0.0.2' }
+        clientInfo: { name: 'half-harness', version: APP_VERSION }
       });
       if (!initRes) {
         throw new Error('Empty initialize response');
