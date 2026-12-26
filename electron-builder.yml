@@ -2,6 +2,7 @@ appId: studio.sunset.halfharness
 productName: Half Harness
 copyright: Copyright © 2026 Sunset Studio
 asar: false
+publish: null
 directories:
   output: release/cross-platform
   buildResources: assets

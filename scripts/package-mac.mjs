@@ -42,7 +42,7 @@ function run(cmd, cmdArgs) {
 console.log(`[Half Harness] Building renderer + Electron runtime for macOS (${os.arch()})...`);
 run('npm', ['run', 'build']);
 
-const builderArgs = ['electron-builder', '--config', 'electron-builder.yml', '--mac'];
+const builderArgs = ['electron-builder', '--config', 'electron-builder.yml', '--mac', '--publish', 'never'];
 if (!wantDmg) {
   builderArgs.push('--dir');
 } else {
