@@ -331,6 +331,9 @@ namespace HalfHarnessSetup
         private Grid _progressTrack;
         private TextBlock _progressPct;
         private TextBlock _progressStatus;
+        private Border[] _stagePills;
+        private Border[] _stageDots;
+        private TextBlock[] _stageLabels;
 
         private string _installedDir;
         private bool _busy;
@@ -347,7 +350,7 @@ namespace HalfHarnessSetup
                 ? "卸载 " + AppMeta.AppName
                 : (isUpdate ? "正在更新 " + AppMeta.AppName + " " + AppMeta.Version : AppMeta.AppName + " " + AppMeta.Version + " 安装程序");
             Width = 580;
-            Height = (uninstallMode || isUpdate) ? 340 : 492;
+            Height = isUpdate ? 356 : (uninstallMode ? 340 : 492);
             WindowStartupLocation = WindowStartupLocation.CenterScreen;
             WindowStyle = WindowStyle.None;
             AllowsTransparency = true;
@@ -791,7 +794,7 @@ namespace HalfHarnessSetup
             }
         }
 
-        private void ShowProgressPage()
+        private void ShowProgressPage(bool isUpdate)
         {
             _bodyHost.Children.Clear();
             var grid = new Grid();
@@ -799,83 +802,159 @@ namespace HalfHarnessSetup
             grid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
             grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
 
-            var top = new StackPanel { HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 8, 0, 20) };
-            var logo = BuildBadgeLogo(52);
+            // Top: Centered Brand Badge + Title + Live Status
+            var top = new StackPanel
+            {
+                HorizontalAlignment = HorizontalAlignment.Center,
+                Margin = new Thickness(0, isUpdate ? 6 : 28, 0, 8)
+            };
+            var logo = BuildBadgeLogo(54);
             ((FrameworkElement)logo).HorizontalAlignment = HorizontalAlignment.Center;
             top.Children.Add(logo);
             top.Children.Add(new TextBlock
             {
-                Text = "正在安装 Half Harness " + AppMeta.Version,
+                Text = (isUpdate ? "正在更新 " : "正在安装 ") + AppMeta.AppName + " " + AppMeta.Version,
                 Foreground = _p.Fg,
                 FontSize = 18,
                 FontWeight = FontWeights.SemiBold,
                 HorizontalAlignment = HorizontalAlignment.Center,
-                Margin = new Thickness(0, 12, 0, 4)
+                Margin = new Thickness(0, 12, 0, 5)
             });
             _progressStatus = new TextBlock
             {
-                Text = "正在准备安装文件…",
+                Text = isUpdate ? "正在准备覆盖更新…" : "正在准备安装文件…",
                 Foreground = _p.FgMuted,
                 FontSize = 12,
-                HorizontalAlignment = HorizontalAlignment.Center
+                HorizontalAlignment = HorizontalAlignment.Center,
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                MaxWidth = 480
             };
             top.Children.Add(_progressStatus);
             Grid.SetRow(top, 0);
             grid.Children.Add(top);
 
-            // 2x2 Feature highlight grid
-            var feats = new Grid { VerticalAlignment = VerticalAlignment.Center };
-            feats.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            feats.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(10) });
-            feats.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            feats.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-            feats.RowDefinitions.Add(new RowDefinition { Height = new GridLength(10) });
-            feats.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            // Middle: Clean Minimalist 3-Stage Stepper (zero feature cards, zero clipping at any DPI)
+            string[] stageNames = isUpdate
+                ? new[] { "准备更新", "写入文件", "重启应用" }
+                : new[] { "准备目录", "解压组件", "完成配置" };
+            _stagePills = new Border[stageNames.Length];
+            _stageDots = new Border[stageNames.Length];
+            _stageLabels = new TextBlock[stageNames.Length];
 
-            var cards = new[]
+            var stepper = new StackPanel
             {
-                Tuple.Create(0, 0, "全协议多模型与思考档位", "原生支持 OpenAI / Anthropic / 本地 CLI，DPAPI 加密密钥存储"),
-                Tuple.Create(0, 2, "编排器与协奏多屏协作", "主力规划轻量执行，或多模型同屏共享黑板讨论"),
-                Tuple.Create(2, 0, "检查点回滚与 ConPTY 终端", "跨重启无污染还原文件改动，内置真终端与浏览器"),
-                Tuple.Create(2, 2, "跨端插件与共创模式", "兼容主流插件生态，支持自然语言生成自定义工具与面板")
+                Orientation = Orientation.Horizontal,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center
             };
-            foreach (var c in cards)
+            for (int i = 0; i < stageNames.Length; i++)
             {
-                var card = new Border
+                if (i > 0)
                 {
-                    Background = _p.CardBg,
-                    BorderBrush = _p.Border,
-                    BorderThickness = new Thickness(1),
-                    CornerRadius = new CornerRadius(14),
-                    Padding = new Thickness(12, 10, 12, 10)
-                };
-                var sp = new StackPanel();
-                sp.Children.Add(new TextBlock { Text = c.Item3, Foreground = _p.Fg, FontSize = 12.5, FontWeight = FontWeights.SemiBold });
-                sp.Children.Add(new TextBlock { Text = c.Item4, Foreground = _p.FgMuted, FontSize = 11, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 3, 0, 0) });
-                card.Child = sp;
-                Grid.SetRow(card, c.Item1);
-                Grid.SetColumn(card, c.Item2);
-                feats.Children.Add(card);
-            }
-            Grid.SetRow(feats, 1);
-            grid.Children.Add(feats);
+                    stepper.Children.Add(new Border
+                    {
+                        Width = 18,
+                        Height = 1.5,
+                        Background = _p.BorderStrong,
+                        VerticalAlignment = VerticalAlignment.Center,
+                        Margin = new Thickness(4, 0, 4, 0)
+                    });
+                }
 
-            // Progress bar
-            var barWrap = new StackPanel { Margin = new Thickness(0, 18, 0, 4) };
-            var labelRow = new Grid { Margin = new Thickness(0, 0, 0, 6) };
-            labelRow.Children.Add(new TextBlock { Text = "安装进度", Foreground = _p.FgMuted, FontSize = 11.5 });
-            _progressPct = new TextBlock { Text = "0%", Foreground = _p.Accent, FontSize = 12, FontWeight = FontWeights.SemiBold, HorizontalAlignment = HorizontalAlignment.Right };
+                var dot = new Border
+                {
+                    Width = 7,
+                    Height = 7,
+                    CornerRadius = new CornerRadius(3.5),
+                    Background = i == 0 ? _p.Accent : _p.FgSubtle,
+                    VerticalAlignment = VerticalAlignment.Center,
+                    Margin = new Thickness(0, 0, 6, 0)
+                };
+                var lbl = new TextBlock
+                {
+                    Text = stageNames[i],
+                    FontSize = 11.5,
+                    FontWeight = i == 0 ? FontWeights.SemiBold : FontWeights.Normal,
+                    Foreground = i == 0 ? _p.Accent : _p.FgSubtle,
+                    VerticalAlignment = VerticalAlignment.Center
+                };
+                var row = new StackPanel { Orientation = Orientation.Horizontal };
+                row.Children.Add(dot);
+                row.Children.Add(lbl);
+
+                var pill = new Border
+                {
+                    CornerRadius = new CornerRadius(99),
+                    Background = i == 0 ? _p.AccentSoft : _p.WellBg,
+                    BorderBrush = i == 0 ? _p.Accent : _p.Border,
+                    BorderThickness = new Thickness(1),
+                    Padding = new Thickness(11, 5, 11, 5),
+                    Child = row
+                };
+                _stageDots[i] = dot;
+                _stageLabels[i] = lbl;
+                _stagePills[i] = pill;
+                stepper.Children.Add(pill);
+            }
+            Grid.SetRow(stepper, 1);
+            grid.Children.Add(stepper);
+
+            // Bottom: Clean Progress Bar Card + Target Directory Caption
+            var barCard = new Border
+            {
+                Background = _p.CardBg,
+                BorderBrush = _p.Border,
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(14),
+                Padding = new Thickness(14, 12, 14, 12),
+                Margin = new Thickness(0, 6, 0, 0)
+            };
+            var barWrap = new StackPanel();
+            var labelRow = new Grid { Margin = new Thickness(0, 0, 0, 7) };
+            labelRow.Children.Add(new TextBlock
+            {
+                Text = isUpdate ? "更新进度" : "安装进度",
+                Foreground = _p.FgMuted,
+                FontSize = 11.5
+            });
+            _progressPct = new TextBlock
+            {
+                Text = "0%",
+                Foreground = _p.Accent,
+                FontSize = 12,
+                FontWeight = FontWeights.SemiBold,
+                HorizontalAlignment = HorizontalAlignment.Right
+            };
             labelRow.Children.Add(_progressPct);
             barWrap.Children.Add(labelRow);
 
             _progressTrack = new Grid { Height = 8 };
             _progressTrack.Children.Add(new Border { CornerRadius = new CornerRadius(4), Background = _p.WellBg });
-            _progressFill = new Border { CornerRadius = new CornerRadius(4), Background = _p.Accent, HorizontalAlignment = HorizontalAlignment.Left, Width = 0 };
+            _progressFill = new Border
+            {
+                CornerRadius = new CornerRadius(4),
+                Background = _p.Accent,
+                HorizontalAlignment = HorizontalAlignment.Left,
+                Width = 0
+            };
             _progressTrack.Children.Add(_progressFill);
             barWrap.Children.Add(_progressTrack);
 
-            Grid.SetRow(barWrap, 2);
-            grid.Children.Add(barWrap);
+            string dirNote = string.IsNullOrEmpty(_installedDir)
+                ? "自动保留个人工作区数据与配置"
+                : ("目标目录：" + _installedDir + " · 自动保留个人配置与数据");
+            barWrap.Children.Add(new TextBlock
+            {
+                Text = dirNote,
+                Foreground = _p.FgSubtle,
+                FontSize = 11,
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                Margin = new Thickness(0, 8, 0, 0)
+            });
+
+            barCard.Child = barWrap;
+            Grid.SetRow(barCard, 2);
+            grid.Children.Add(barCard);
 
             _bodyHost.Children.Add(grid);
         }
@@ -885,10 +964,25 @@ namespace HalfHarnessSetup
             Dispatcher.Invoke(() =>
             {
                 double clamped = Math.Max(0, Math.Min(1, fraction));
-                double w = _progressTrack.ActualWidth > 0 ? _progressTrack.ActualWidth : 496;
+                double w = _progressTrack.ActualWidth > 0 ? _progressTrack.ActualWidth : 468;
                 _progressFill.Width = w * clamped;
                 _progressPct.Text = ((int)Math.Round(clamped * 100)) + "%";
                 _progressStatus.Text = status;
+
+                if (_stagePills != null && _stagePills.Length == 3)
+                {
+                    int activeStage = clamped >= 0.92 ? 2 : (clamped >= 0.10 ? 1 : 0);
+                    for (int i = 0; i < 3; i++)
+                    {
+                        bool completed = clamped >= 0.999 || i < activeStage;
+                        bool current = !completed && i == activeStage;
+                        _stagePills[i].Background = completed ? _p.GreenBg : (current ? _p.AccentSoft : _p.WellBg);
+                        _stagePills[i].BorderBrush = completed ? _p.Green : (current ? _p.Accent : _p.Border);
+                        _stageDots[i].Background = completed ? _p.Green : (current ? _p.Accent : _p.FgSubtle);
+                        _stageLabels[i].Foreground = completed ? _p.Green : (current ? _p.Accent : _p.FgSubtle);
+                        _stageLabels[i].FontWeight = current ? FontWeights.SemiBold : FontWeights.Normal;
+                    }
+                }
             });
         }
 
@@ -906,7 +1000,7 @@ namespace HalfHarnessSetup
 
             _busy = true;
             _installedDir = targetDir;
-            ShowProgressPage();
+            ShowProgressPage(false);
 
             try
             {
@@ -1034,7 +1128,7 @@ namespace HalfHarnessSetup
             string targetDir = _updateTargetDir.Trim();
             _busy = true;
             _installedDir = targetDir;
-            ShowProgressPage();
+            ShowProgressPage(true);
 
             try
             {
