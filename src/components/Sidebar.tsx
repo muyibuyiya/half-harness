@@ -14,17 +14,19 @@ import {
   FolderOpen,
   FolderPlus,
   LayoutGrid,
+  Loader2,
   MessageSquare,
   Palette,
   Pin,
   Plug,
   Plus,
+  RotateCw,
   Settings,
   SlidersHorizontal,
   Trash2
 } from 'lucide-react';
 import { useI18n } from '../i18n';
-import type { ConversationRecord, ProjectRecord, ThemeMode } from '../types';
+import type { ConversationRecord, ProjectRecord, ThemeMode, UpdateProgressEvent } from '../types';
 import { useContextMenu } from './ContextMenu';
 import type { SettingsTab } from './SettingsModal';
 
@@ -57,6 +59,8 @@ export const Sidebar: React.FC<{
   isPluginsOpen: boolean;
   theme: ThemeMode;
   mcpToolCount: number;
+  availableUpdateVersion?: string | null;
+  updateProgress?: UpdateProgressEvent | null;
   onNewConversation: (projectId?: string | null) => void;
   onSelectConversation: (conv: ConversationRecord) => void;
   onRenameConversation: (id: string, title: string) => void;
@@ -85,6 +89,8 @@ export const Sidebar: React.FC<{
   isPluginsOpen,
   theme,
   mcpToolCount,
+  availableUpdateVersion,
+  updateProgress,
   onNewConversation,
   onSelectConversation,
   onRenameConversation,
@@ -782,26 +788,79 @@ export const Sidebar: React.FC<{
 
       {/* Sidebar Footer */}
       <div
-        className="flex items-center justify-between px-3 py-2.5"
+        className="flex items-center justify-between gap-1.5 px-3 py-2.5"
         style={{ borderTop: '1px solid var(--hh-divider)' }}
       >
-        <button
-          type="button"
-          onClick={() => onOpenSettings('general')}
-          className="inline-flex items-center gap-2 rounded-xl px-2.5 py-1.5 text-[13px] font-medium transition"
-          style={{ color: 'var(--hh-fg-secondary)' }}
-          onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = 'var(--hh-muted)')}
-          onMouseLeave={(e) => (e.currentTarget.style.backgroundColor = 'transparent')}
-        >
-          <Settings className="h-4 w-4" />
-          <span>{t('side.settings')}</span>
-        </button>
+        <div className="flex min-w-0 items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => onOpenSettings('general')}
+            className="inline-flex shrink-0 items-center gap-2 rounded-xl px-2.5 py-1.5 text-[13px] font-medium transition"
+            style={{ color: 'var(--hh-fg-secondary)' }}
+            onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = 'var(--hh-muted)')}
+            onMouseLeave={(e) => (e.currentTarget.style.backgroundColor = 'transparent')}
+          >
+            <Settings className="h-4 w-4" />
+            <span>{t('side.settings')}</span>
+          </button>
+
+          {(() => {
+            const isReady = updateProgress?.stage === 'ready' && Boolean(updateProgress.filePath);
+            const isDownloading =
+              updateProgress?.stage === 'downloading' || updateProgress?.stage === 'verifying';
+            if (!isReady && !isDownloading && !availableUpdateVersion) return null;
+
+            return (
+              <button
+                type="button"
+                onClick={() => onOpenSettings('general')}
+                title={
+                  isReady
+                    ? `新版本 v${availableUpdateVersion ?? ''} 已下载就绪，点击前往重启更新`
+                    : isDownloading
+                      ? `正在后台下载更新… ${updateProgress?.percent ?? 0}%`
+                      : `发现新版本 v${availableUpdateVersion}，点击查看更新详情`
+                }
+                className="inline-flex min-w-0 items-center gap-1 rounded-full px-2 py-0.5 text-[10.5px] font-semibold transition hover:opacity-90"
+                style={
+                  isReady
+                    ? { backgroundColor: 'var(--hh-green-bg)', color: 'var(--hh-green)' }
+                    : { backgroundColor: 'var(--hh-accent-soft)', color: 'var(--hh-accent)' }
+                }
+              >
+                {isReady ? (
+                  <>
+                    <RotateCw className="h-3 w-3 shrink-0" />
+                    <span className="truncate">重启更新</span>
+                  </>
+                ) : isDownloading ? (
+                  <>
+                    <Loader2 className="h-3 w-3 shrink-0 animate-spin" />
+                    <span className="tabular-nums truncate">
+                      {updateProgress?.stage === 'verifying'
+                        ? '校验中'
+                        : `${updateProgress?.percent ?? 0}%`}
+                    </span>
+                  </>
+                ) : (
+                  <>
+                    <span
+                      className="h-1.5 w-1.5 shrink-0 animate-pulse rounded-full"
+                      style={{ backgroundColor: 'var(--hh-accent)' }}
+                    />
+                    <span className="truncate">v{availableUpdateVersion}</span>
+                  </>
+                )}
+              </button>
+            );
+          })()}
+        </div>
 
         <button
           type="button"
           onClick={onCycleTheme}
           title={`当前主题: ${theme}（点击快速切换）`}
-          className="hh-btn-icon"
+          className="hh-btn-icon shrink-0"
         >
           <Palette className="h-3.5 w-3.5" />
         </button>

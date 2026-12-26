@@ -3,7 +3,7 @@ import path from 'node:path';
 import { rcedit } from 'rcedit';
 
 const ROOT = process.cwd();
-const DISPLAY_VERSION = '1.1.2';
+const DISPLAY_VERSION = '1.1.3';
 const RELEASE_NAME = `Half-Harness-${DISPLAY_VERSION}`;
 const OUT_DIR = path.join(ROOT, 'release', RELEASE_NAME);
 const ELECTRON_DIST = path.join(ROOT, 'node_modules', 'electron', 'dist');
@@ -56,8 +56,8 @@ if (!inPlaceRefresh) {
         OriginalFilename: 'Half Harness.exe',
         InternalName: 'Half Harness'
       },
-      'file-version': '1.1.2.0',
-      'product-version': '1.1.2.0'
+      'file-version': '1.1.3.0',
+      'product-version': '1.1.3.0'
     });
   }
 

@@ -40,6 +40,7 @@ import type {
   SkillsSnapshot,
   ThemeMode,
   UpdateCheckResult,
+  UpdateProgressEvent,
   WorkspaceStoreData
 } from './types';
 import { I18nProvider } from './i18n';
@@ -268,6 +269,20 @@ export const App: React.FC = () => {
   const [drawerPreviewFile, setDrawerPreviewFile] = useState<{ relPath: string; nonce: number } | null>(null);
   const [ensembleUnifiedInput, setEnsembleUnifiedInput] = useState(false);
   const [updateCheckResult, setUpdateCheckResult] = useState<UpdateCheckResult | null>(null);
+  const [updateProgress, setUpdateProgress] = useState<UpdateProgressEvent | null>(null);
+
+  useEffect(() => {
+    void window.halfHarness
+      .getUpdateState()
+      .then((st) => {
+        if (st.result?.status === 'available') setUpdateCheckResult(st.result);
+        if (st.progress) setUpdateProgress(st.progress);
+      })
+      .catch(() => undefined);
+    return window.halfHarness.onUpdateProgress((ev) => {
+      setUpdateProgress(ev);
+    });
+  }, []);
 
   useEffect(() => {
     if (!config || config.autoCheckUpdates === false) return;
@@ -1827,7 +1842,9 @@ export const App: React.FC = () => {
         paneCount={panes.length}
         runningCount={runningCount}
         availableUpdateVersion={
-          updateCheckResult?.status === 'available' ? updateCheckResult.latestVersion : null
+          !sidebarOpen && updateCheckResult?.status === 'available'
+            ? updateCheckResult.latestVersion
+            : null
         }
         onOpenUpdateSettings={() => setSettingsModal({ open: true, tab: 'general' })}
         onGoBack={() => void navigateHistory(-1)}
@@ -1876,6 +1893,10 @@ export const App: React.FC = () => {
             isPluginsOpen={centerView === 'plugins'}
             theme={config.theme}
             mcpToolCount={mcpToolCount}
+            availableUpdateVersion={
+              updateCheckResult?.status === 'available' ? updateCheckResult.latestVersion : null
+            }
+            updateProgress={updateProgress}
             onNewConversation={(projId) =>
               void startNewConversation(projId, undefined, {
                 explicitProject: projId !== undefined && projId !== store.activeProjectId

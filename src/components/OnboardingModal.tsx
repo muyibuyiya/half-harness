@@ -102,7 +102,7 @@ export const OnboardingModal: React.FC<{
 
   const stepMeta: Record<1 | 2 | 3 | 4, { title: string; subtitle: string }> = {
     1: {
-      title: '欢迎使用 Half Harness 1.0',
+      title: '欢迎使用 Half Harness',
       subtitle: '为现代 AI 编程与知识工作打造的本地多模型工作台'
     },
     2: {
@@ -120,10 +120,10 @@ export const OnboardingModal: React.FC<{
   };
 
   return (
-    <div className="fixed inset-0 z-[70] flex items-center justify-center bg-black/32 p-6 backdrop-blur-sm">
-      <div className="hh-popover-surface flex w-[620px] max-w-[94vw] flex-col overflow-hidden rounded-[26px] p-7">
+    <div className="hh-modal-backdrop fixed inset-0 z-[70] flex items-center justify-center bg-black/32 p-6 backdrop-blur-sm">
+      <div className="hh-popover-surface hh-modal-panel flex h-[590px] max-h-[88vh] w-[620px] max-w-[94vw] flex-col overflow-hidden rounded-[26px] p-7">
         {/* Header */}
-        <div className="flex flex-col items-center text-center">
+        <div className="flex shrink-0 flex-col items-center text-center">
           <BrandLogo variant="badge" size={50} />
           <h2 className="mt-3 text-[20px] font-semibold tracking-tight" style={{ color: 'var(--hh-fg)' }}>
             {stepMeta[step].title}
@@ -134,7 +134,7 @@ export const OnboardingModal: React.FC<{
         </div>
 
         {/* 4-Step Progress Pills */}
-        <div className="mt-4 flex justify-center gap-2">
+        <div className="mt-4 flex shrink-0 justify-center gap-2">
           {([1, 2, 3, 4] as const).map((s) => (
             <button
               key={s}
@@ -155,8 +155,8 @@ export const OnboardingModal: React.FC<{
           ))}
         </div>
 
-        {/* Body */}
-        <div className="mt-6 min-h-[250px]">
+        {/* Body (fixed flex region so modal never jumps in height across steps) */}
+        <div className="mt-5 min-h-0 flex-1 overflow-y-auto pr-1">
           {step === 1 && (
             <div className="grid grid-cols-2 gap-3">
               {FEATURES.map((f) => {
@@ -456,7 +456,7 @@ export const OnboardingModal: React.FC<{
         </div>
 
         {/* Footer */}
-        <div className="mt-6 flex items-center justify-between pt-3" style={{ borderTop: '1px solid var(--hh-divider)' }}>
+        <div className="mt-4 flex shrink-0 items-center justify-between pt-3" style={{ borderTop: '1px solid var(--hh-divider)' }}>
           <div className="flex items-center gap-3">
             {step > 1 ? (
               <button

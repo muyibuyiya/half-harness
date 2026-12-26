@@ -601,7 +601,7 @@ export const SettingsModal: React.FC<{
               style={{ borderTop: '1px solid var(--hh-divider)', color: 'var(--hh-fg-subtle)' }}
             >
               <span>Half Harness</span>
-              <span className="hh-code-font">1.1.2</span>
+              <span className="hh-code-font">1.1.3</span>
             </div>
           </aside>
 

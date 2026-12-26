@@ -11,7 +11,7 @@ import path from 'node:path';
 import { rcedit } from 'rcedit';
 
 const ROOT = process.cwd();
-const DISPLAY_VERSION = '1.1.2';
+const DISPLAY_VERSION = '1.1.3';
 const RELEASE_DIR = path.join(ROOT, 'release', `Half-Harness-${DISPLAY_VERSION}`);
 const OUT_SETUP_EXE = path.join(ROOT, 'release', `Half-Harness-${DISPLAY_VERSION}-Setup.exe`);
 const BUILD_TMP = path.join(ROOT, 'release', '.installer-build');
@@ -72,8 +72,8 @@ await rcedit(STUB_EXE, {
     OriginalFilename: `Half-Harness-${DISPLAY_VERSION}-Setup.exe`,
     InternalName: 'HalfHarnessSetup'
   },
-  'file-version': '1.1.2.0',
-  'product-version': '1.1.2.0'
+  'file-version': '1.1.3.0',
+  'product-version': '1.1.3.0'
 });
 
 console.log(`3/4 Compressing Half-Harness-${DISPLAY_VERSION} payload into ZIP...`);
