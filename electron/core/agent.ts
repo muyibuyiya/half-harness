@@ -177,6 +177,7 @@ export interface PaneRunContext {
   projectId?: string | null;
   projectName?: string;
   workspaceDir?: string;
+  extraDirectories?: string[];
   conversationId?: string | null;
 }
 
@@ -352,7 +353,12 @@ export class AgentRunner {
       sharedBoard: this.collab.getSharedBoard(),
       ensemble: config.ensemble,
       orchestrator: config.orchestrator,
-      tools: allTools
+      tools: allTools,
+      activeModel,
+      providerName: endpoint.name,
+      protocol: endpoint.protocol,
+      reasoningEffort: effectiveEffort,
+      extraDirectories: ctx.extraDirectories
     });
 
     this.emit({
@@ -444,44 +450,106 @@ export class AgentRunner {
       for (let step = 0; step < MAX_AGENT_STEPS; step++) {
         if (signal.aborted || loopGuardAborted) break;
         totalSteps++;
+        const stepStartAt = Date.now();
+        let stepFirstTokenAt: number | null = null;
+        let stepReasoning = '';
+        let stepText = '';
+        this.emit({
+          type: 'step_start',
+          paneId: ctx.paneId,
+          messageId,
+          stepIndex: step,
+          startedAt: stepStartAt
+        });
         this.emit({
           type: 'focus',
           paneId: ctx.paneId,
           focus: step === 0 ? `正在思考 · ${activeModel}` : `推理中 (第 ${step + 1} 步)`
         });
 
-        const turn = await runProviderTurn({
-          endpoint,
-          model: activeModel,
-          reasoningEffort: effectiveEffort,
-          systemPrompt,
-          messages: workingMessages,
-          tools: allTools,
-          workspaceDir: pinnedWorkspaceDir || config.defaultScratchDir,
-          resumeSessionId: step === 0 ? cliResumeId : undefined,
-          onSessionId: (sid) => {
-            cliSessionStore.set(ctx.conversationId, ctx.paneId, endpoint.id, sid);
-          },
-          onRetry: (info) => {
-            this.emit({
-              type: 'focus',
-              paneId: ctx.paneId,
-              focus: `${info.reason}，${(info.delayMs / 1000).toFixed(1)}s 后自动重试 (${info.attempt}/${info.maxRetries})…`
-            });
-          },
-          onReasoningDelta: (delta) => {
-            const now = Date.now();
-            if (firstTokenAt === null) firstTokenAt = now;
-            if (reasoningFirstAt === null) reasoningFirstAt = now;
-            reasoningLastAt = now;
-            this.emit({ type: 'reasoning_delta', paneId: ctx.paneId, messageId, delta });
-          },
-          onTextDelta: (delta) => {
-            if (firstTokenAt === null) firstTokenAt = Date.now();
-            lastAssistantText += delta;
-            this.emit({ type: 'text_delta', paneId: ctx.paneId, messageId, delta });
-          },
-          signal
+        let turn;
+        try {
+          turn = await runProviderTurn({
+            endpoint,
+            model: activeModel,
+            reasoningEffort: effectiveEffort,
+            systemPrompt,
+            messages: workingMessages,
+            tools: allTools,
+            workspaceDir: pinnedWorkspaceDir || config.defaultScratchDir,
+            resumeSessionId: step === 0 ? cliResumeId : undefined,
+            onSessionId: (sid) => {
+              cliSessionStore.set(ctx.conversationId, ctx.paneId, endpoint.id, sid);
+            },
+            onRetry: (info) => {
+              this.emit({
+                type: 'focus',
+                paneId: ctx.paneId,
+                focus: `${info.reason}，${(info.delayMs / 1000).toFixed(1)}s 后自动重试 (${info.attempt}/${info.maxRetries})…`
+              });
+            },
+            onReasoningDelta: (delta) => {
+              const now = Date.now();
+              if (firstTokenAt === null) firstTokenAt = now;
+              if (stepFirstTokenAt === null) stepFirstTokenAt = now;
+              if (reasoningFirstAt === null) reasoningFirstAt = now;
+              reasoningLastAt = now;
+              stepReasoning += delta;
+              this.emit({ type: 'reasoning_delta', paneId: ctx.paneId, messageId, delta });
+            },
+            onTextDelta: (delta) => {
+              const now = Date.now();
+              if (firstTokenAt === null) firstTokenAt = now;
+              if (stepFirstTokenAt === null) stepFirstTokenAt = now;
+              stepText += delta;
+              lastAssistantText += delta;
+              this.emit({ type: 'text_delta', paneId: ctx.paneId, messageId, delta });
+            },
+            signal
+          });
+        } catch (stepErr) {
+          const stepFailedAt = Date.now();
+          this.emit({
+            type: 'step_end',
+            paneId: ctx.paneId,
+            messageId,
+            step: {
+              stepIndex: step,
+              startedAt: stepStartAt,
+              firstTokenAt: stepFirstTokenAt ?? undefined,
+              completedAt: stepFailedAt,
+              ttftMs: stepFirstTokenAt !== null ? Math.max(1, stepFirstTokenAt - stepStartAt) : undefined,
+              decodingMs:
+                stepFirstTokenAt !== null ? Math.max(1, stepFailedAt - stepFirstTokenAt) : undefined,
+              reasoning: stepReasoning || undefined,
+              content: stepText || undefined,
+              toolCallIds: [],
+              error: stepErr instanceof Error ? stepErr.message : String(stepErr)
+            }
+          });
+          throw stepErr;
+        }
+
+        const stepCompletedAt = Date.now();
+        const resolvedFirstToken = stepFirstTokenAt ?? stepCompletedAt;
+        this.emit({
+          type: 'step_end',
+          paneId: ctx.paneId,
+          messageId,
+          step: {
+            stepIndex: step,
+            startedAt: stepStartAt,
+            firstTokenAt: resolvedFirstToken,
+            completedAt: stepCompletedAt,
+            ttftMs: Math.max(1, resolvedFirstToken - stepStartAt),
+            decodingMs: Math.max(1, stepCompletedAt - resolvedFirstToken),
+            reasoning: (turn.reasoningContent || stepReasoning) || undefined,
+            content: (turn.text || stepText) || undefined,
+            toolCallIds: turn.toolCalls.map((tc) => tc.id),
+            inputTokens: turn.usage?.inputTokens,
+            outputTokens: turn.usage?.outputTokens,
+            cachedInputTokens: turn.usage?.cachedInputTokens
+          }
         });
 
         if (turn.usage) {

@@ -6,6 +6,7 @@ import type { SnapshotStore } from './snapshots';
 import type {
   AgentEvent,
   ApprovalDecision,
+  ApprovalMode,
   ChatMessage,
   CollabBusMessage,
   HarnessConfig,
@@ -40,6 +41,8 @@ export class SessionManager {
       projectName: string;
       workspaceDir: string;
       conversationId: string | null;
+      approvalModeOverride?: 'inherit' | ApprovalMode;
+      extraDirectories?: string[];
     },
     private onAutoBindProjectForWrite?: (conversationId: string | null) => {
       workspaceDir: string;
@@ -106,6 +109,10 @@ export class SessionManager {
     pane.history = [...history];
     const effectiveConvId = conversationId ?? pane.conversationId;
     const meta = this.getConversationContextMeta?.(effectiveConvId);
+    const effectiveApprovalMode: ApprovalMode =
+      meta?.approvalModeOverride && meta.approvalModeOverride !== 'inherit'
+        ? meta.approvalModeOverride
+        : pane.descriptor.approvalMode;
     const text = await pane.runner.run(
       {
         paneId: pane.descriptor.id,
@@ -114,7 +121,7 @@ export class SessionManager {
         protocol: pane.descriptor.protocol,
         model: pane.descriptor.model,
         reasoningEffort: pane.descriptor.reasoningEffort,
-        approvalMode: pane.descriptor.approvalMode,
+        approvalMode: effectiveApprovalMode,
         executionMode: pane.descriptor.executionMode ?? 'execute',
         promptProfileId: pane.descriptor.promptProfileId,
         role: pane.descriptor.role,
@@ -123,6 +130,7 @@ export class SessionManager {
         projectId: meta?.projectId ?? null,
         projectName: meta?.projectName,
         workspaceDir: meta?.workspaceDir,
+        extraDirectories: meta?.extraDirectories,
         conversationId: meta?.conversationId ?? effectiveConvId ?? null
       },
       history

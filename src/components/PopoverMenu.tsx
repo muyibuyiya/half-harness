@@ -22,6 +22,7 @@ export const PopoverMenu: React.FC<{
   direction?: 'up' | 'down';
   widthClass?: string;
   triggerClassName?: string;
+  maxLabelWidthClass?: string;
   icon?: React.ReactNode;
   emptyAction?: { label: string; onClick: () => void };
   onChange: (value: string) => void;
@@ -34,6 +35,7 @@ export const PopoverMenu: React.FC<{
   direction = 'up',
   widthClass = 'w-64',
   triggerClassName = '',
+  maxLabelWidthClass = 'max-w-[180px]',
   icon,
   emptyAction,
   onChange
@@ -105,7 +107,7 @@ export const PopoverMenu: React.FC<{
         }}
       >
         {icon}
-        <span className="max-w-[180px] truncate">{selected?.label ?? placeholder}</span>
+        <span className={`${maxLabelWidthClass} truncate`}>{selected?.label ?? placeholder}</span>
         <ChevronDown
           className={`h-3 w-3 shrink-0 opacity-65 transition-transform duration-150 ${open ? 'rotate-180' : ''}`}
         />

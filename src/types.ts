@@ -29,11 +29,14 @@ import type {
   PluginPanelDescriptor,
   PluginSourceKind,
   ProjectContextSnapshot,
+  ProjectCustomizationSummary,
   ProjectRecord,
   SavedPaneRecord,
   SkillsSnapshot,
   TextFileAttachment,
   TurnRevertPreview,
+  UpdateCheckResult,
+  UpdateProgressEvent,
   UsageRecord,
   WorkspaceStoreData
 } from '../shared/types';
@@ -90,6 +93,13 @@ export interface HalfHarnessApi {
   pickProjectsDir: () => Promise<HarnessConfig | null>;
   pickScratchDir: () => Promise<HarnessConfig | null>;
   deleteProject: (projectId: string) => Promise<WorkspaceStoreData>;
+  updateProject: (
+    projectId: string,
+    patch: Partial<Pick<ProjectRecord, 'name' | 'approvalModeOverride' | 'extraDirectories'>>
+  ) => Promise<WorkspaceStoreData>;
+  pickExtraProjectDir: (defaultDir?: string) => Promise<string | null>;
+  inspectProjectCustomizations: (projectPath: string) => Promise<ProjectCustomizationSummary>;
+  saveProjectMemoryAtPath: (projectPath: string, content: string) => Promise<ProjectContextSnapshot>;
   saveConversation: (
     conv: ConversationRecord,
     opts?: { keepActive?: boolean }
@@ -100,7 +110,18 @@ export interface HalfHarnessApi {
   deleteConversation: (conversationId: string) => Promise<WorkspaceStoreData>;
   setActive: (projectId: string | null, conversationId: string | null) => Promise<WorkspaceStoreData>;
   openFolder: (folderPath: string) => Promise<{ ok: boolean }>;
+  revealInExplorer: (targetPath: string) => Promise<{ ok: boolean }>;
+  openFileWithDefaultApp: (targetPath: string) => Promise<{ ok: boolean; error?: string }>;
   openExternalUrl: (url: string) => Promise<{ ok: boolean }>;
+  checkForUpdates: () => Promise<UpdateCheckResult>;
+  downloadUpdate: (opts: {
+    downloadUrl: string;
+    assetName: string;
+    expectedSha256?: string;
+  }) => Promise<{ ok: boolean; filePath?: string; sha256?: string; error?: string }>;
+  cancelUpdateDownload: () => Promise<{ ok: boolean }>;
+  installUpdate: (filePath: string) => Promise<{ ok: boolean; mode?: 'updater' | 'dev_reveal'; message?: string; error?: string }>;
+  onUpdateProgress: (handler: (ev: UpdateProgressEvent) => void) => () => void;
   pickBrowserDownloadDir: () => Promise<HarnessConfig | null>;
   listBrowserCookies: () => Promise<BrowserSiteCookieSummary[]>;
   clearBrowserDomainCookies: (domain: string) => Promise<BrowserSiteCookieSummary[]>;

@@ -47,9 +47,11 @@ import { protocolShortLabel } from '../utils/reasoning';
 import { playNotificationChime } from '../utils/sound';
 import { FontSettingsCard } from './FontSettingsCard';
 import { PopoverMenu, type PopoverOption } from './PopoverMenu';
+import { ProjectDetailTab } from './ProjectDetailTab';
 import { ProviderEditorModal } from './ProviderEditorModal';
 import { ShortcutsTab } from './ShortcutsTab';
 import { SkillsTab } from './SkillsTab';
+import { UpdateCard } from './UpdateCard';
 import { UsageTab } from './UsageTab';
 
 export type SettingsTab =
@@ -65,7 +67,8 @@ export type SettingsTab =
   | 'ensemble'
   | 'permissions'
   | 'browser'
-  | 'mcp';
+  | 'mcp'
+  | `project:${string}`;
 
 const ACCENT_PRESETS: Array<{ label: string; value: string }> = [
   { label: '主题默认', value: '' },
@@ -185,7 +188,15 @@ export const SettingsModal: React.FC<{
   onImportLocalMcp: () => Promise<{ importedCount: number; sources: string[] }>;
   onSkillsChanged: (snap: SkillsSnapshot) => void;
   onOpenProjectFolder: (path: string) => void;
+  onUpdateProject?: (
+    projectId: string,
+    patch: Partial<Pick<ProjectRecord, 'name' | 'approvalModeOverride' | 'extraDirectories'>>
+  ) => Promise<void>;
+  onDeleteProject?: (projectId: string) => Promise<void>;
+  onJumpToConversation?: (conversationId: string) => void;
   onReopenOnboarding?: () => void;
+  initialUpdateCheck?: import('../types').UpdateCheckResult | null;
+  onUpdateFound?: (res: import('../types').UpdateCheckResult) => void;
   onClose: () => void;
 }> = ({
   config,
@@ -195,12 +206,18 @@ export const SettingsModal: React.FC<{
   onImportLocalMcp,
   onSkillsChanged,
   onOpenProjectFolder,
+  onUpdateProject,
+  onDeleteProject,
+  onJumpToConversation,
   onReopenOnboarding,
+  initialUpdateCheck,
+  onUpdateFound,
   onClose
 }) => {
   const { t } = useI18n();
   const [tab, setTab] = useState<SettingsTab>(initialTab);
   const [search, setSearch] = useState('');
+  const [showAllProjects, setShowAllProjects] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [editingProvider, setEditingProvider] = useState<{
     open: boolean;
@@ -532,21 +549,48 @@ export const SettingsModal: React.FC<{
                     {t('set.mountedProjects')}
                   </div>
                   <div className="space-y-0.5">
-                    {projects.slice(0, 5).map((p) => (
+                    {(showAllProjects ? projects : projects.slice(0, 5)).map((p) => {
+                      const projTab: SettingsTab = `project:${p.id}`;
+                      const active = tab === projTab;
+                      return (
+                        <button
+                          key={p.id}
+                          type="button"
+                          onClick={() => {
+                            setTab(projTab);
+                            setNotice(null);
+                          }}
+                          title={`管理项目设置: ${p.path}`}
+                          className="flex w-full items-center gap-2 rounded-xl px-2.5 py-1.5 text-left text-[12.5px] transition"
+                          style={{
+                            backgroundColor: active ? 'var(--hh-selected)' : 'transparent',
+                            color: active ? 'var(--hh-fg)' : 'var(--hh-fg-secondary)',
+                            fontWeight: active ? 500 : 400
+                          }}
+                          onMouseEnter={(e) => {
+                            if (!active) e.currentTarget.style.backgroundColor = 'var(--hh-muted)';
+                          }}
+                          onMouseLeave={(e) => {
+                            if (!active) e.currentTarget.style.backgroundColor = 'transparent';
+                          }}
+                        >
+                          <Folder className="h-3.5 w-3.5 shrink-0 opacity-70" />
+                          <span className="truncate">{p.name}</span>
+                        </button>
+                      );
+                    })}
+                    {projects.length > 5 && (
                       <button
-                        key={p.id}
                         type="button"
-                        onClick={() => onOpenProjectFolder(p.path)}
-                        title={`打开文件夹: ${p.path}`}
-                        className="flex w-full items-center gap-2 rounded-xl px-2.5 py-1.5 text-left text-[12.5px] transition"
-                        style={{ color: 'var(--hh-fg-secondary)' }}
+                        onClick={() => setShowAllProjects((v) => !v)}
+                        className="w-full rounded-xl px-2.5 py-1 text-left text-[11.5px] transition"
+                        style={{ color: 'var(--hh-fg-subtle)' }}
                         onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = 'var(--hh-muted)')}
                         onMouseLeave={(e) => (e.currentTarget.style.backgroundColor = 'transparent')}
                       >
-                        <Folder className="h-3.5 w-3.5 shrink-0 opacity-70" />
-                        <span className="truncate">{p.name}</span>
+                        {showAllProjects ? '收起项目' : `显示全部 (${projects.length})`}
                       </button>
-                    ))}
+                    )}
                   </div>
                 </div>
               )}
@@ -557,7 +601,7 @@ export const SettingsModal: React.FC<{
               style={{ borderTop: '1px solid var(--hh-divider)', color: 'var(--hh-fg-subtle)' }}
             >
               <span>Half Harness</span>
-              <span className="hh-code-font">1.0.0</span>
+              <span className="hh-code-font">1.1.0</span>
             </div>
           </aside>
 
@@ -897,33 +941,22 @@ export const SettingsModal: React.FC<{
 
                   <div>
                     <div className="mb-2.5 text-[13px] font-medium" style={{ color: 'var(--hh-fg)' }}>
-                      {t('set.versionSection')}
+                      {t('set.versionSection')}与自动更新
                     </div>
-                    <div
-                      className="flex flex-wrap items-center justify-between gap-3 rounded-2xl px-4 py-3.5 text-[13px]"
-                      style={{ backgroundColor: 'var(--hh-card)', border: '1px solid var(--hh-border)' }}
-                    >
-                      <div className="flex items-center gap-3">
-                        <span className="font-medium" style={{ color: 'var(--hh-fg)' }}>
-                          {t('set.appVersion')}
-                        </span>
-                        <span className="hh-code-font text-[12.5px]" style={{ color: 'var(--hh-fg-muted)' }}>
-                          1.0.0
-                        </span>
-                      </div>
-                      {onReopenOnboarding && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            onClose();
-                            onReopenOnboarding();
-                          }}
-                          className="hh-btn-secondary px-3 py-1 text-[11.5px]"
-                        >
-                          重新查看首次引导
-                        </button>
-                      )}
-                    </div>
+                    <UpdateCard
+                      autoCheckUpdates={config.autoCheckUpdates !== false}
+                      initialResult={initialUpdateCheck}
+                      onToggleAutoCheck={(next) => void onUpdateConfig({ autoCheckUpdates: next })}
+                      onUpdateFound={onUpdateFound}
+                      onReopenOnboarding={
+                        onReopenOnboarding
+                          ? () => {
+                              onClose();
+                              onReopenOnboarding();
+                            }
+                          : undefined
+                      }
+                    />
                   </div>
                 </div>
               )}
@@ -957,26 +990,89 @@ export const SettingsModal: React.FC<{
                           }}
                         >
                           <div
-                            className="mb-3 flex h-20 items-center gap-2 rounded-xl p-2.5"
+                            className="relative mb-3 flex h-20 items-center gap-2 overflow-hidden rounded-xl p-2.5"
                             style={{ background: card.previewBg, border: '1px solid var(--hh-border)' }}
                           >
+                            {(card.id === 'frosted' || card.id === 'liquid') && (
+                              <>
+                                <span
+                                  aria-hidden="true"
+                                  className="pointer-events-none absolute -left-3 -top-3 h-14 w-14 rounded-full"
+                                  style={{
+                                    background:
+                                      card.id === 'liquid'
+                                        ? 'radial-gradient(circle, rgba(59,130,246,0.62) 0%, transparent 72%)'
+                                        : 'radial-gradient(circle, rgba(99,102,241,0.42) 0%, transparent 72%)'
+                                  }}
+                                />
+                                <span
+                                  aria-hidden="true"
+                                  className="pointer-events-none absolute -bottom-3 right-6 h-14 w-16 rounded-full"
+                                  style={{
+                                    background:
+                                      card.id === 'liquid'
+                                        ? 'radial-gradient(circle, rgba(14,165,233,0.58) 0%, transparent 72%)'
+                                        : 'radial-gradient(circle, rgba(236,72,153,0.34) 0%, transparent 72%)'
+                                  }}
+                                />
+                                <span
+                                  aria-hidden="true"
+                                  className="pointer-events-none absolute right-1 top-1 h-10 w-10 rounded-full"
+                                  style={{
+                                    background:
+                                      card.id === 'liquid'
+                                        ? 'radial-gradient(circle, rgba(168,85,247,0.52) 0%, transparent 72%)'
+                                        : 'radial-gradient(circle, rgba(56,189,248,0.38) 0%, transparent 72%)'
+                                  }}
+                                />
+                              </>
+                            )}
                             <div
-                              className="h-full w-10 rounded-lg"
+                              className="relative z-10 h-full w-10 rounded-lg"
                               style={{
                                 background: card.previewSheet,
-                                opacity: 0.85,
-                                border: '1px solid rgba(255,255,255,0.4)'
+                                backdropFilter:
+                                  card.id === 'liquid'
+                                    ? 'blur(10px) saturate(1.5)'
+                                    : card.id === 'frosted'
+                                      ? 'blur(8px)'
+                                      : undefined,
+                                border:
+                                  card.id === 'liquid'
+                                    ? '1px solid rgba(255,255,255,0.85)'
+                                    : card.id === 'frosted'
+                                      ? '1px solid rgba(255,255,255,0.7)'
+                                      : '1px solid rgba(128,128,128,0.16)',
+                                boxShadow:
+                                  card.id === 'liquid'
+                                    ? 'inset 0 1px 0 rgba(255,255,255,0.9), 0 4px 12px rgba(29,78,216,0.16)'
+                                    : undefined
                               }}
                             />
                             <div
-                              className="flex h-full flex-1 flex-col justify-between rounded-lg p-2"
+                              className="relative z-10 flex h-full flex-1 flex-col justify-between rounded-lg p-2"
                               style={{
                                 background: card.previewSheet,
-                                border: '1px solid rgba(255,255,255,0.55)'
+                                backdropFilter:
+                                  card.id === 'liquid'
+                                    ? 'blur(10px) saturate(1.5)'
+                                    : card.id === 'frosted'
+                                      ? 'blur(8px)'
+                                      : undefined,
+                                border:
+                                  card.id === 'liquid'
+                                    ? '1px solid rgba(255,255,255,0.9)'
+                                    : card.id === 'frosted'
+                                      ? '1px solid rgba(255,255,255,0.75)'
+                                      : '1px solid rgba(128,128,128,0.16)',
+                                boxShadow:
+                                  card.id === 'liquid'
+                                    ? 'inset 0 1px 0 rgba(255,255,255,0.95), 0 4px 14px rgba(29,78,216,0.18)'
+                                    : undefined
                               }}
                             >
                               <div
-                                className="h-2 w-16 rounded-full opacity-25"
+                                className="h-2 w-16 rounded-full opacity-35"
                                 style={{ backgroundColor: card.previewDot }}
                               />
                               <div className="flex justify-end">
@@ -1495,7 +1591,47 @@ export const SettingsModal: React.FC<{
               )}
 
               {/* TAB: USAGE HISTORY */}
-              {tab === 'usage' && <UsageTab onNotice={setNotice} />}
+              {tab === 'usage' && (
+                <UsageTab
+                  config={config}
+                  onUpdateConfig={onUpdateConfig}
+                  onJumpToConversation={(convId) => {
+                    onJumpToConversation?.(convId);
+                    onClose();
+                  }}
+                  onNotice={setNotice}
+                />
+              )}
+
+              {/* TAB: PROJECT DETAIL (Antigravity-style project management) */}
+              {tab.startsWith('project:') &&
+                (() => {
+                  const projectId = tab.slice('project:'.length);
+                  const proj = projects.find((p) => p.id === projectId);
+                  if (!proj) {
+                    return (
+                      <div className="py-12 text-center text-[13px]" style={{ color: 'var(--hh-fg-muted)' }}>
+                        该项目已被移除，请从左侧选择其他项目或设置项。
+                      </div>
+                    );
+                  }
+                  return (
+                    <ProjectDetailTab
+                      project={proj}
+                      onUpdateProject={async (id, patch) => {
+                        if (onUpdateProject) await onUpdateProject(id, patch);
+                      }}
+                      onDeleteProject={async (id) => {
+                        if (onDeleteProject) {
+                          await onDeleteProject(id);
+                          setTab('general');
+                        }
+                      }}
+                      onOpenFolder={onOpenProjectFolder}
+                      onNotice={setNotice}
+                    />
+                  );
+                })()}
 
               {/* TAB: SKILLS & CUSTOM SLASH COMMANDS */}
               {tab === 'skills' && (

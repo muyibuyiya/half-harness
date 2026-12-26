@@ -4,9 +4,14 @@ import {
   AtSign,
   BookOpen,
   Check,
+  ChevronDown,
+  ChevronRight,
+  ExternalLink,
   FileCode2,
   FileDiff,
+  Folder,
   FolderOpen,
+  FolderSearch,
   Globe,
   History,
   PauseCircle,
@@ -56,6 +61,54 @@ export interface TerminalChunk {
   stream: 'stdout' | 'stderr' | 'system';
 }
 
+interface FileTreeNode {
+  name: string;
+  path: string;
+  isDir: boolean;
+  children: FileTreeNode[];
+  fileCount: number;
+}
+
+function buildFileTree(paths: string[]): FileTreeNode[] {
+  const root: FileTreeNode = { name: '', path: '', isDir: true, children: [], fileCount: 0 };
+  for (const rawPath of paths) {
+    const segs = rawPath.replace(/\\/g, '/').split('/').filter(Boolean);
+    let cur = root;
+    let acc = '';
+    for (let i = 0; i < segs.length; i++) {
+      const seg = segs[i];
+      acc = acc ? `${acc}/${seg}` : seg;
+      const isDir = i < segs.length - 1;
+      let child = cur.children.find((c) => c.name === seg && c.isDir === isDir);
+      if (!child) {
+        child = { name: seg, path: acc, isDir, children: [], fileCount: 0 };
+        cur.children.push(child);
+      }
+      if (!isDir) {
+        // increment ancestor file counts
+        let p = root;
+        for (let j = 0; j < segs.length - 1; j++) {
+          const next = p.children.find((c) => c.name === segs[j] && c.isDir);
+          if (next) {
+            next.fileCount++;
+            p = next;
+          }
+        }
+      }
+      cur = child;
+    }
+  }
+  const sortTree = (nodes: FileTreeNode[]) => {
+    nodes.sort((a, b) => {
+      if (a.isDir !== b.isDir) return a.isDir ? -1 : 1;
+      return a.name.localeCompare(b.name);
+    });
+    for (const n of nodes) if (n.isDir) sortTree(n.children);
+  };
+  sortTree(root.children);
+  return root.children;
+}
+
 function stripAnsi(str: string): string {
   // Strip ANSI CSI/OSC escape codes cleanly for readable monospaced terminal output
   return str.replace(/\x1B\[[0-9;]*[A-Za-z]|\x1B\][^\x07]*\x07/g, '');
@@ -65,6 +118,7 @@ export const RightDrawer: React.FC<{
   activeTab: RightDrawerTab;
   onTabChange: (tab: RightDrawerTab) => void;
   focusedFile: FileChangeItem | null;
+  externalPreviewFile?: { relPath: string; nonce: number } | null;
   artifacts: ArtifactItem[];
   workspaceFiles: string[];
   projectContext: ProjectContextSnapshot;
@@ -101,6 +155,7 @@ export const RightDrawer: React.FC<{
   activeTab,
   onTabChange,
   focusedFile,
+  externalPreviewFile,
   artifacts,
   workspaceFiles,
   projectContext,
@@ -138,6 +193,7 @@ export const RightDrawer: React.FC<{
   const [width, setWidth] = useState(410);
   const [reviewSubTab, setReviewSubTab] = useState<'session' | 'git'>('git');
   const [fileFilter, setFileFilter] = useState('');
+  const [expandedDirs, setExpandedDirs] = useState<Set<string>>(new Set());
   const [previewPath, setPreviewPath] = useState<string | null>(null);
   const [previewContent, setPreviewContent] = useState<string | null>(null);
   const [previewError, setPreviewError] = useState<string | null>(null);
@@ -171,6 +227,12 @@ export const RightDrawer: React.FC<{
     }
   }, [activeTab]);
 
+  useEffect(() => {
+    if (externalPreviewFile?.relPath) {
+      void openFilePreview(externalPreviewFile.relPath);
+    }
+  }, [externalPreviewFile?.nonce]);
+
   const startResize = (e: React.MouseEvent) => {
     e.preventDefault();
     const startX = e.clientX;
@@ -189,8 +251,114 @@ export const RightDrawer: React.FC<{
 
   const filteredFiles = useMemo(() => {
     const q = fileFilter.trim().toLowerCase();
-    return workspaceFiles.filter((f) => (q ? f.toLowerCase().includes(q) : true)).slice(0, 150);
+    return workspaceFiles.filter((f) => (q ? f.toLowerCase().includes(q) : true)).slice(0, 600);
   }, [workspaceFiles, fileFilter]);
+
+  const fileTree = useMemo(() => buildFileTree(filteredFiles), [filteredFiles]);
+
+  const toggleDir = (dirPath: string) => {
+    setExpandedDirs((prev) => {
+      const next = new Set(prev);
+      if (next.has(dirPath)) next.delete(dirPath);
+      else next.add(dirPath);
+      return next;
+    });
+  };
+
+  const renderTreeNodes = (nodes: FileTreeNode[], depth = 0): React.ReactNode => {
+    const forceExpand = fileFilter.trim().length > 0;
+    return nodes.map((node) => {
+      if (node.isDir) {
+        const isOpen = forceExpand || expandedDirs.has(node.path) || depth === 0 && nodes.length <= 4;
+        return (
+          <div key={`dir:${node.path}`}>
+            <button
+              type="button"
+              onClick={() => toggleDir(node.path)}
+              className="flex w-full items-center gap-1.5 rounded-lg py-1 pr-2 text-left transition hover:bg-black/5 dark:hover:bg-white/5"
+              style={{ paddingLeft: 6 + depth * 14 }}
+            >
+              {isOpen ? (
+                <ChevronDown className="h-3 w-3 shrink-0 opacity-60" />
+              ) : (
+                <ChevronRight className="h-3 w-3 shrink-0 opacity-60" />
+              )}
+              {isOpen ? (
+                <FolderOpen className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--hh-amber)' }} />
+              ) : (
+                <Folder className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--hh-amber)' }} />
+              )}
+              <span className="truncate text-[11.5px] font-medium" style={{ color: 'var(--hh-fg)' }}>
+                {node.name}
+              </span>
+              <span className="hh-code-font ml-auto shrink-0 text-[10px]" style={{ color: 'var(--hh-fg-subtle)' }}>
+                {node.fileCount}
+              </span>
+            </button>
+            {isOpen && renderTreeNodes(node.children, depth + 1)}
+          </div>
+        );
+      }
+
+      return (
+        <div
+          key={`file:${node.path}`}
+          className="group flex items-center justify-between gap-1 rounded-lg py-1 pr-1.5 transition"
+          style={{
+            paddingLeft: 20 + depth * 14,
+            backgroundColor: previewPath === node.path ? 'var(--hh-selected)' : 'transparent'
+          }}
+          onMouseEnter={(e) => {
+            if (previewPath !== node.path) e.currentTarget.style.backgroundColor = 'var(--hh-muted)';
+          }}
+          onMouseLeave={(e) => {
+            if (previewPath !== node.path) e.currentTarget.style.backgroundColor = 'transparent';
+          }}
+        >
+          <button
+            type="button"
+            onClick={() => void openFilePreview(node.path)}
+            className="flex min-w-0 flex-1 items-center gap-1.5 text-left"
+            title={node.path}
+          >
+            <FileCode2 className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--hh-accent)' }} />
+            <span className="hh-code-font truncate text-[11.5px]" style={{ color: 'var(--hh-fg)' }}>
+              {node.name}
+            </span>
+          </button>
+          <div className="flex shrink-0 items-center gap-0.5 opacity-0 transition group-hover:opacity-100">
+            <button
+              type="button"
+              title="在资源管理器中定位"
+              onClick={() => void window.halfHarness.revealInExplorer(node.path)}
+              className="rounded-md p-1"
+              style={{ color: 'var(--hh-fg-muted)' }}
+            >
+              <FolderSearch className="h-3 w-3" />
+            </button>
+            <button
+              type="button"
+              title="用默认应用打开"
+              onClick={() => void window.halfHarness.openFileWithDefaultApp(node.path)}
+              className="rounded-md p-1"
+              style={{ color: 'var(--hh-fg-muted)' }}
+            >
+              <ExternalLink className="h-3 w-3" />
+            </button>
+            <button
+              type="button"
+              title="引用此文件到输入框 (@file)"
+              onClick={() => onInsertFileRef(node.path)}
+              className="rounded-md p-1"
+              style={{ color: 'var(--hh-accent)' }}
+            >
+              <AtSign className="h-3 w-3" />
+            </button>
+          </div>
+        </div>
+      );
+    });
+  };
 
   const openFilePreview = async (relPath: string) => {
     setPreviewPath(relPath);
@@ -511,42 +679,8 @@ export const RightDrawer: React.FC<{
             </div>
           ) : (
             <>
-              <div className="max-h-56 space-y-0.5 overflow-y-auto pr-0.5">
-                {filteredFiles.map((f) => (
-                  <div
-                    key={f}
-                    className="group flex items-center justify-between gap-1 rounded-xl px-2 py-1.5 transition"
-                    style={{
-                      backgroundColor: previewPath === f ? 'var(--hh-selected)' : 'transparent'
-                    }}
-                    onMouseEnter={(e) => {
-                      if (previewPath !== f) e.currentTarget.style.backgroundColor = 'var(--hh-muted)';
-                    }}
-                    onMouseLeave={(e) => {
-                      if (previewPath !== f) e.currentTarget.style.backgroundColor = 'transparent';
-                    }}
-                  >
-                    <button
-                      type="button"
-                      onClick={() => void openFilePreview(f)}
-                      className="flex min-w-0 flex-1 items-center gap-1.5 text-left"
-                    >
-                      <FileCode2 className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--hh-accent)' }} />
-                      <span className="hh-code-font truncate text-[11.5px]" style={{ color: 'var(--hh-fg)' }}>
-                        {f}
-                      </span>
-                    </button>
-                    <button
-                      type="button"
-                      title="引用此文件到输入框 (@file)"
-                      onClick={() => onInsertFileRef(f)}
-                      className="rounded-md p-1 opacity-0 transition group-hover:opacity-100"
-                      style={{ color: 'var(--hh-accent)' }}
-                    >
-                      <AtSign className="h-3 w-3" />
-                    </button>
-                  </div>
-                ))}
+              <div className="max-h-60 space-y-0.5 overflow-y-auto pr-0.5">
+                {renderTreeNodes(fileTree)}
               </div>
 
               {previewPath && (
@@ -555,18 +689,38 @@ export const RightDrawer: React.FC<{
                   style={{ backgroundColor: 'var(--hh-well)', border: '1px solid var(--hh-border)' }}
                 >
                   <div
-                    className="flex items-center justify-between px-3 py-1.5 text-[11px]"
+                    className="flex items-center justify-between gap-1.5 px-3 py-1.5 text-[11px]"
                     style={{ borderBottom: '1px solid var(--hh-border)', color: 'var(--hh-fg-muted)' }}
                   >
-                    <span className="hh-code-font truncate">{previewPath}</span>
-                    <button
-                      type="button"
-                      onClick={() => onInsertFileRef(previewPath)}
-                      className="shrink-0 rounded-full px-2 py-0.5 text-[10.5px] font-medium"
-                      style={{ backgroundColor: 'var(--hh-accent-soft)', color: 'var(--hh-accent)' }}
-                    >
-                      @ 引用
-                    </button>
+                    <span className="hh-code-font min-w-0 flex-1 truncate" title={previewPath}>
+                      {previewPath}
+                    </span>
+                    <div className="flex shrink-0 items-center gap-1">
+                      <button
+                        type="button"
+                        title="在资源管理器中定位"
+                        onClick={() => void window.halfHarness.revealInExplorer(previewPath)}
+                        className="rounded p-1 hover:bg-black/5 dark:hover:bg-white/5"
+                      >
+                        <FolderSearch className="h-3 w-3" />
+                      </button>
+                      <button
+                        type="button"
+                        title="用默认应用打开"
+                        onClick={() => void window.halfHarness.openFileWithDefaultApp(previewPath)}
+                        className="rounded p-1 hover:bg-black/5 dark:hover:bg-white/5"
+                      >
+                        <ExternalLink className="h-3 w-3" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onInsertFileRef(previewPath)}
+                        className="shrink-0 rounded-full px-2 py-0.5 text-[10.5px] font-medium"
+                        style={{ backgroundColor: 'var(--hh-accent-soft)', color: 'var(--hh-accent)' }}
+                      >
+                        @ 引用
+                      </button>
+                    </div>
                   </div>
                   <div className="min-h-0 flex-1 overflow-auto p-2.5">
                     {previewError ? (

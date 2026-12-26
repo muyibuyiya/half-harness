@@ -1,9 +1,10 @@
 import React, { useState } from 'react';
-import { ChevronRight, FileCode2, FileDiff, RotateCcw } from 'lucide-react';
+import { ChevronRight, ExternalLink, FileCode2, FileDiff, FolderSearch, RotateCcw } from 'lucide-react';
 import type { FileChangeItem } from '../types';
 
 /**
- * Antigravity / ZCode turn-footer summary card: "已更改 N 个文件 +X -Y > [审查]"
+ * Antigravity / DSH turn-footer summary card: "已更改 N 个文件 +X -Y > [审查]"
+ * Includes 1-click Reveal in Explorer & Open with Default App per file.
  */
 export const ChangedFilesCard: React.FC<{
   files: FileChangeItem[];
@@ -87,25 +88,48 @@ export const ChangedFilesCard: React.FC<{
           }}
         >
           {files.map((f) => (
-            <button
+            <div
               key={f.filePath}
-              type="button"
-              onClick={() => onReview(f)}
-              className="flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-[12px] transition"
+              className="group flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-[12px] transition"
               onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = 'var(--hh-muted)')}
               onMouseLeave={(e) => (e.currentTarget.style.backgroundColor = 'transparent')}
             >
-              <span className="flex min-w-0 items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => onReview(f)}
+                className="flex min-w-0 flex-1 items-center gap-1.5 text-left"
+              >
                 <FileCode2 className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--hh-accent)' }} />
                 <span className="hh-code-font truncate" style={{ color: 'var(--hh-fg)' }}>
                   {f.relPath}
                 </span>
-              </span>
-              <span className="tabular-nums hh-code-font flex shrink-0 items-center gap-1 text-[11.5px]">
-                <span style={{ color: 'var(--hh-green)' }}>+{f.additions}</span>
-                <span style={{ color: 'var(--hh-red)' }}>-{f.deletions}</span>
-              </span>
-            </button>
+              </button>
+
+              <div className="flex shrink-0 items-center gap-1.5">
+                <button
+                  type="button"
+                  title="在资源管理器中定位"
+                  onClick={() => void window.halfHarness.revealInExplorer(f.filePath)}
+                  className="rounded p-1 opacity-0 transition group-hover:opacity-80 hover:!opacity-100"
+                  style={{ color: 'var(--hh-fg-muted)' }}
+                >
+                  <FolderSearch className="h-3.5 w-3.5" />
+                </button>
+                <button
+                  type="button"
+                  title="用默认应用打开"
+                  onClick={() => void window.halfHarness.openFileWithDefaultApp(f.filePath)}
+                  className="rounded p-1 opacity-0 transition group-hover:opacity-80 hover:!opacity-100"
+                  style={{ color: 'var(--hh-fg-muted)' }}
+                >
+                  <ExternalLink className="h-3.5 w-3.5" />
+                </button>
+                <span className="tabular-nums hh-code-font flex items-center gap-1 text-[11.5px]">
+                  <span style={{ color: 'var(--hh-green)' }}>+{f.additions}</span>
+                  <span style={{ color: 'var(--hh-red)' }}>-{f.deletions}</span>
+                </span>
+              </div>
+            </div>
           ))}
         </div>
       )}

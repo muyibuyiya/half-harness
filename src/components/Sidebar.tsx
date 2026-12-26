@@ -437,36 +437,6 @@ export const Sidebar: React.FC<{
             <Columns2 className="h-4 w-4" style={{ color: 'var(--hh-fg-muted)' }} />
             <span>{t('side.ensemble')}</span>
           </button>
-          <button
-            type="button"
-            onClick={() => onOpenSettings('prompts')}
-            className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-1.5 text-[13px] transition"
-            onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = 'var(--hh-muted)')}
-            onMouseLeave={(e) => (e.currentTarget.style.backgroundColor = 'transparent')}
-          >
-            <SlidersHorizontal className="h-4 w-4" style={{ color: 'var(--hh-fg-muted)' }} />
-            <span>{t('side.prompts')}</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => onOpenSettings('mcp')}
-            className="flex w-full items-center justify-between rounded-xl px-2.5 py-1.5 text-[13px] transition"
-            onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = 'var(--hh-muted)')}
-            onMouseLeave={(e) => (e.currentTarget.style.backgroundColor = 'transparent')}
-          >
-            <span className="flex items-center gap-2.5">
-              <Plug className="h-4 w-4" style={{ color: 'var(--hh-fg-muted)' }} />
-              <span>{t('side.mcp')}</span>
-            </span>
-            {mcpToolCount > 0 && (
-              <span
-                className="tabular-nums rounded-full px-1.5 py-0.5 text-[10px] font-medium"
-                style={{ backgroundColor: 'var(--hh-accent-soft)', color: 'var(--hh-accent)' }}
-              >
-                {mcpToolCount}
-              </span>
-            )}
-          </button>
         </div>
       </div>
 

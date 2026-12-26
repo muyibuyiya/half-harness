@@ -56,6 +56,7 @@ import {
   registerProcessManager,
   resolveWorkspacePath
 } from './core/tools';
+import { AppUpdater } from './core/updater';
 import { UsageStore } from './core/usageStore';
 import { registerRuntimeIpc } from './ipc/registerRuntimeIpc';
 import type {
@@ -71,6 +72,9 @@ import type {
   ModelConfigItem,
   PaneDescriptor,
   PluginSourceKind,
+  ProjectCustomizationItem,
+  ProjectCustomizationSummary,
+  ProjectRecord,
   ShortcutActionId,
   ThemeMode
 } from './core/types';
@@ -561,7 +565,9 @@ const sessionManager = new SessionManager(
       projectId: proj?.id ?? null,
       projectName: proj?.name ?? '未关联项目',
       workspaceDir: proj?.path ?? (conv ? '' : currentConfig.workspaceDir),
-      conversationId: conv?.id ?? conversationId ?? data?.activeConversationId ?? null
+      conversationId: conv?.id ?? conversationId ?? data?.activeConversationId ?? null,
+      approvalModeOverride: proj?.approvalModeOverride,
+      extraDirectories: proj?.extraDirectories
     };
   },
   (conversationId) => {
@@ -773,7 +779,12 @@ ipcMain.handle('config:update', async (_event, next: Partial<HarnessConfig>) => 
     shortcuts: { ...currentConfig.shortcuts, ...(next.shortcuts ?? {}) },
     permissions: { ...currentConfig.permissions, ...(next.permissions ?? {}) },
     hooks: { ...currentConfig.hooks, ...(next.hooks ?? {}) },
-    browser: { ...currentConfig.browser, ...(next.browser ?? {}) }
+    browser: { ...currentConfig.browser, ...(next.browser ?? {}) },
+    customModelPricing:
+      next.customModelPricing !== undefined
+        ? next.customModelPricing
+        : currentConfig.customModelPricing,
+    usageCurrency: next.usageCurrency ?? currentConfig.usageCurrency
   };
   saveConfig(currentConfig);
   applySystemBehaviors(currentConfig);
@@ -887,6 +898,28 @@ ipcMain.handle('store:deleteProject', (_event, projectId: string) => {
 });
 
 ipcMain.handle(
+  'store:updateProject',
+  (
+    _event,
+    projectId: string,
+    patch: Partial<Pick<ProjectRecord, 'name' | 'approvalModeOverride' | 'extraDirectories'>>
+  ) => {
+    return workspaceStore.updateProject(projectId, patch);
+  }
+);
+
+ipcMain.handle('project:pickExtraDir', async (_event, defaultDir?: string) => {
+  if (!mainWindow) return null;
+  const res = await dialog.showOpenDialog(mainWindow, {
+    title: '选择要关联到项目的目录',
+    properties: ['openDirectory'],
+    defaultPath: defaultDir || currentConfig.workspaceDir || undefined
+  });
+  if (res.canceled || res.filePaths.length === 0) return null;
+  return res.filePaths[0];
+});
+
+ipcMain.handle(
   'store:saveConversation',
   (_event, conv: ConversationRecord, opts?: { keepActive?: boolean }) => {
     return workspaceStore.saveConversation(conv, opts);
@@ -949,6 +982,67 @@ ipcMain.handle('shell:openFolder', async (_event, folderPath: string) => {
   }
   if (existsSync(folderPath)) await shell.openPath(folderPath);
   return { ok: true };
+});
+
+ipcMain.handle('shell:revealInFolder', async (_event, targetPath: string) => {
+  if (!targetPath) return { ok: false };
+  const resolved = path.isAbsolute(targetPath)
+    ? targetPath
+    : currentConfig.workspaceDir
+      ? path.resolve(currentConfig.workspaceDir, targetPath)
+      : targetPath;
+  if (!existsSync(resolved)) return { ok: false };
+  shell.showItemInFolder(resolved);
+  return { ok: true };
+});
+
+ipcMain.handle('shell:openPath', async (_event, targetPath: string) => {
+  if (!targetPath) return { ok: false };
+  const resolved = path.isAbsolute(targetPath)
+    ? targetPath
+    : currentConfig.workspaceDir
+      ? path.resolve(currentConfig.workspaceDir, targetPath)
+      : targetPath;
+  if (!existsSync(resolved)) return { ok: false };
+  const errMsg = await shell.openPath(resolved);
+  return { ok: !errMsg, error: errMsg || undefined };
+});
+
+// --- Built-in In-App Auto-Updater IPC ---
+const appUpdater = new AppUpdater(app.getVersion() || '1.1.0', (ev) => {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send('update:progress', ev);
+  }
+});
+
+ipcMain.handle('update:check', async () => appUpdater.checkForUpdates());
+
+ipcMain.handle(
+  'update:download',
+  async (
+    _event,
+    opts: { downloadUrl: string; assetName: string; expectedSha256?: string }
+  ) => appUpdater.downloadUpdate(opts)
+);
+
+ipcMain.handle('update:cancel', () => {
+  appUpdater.cancelDownload();
+  return { ok: true };
+});
+
+ipcMain.handle('update:install', (_event, filePath: string) => {
+  const res = appUpdater.launchInstallerForUpdate({
+    installerPath: filePath,
+    isPackaged: app.isPackaged,
+    execPath: process.execPath
+  });
+  if (res.ok && res.mode === 'dev_reveal') {
+    shell.showItemInFolder(filePath);
+  } else if (res.ok && res.mode === 'updater') {
+    isQuitting = true;
+    setTimeout(() => app.quit(), 250);
+  }
+  return res;
 });
 
 // --- Embedded Browser Management IPC ---
@@ -1347,6 +1441,80 @@ ipcMain.handle('project:appendMemory', (_event, snippet: string) => {
   return saveProjectMemory(currentConfig.workspaceDir, snippet, 'append');
 });
 
+ipcMain.handle('project:saveMemoryAtPath', (_event, projectPath: string, content: string) => {
+  return saveProjectMemory(projectPath, content, 'replace');
+});
+
+ipcMain.handle(
+  'project:inspectCustomizations',
+  (_event, projectPath: string): ProjectCustomizationSummary => {
+    const toTok = (chars: number) => Math.max(1, Math.round(chars / 3.2));
+    const projCtx = loadProjectContext(projectPath);
+    const rules: ProjectCustomizationItem[] = [];
+    const memory: ProjectCustomizationItem[] = [];
+
+    for (const r of projCtx.snapshot.rules) {
+      const fullPath = path.join(projectPath, r.relPath);
+      const item: ProjectCustomizationItem = {
+        id: `${r.kind}:${r.relPath}`,
+        name: r.name,
+        tokens: toTok(r.size),
+        detail: r.relPath,
+        filePath: fullPath,
+        scope: 'project'
+      };
+      if (r.kind === 'memory') memory.push(item);
+      else rules.push(item);
+    }
+
+    const pluginBundle = pluginManager.getActiveBundle();
+    for (const pr of pluginBundle.rules) {
+      rules.push({
+        id: `plugin-rule:${pr.pluginName}:${pr.name}`,
+        name: pr.name,
+        tokens: toTok(pr.content.length),
+        detail: `插件规则 · ${pr.pluginName}`,
+        scope: 'plugin',
+        pluginName: pr.pluginName
+      });
+    }
+
+    const skillsSnap = discoverSkillsAndCommands(projectPath);
+    const skills: ProjectCustomizationItem[] = skillsSnap.skills.map((s) => ({
+      id: s.id,
+      name: s.name,
+      tokens: toTok(s.name.length + s.description.length + 18),
+      detail: s.description,
+      filePath: s.filePath,
+      scope: s.pluginName ? 'plugin' : s.scope,
+      pluginName: s.pluginName
+    }));
+
+    const mcpToolsList = mcpManager.getTools();
+    const mcpTools: ProjectCustomizationItem[] = mcpToolsList.map((t) => ({
+      id: `mcp:${t.name}`,
+      name: t.name,
+      tokens: toTok(JSON.stringify({ name: t.name, desc: t.description, schema: t.inputSchema }).length),
+      detail: t.description || 'MCP 工具',
+      scope: 'global'
+    }));
+
+    const sum = (arr: ProjectCustomizationItem[]) => arr.reduce((a, b) => a + b.tokens, 0);
+    const totalTokens = sum(rules) + sum(memory) + sum(skills) + sum(mcpTools);
+    return {
+      projectPath,
+      budgetTokens: 20_000,
+      totalTokens,
+      rules,
+      memory,
+      skills,
+      mcpTools,
+      memoryContent: projCtx.snapshot.memoryContent,
+      memoryPath: projCtx.snapshot.memoryPath
+    };
+  }
+);
+
 // --- Notifications, White-Box Context Inspector & Markdown Export IPC ---
 
 ipcMain.handle(
@@ -1393,14 +1561,21 @@ ipcMain.handle(
       DEFAULT_PROMPT_PROFILES[0];
 
     const mcpTools = mcpManager.getTools();
+    const pluginTools = toolRegistry.getDefinitions();
     const collabTools = [
       ...COLLAB_TOOLS,
       ...(descriptor.role === 'orchestrator' && currentConfig.orchestrator.enabled
         ? ORCHESTRATOR_TOOLS
         : [])
     ];
-    const allTools = [...BUILTIN_TOOLS, ...collabTools, ...mcpTools];
+    const allTools = [...BUILTIN_TOOLS, ...pluginTools, ...collabTools, ...mcpTools];
 
+    const activeEp =
+      currentConfig.endpoints.find((e) => e.id === descriptor.endpointId) ??
+      currentConfig.endpoints.find((e) => e.id === currentConfig.defaultEndpointId);
+    const activeProj = workspaceStore?.getData().projects.find(
+      (p) => path.resolve(p.path).toLowerCase() === path.resolve(currentConfig.workspaceDir || '').toLowerCase()
+    );
     const assembledSystemPrompt = buildSystemPrompt({
       profile,
       workspaceDir: currentConfig.workspaceDir,
@@ -1413,7 +1588,12 @@ ipcMain.handle(
       sharedBoard: sessionManager.getSharedBoard(),
       ensemble: currentConfig.ensemble,
       orchestrator: currentConfig.orchestrator,
-      tools: allTools
+      tools: allTools,
+      activeModel: descriptor.model || currentConfig.defaultModel,
+      providerName: activeEp?.name,
+      protocol: descriptor.protocol,
+      reasoningEffort: descriptor.reasoningEffort,
+      extraDirectories: activeProj?.extraDirectories
     });
 
     const projCtx = loadProjectContext(currentConfig.workspaceDir);
@@ -1424,15 +1604,56 @@ ipcMain.handle(
     const skillsSnap = discoverSkillsAndCommands(currentConfig.workspaceDir);
     const skillsChars = skillsSnap.skills.reduce((s, sk) => s + sk.name.length + sk.description.length + 12, 0);
     const corePromptChars = Math.max(0, assembledSystemPrompt.length - rulesChars - memoryChars - skillsChars);
+    const toTok = (c: number) => Math.round(c / 3.2);
+    const toolTok = (t: (typeof allTools)[number]) =>
+      toTok(JSON.stringify({ name: t.name, desc: t.description, schema: t.inputSchema }).length);
+
+    const buildGroup = (
+      group: 'builtin' | 'collab' | 'plugin' | 'mcp',
+      label: string,
+      list: typeof allTools
+    ) => {
+      const scored = list
+        .map((t) => ({ name: t.name, tokens: toolTok(t) }))
+        .sort((a, b) => b.tokens - a.tokens);
+      return {
+        group,
+        label,
+        count: list.length,
+        tokens: scored.reduce((s, x) => s + x.tokens, 0),
+        topTools: scored.slice(0, 6)
+      };
+    };
+
+    const toolGroups = [
+      buildGroup('builtin', '内置核心工具', BUILTIN_TOOLS),
+      buildGroup('collab', '编排与协奏工具', collabTools),
+      buildGroup('plugin', '插件扩展工具', pluginTools),
+      buildGroup('mcp', 'MCP 外部工具', mcpTools)
+    ].filter((g) => g.count > 0);
+
     const toolsChars = JSON.stringify(
       allTools.map((t) => ({ name: t.name, desc: t.description, schema: t.inputSchema }))
     ).length;
-    const historyChars = history.reduce(
-      (s, m) => s + (m.content?.length ?? 0) + (m.images?.length ? m.images.length * 4000 : 0),
-      0
-    );
 
-    const toTok = (c: number) => Math.round(c / 3.2);
+    const messageBreakdown = history.map((m, index) => {
+      const textChars = (m.content?.length ?? 0) + (m.reasoningContent?.length ?? 0);
+      const imageCount = m.images?.length ?? 0;
+      const toolCallChars = m.toolCalls?.length ? JSON.stringify(m.toolCalls).length : 0;
+      const chars = textChars + toolCallChars + imageCount * 4000;
+      return {
+        index,
+        role: m.role,
+        preview: (m.content || (imageCount > 0 ? `[${imageCount} 张图片]` : '')).replace(/\s+/g, ' ').slice(0, 140),
+        tokens: toTok(chars),
+        chars,
+        imageCount,
+        isCompacted: (m.content ?? '').startsWith('[Auto-Compacted') || (m.content ?? '').startsWith('### 上下文压缩摘要')
+      };
+    });
+
+    const historyChars = messageBreakdown.reduce((s, m) => s + m.chars, 0);
+
     const sections = [
       { id: 'core', label: '内置/自定义系统提示词', chars: corePromptChars, tokens: toTok(corePromptChars), color: '#3b82f6' },
       { id: 'rules', label: '项目规则 (AGENTS/CLAUDE.md)', chars: rulesChars, tokens: toTok(rulesChars), color: '#8b5cf6' },
@@ -1441,6 +1662,41 @@ ipcMain.handle(
       { id: 'tools', label: `工具 Schema (${allTools.length} 个)`, chars: toolsChars, tokens: toTok(toolsChars), color: '#f59e0b' },
       { id: 'history', label: `对话历史 (${history.length} 条)`, chars: historyChars, tokens: toTok(historyChars), color: '#10b981' }
     ];
+
+    const baseTokens = sections
+      .filter((s) => s.id !== 'history')
+      .reduce((sum, s) => sum + s.tokens, 0);
+    const turnGrowth: Array<{ turn: number; label: string; cumulativeTokens: number; addedTokens: number }> = [];
+    let runningCum = baseTokens;
+    let turnNum = 0;
+    let bucketTokens = 0;
+    for (const item of messageBreakdown) {
+      if (item.role === 'user') {
+        if (turnNum > 0) {
+          runningCum += bucketTokens;
+          turnGrowth.push({
+            turn: turnNum,
+            label: `第 ${turnNum} 轮`,
+            cumulativeTokens: runningCum,
+            addedTokens: bucketTokens
+          });
+        }
+        turnNum++;
+        bucketTokens = item.tokens;
+      } else {
+        if (turnNum === 0) turnNum = 1;
+        bucketTokens += item.tokens;
+      }
+    }
+    if (turnNum > 0) {
+      runningCum += bucketTokens;
+      turnGrowth.push({
+        turn: turnNum,
+        label: `第 ${turnNum} 轮`,
+        cumulativeTokens: runningCum,
+        addedTokens: bucketTokens
+      });
+    }
 
     const ep = currentConfig.endpoints.find((e) => e.id === descriptor.endpointId);
     const modelMeta = ep?.models.find((m) => m.id === descriptor.model);
@@ -1452,7 +1708,10 @@ ipcMain.handle(
       contextWindow,
       model: descriptor.model || '(未选择模型)',
       sections,
-      assembledSystemPrompt
+      assembledSystemPrompt,
+      toolGroups,
+      messageBreakdown,
+      turnGrowth
     };
   }
 );

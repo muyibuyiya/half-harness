@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { Check, Copy, FileCode2 } from 'lucide-react';
@@ -45,12 +45,69 @@ const CodeBlock: React.FC<{ language?: string; code: string }> = ({ language, co
   );
 };
 
-const FILE_EXT_RE = /^[A-Za-z0-9_./\\-]+\.(ts|tsx|js|jsx|mjs|cjs|json|css|html|md|py|gd|tscn|tres|cmd|ps1|yml|yaml|toml|sh|rs|go|vue|svelte)$/;
+/**
+ * 1. Disable CommonMark 4-space indented code blocks outside fenced ``` blocks so natural
+ *    prose paragraphs indented by model streams are NEVER accidentally swallowed into a CodeBlock.
+ * 2. Fix CommonMark CJK punctuation emphasis edge-case where `**时间：**2026` or `**「词」**后`
+ *    fails to parse bold and leaks raw `**` markers.
+ */
+function preprocessMarkdown(markdown: string): string {
+  const lines = markdown.split(/\r?\n/);
+  let inFence = false;
+  let fenceChar = '';
+  let fenceLen = 0;
+
+  const processed = lines.map((line) => {
+    const fenceMatch = /^\s{0,3}(`{3,}|~{3,})/.exec(line);
+    if (fenceMatch) {
+      const marker = fenceMatch[1];
+      if (!inFence) {
+        inFence = true;
+        fenceChar = marker[0];
+        fenceLen = marker.length;
+      } else if (marker[0] === fenceChar && marker.length >= fenceLen && /^\s*$/.test(line.slice(fenceMatch[0].length))) {
+        inFence = false;
+      }
+      return line;
+    }
+    if (inFence) return line;
+
+    // Strip accidental 4+ leading spaces / leading tabs on non-list prose lines so
+    // CommonMark never mistakes normal text for an indented code block.
+    let out = line;
+    if (/^(?:\t| {4,})(?!\s*(?:[-*+]|\d+[.)])\s)/.test(out)) {
+      out = out.replace(/^(?:\t+| {4,})/, '');
+    }
+
+    // Fix CJK punctuation adjacent to **bold** outside inline code spans
+    const inlineParts = out.split(/(`[^`\n]+`)/g);
+    out = inlineParts
+      .map((part, idx) => {
+        if (idx % 2 === 1) return part;
+        let s = part;
+        // Closing ** preceded by punctuation and followed directly by non-space text
+        s = s.replace(/(\*\*[^*\n]+?[：:，,。！？；、）》」】”’?!.;,)\]]\*\*)(?=[^\s*])/g, '$1 ');
+        // Opening ** preceded by non-space text and immediately followed by CJK/opening punctuation
+        s = s.replace(/([^\s*])(\*\*[（(《「【“‘])/g, '$1 $2');
+        return s;
+      })
+      .join('');
+    return out;
+  });
+
+  return processed.join('\n');
+}
+
+const FILE_EXT_RE =
+  /^[A-Za-z0-9_./\\-]+\.(ts|tsx|js|jsx|mjs|cjs|json|css|html|md|py|gd|tscn|tres|cmd|ps1|yml|yaml|toml|sh|rs|go|vue|svelte)$/;
 
 export const MarkdownRenderer: React.FC<{
   content: string;
   onOpenLink?: (url: string) => void;
-}> = ({ content, onOpenLink }) => {
+  onOpenFile?: (relPath: string) => void;
+}> = ({ content, onOpenLink, onOpenFile }) => {
+  const normalized = useMemo(() => preprocessMarkdown(content), [content]);
+
   return (
     <div className="hh-prose">
       <ReactMarkdown
@@ -81,6 +138,23 @@ export const MarkdownRenderer: React.FC<{
             }
             const trimmed = raw.trim();
             if (FILE_EXT_RE.test(trimmed)) {
+              if (onOpenFile) {
+                return (
+                  <button
+                    type="button"
+                    onClick={() => onOpenFile(trimmed)}
+                    title={`在右侧预览 ${trimmed}`}
+                    className="hh-code-font inline-flex cursor-pointer items-center gap-1 rounded-md px-1.5 py-0.5 align-baseline text-[12.5px] font-medium transition hover:opacity-80"
+                    style={{
+                      backgroundColor: 'var(--hh-muted)',
+                      color: 'var(--hh-fg)'
+                    }}
+                  >
+                    <FileCode2 className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--hh-accent)' }} />
+                    {trimmed}
+                  </button>
+                );
+              }
               return (
                 <span
                   className="hh-code-font inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 align-baseline text-[12.5px] font-medium"
@@ -110,13 +184,29 @@ export const MarkdownRenderer: React.FC<{
           table({ children }) {
             return (
               <div className="my-3 overflow-x-auto">
-                <table>{children}</table>
+                <table className="w-full">{children}</table>
               </div>
+            );
+          },
+          th({ children, ...props }) {
+            return (
+              <th {...props} className="whitespace-nowrap">
+                {children}
+              </th>
+            );
+          },
+          td({ children, ...props }) {
+            const plain = typeof children === 'string' ? children.trim() : '';
+            const isShortToken = plain.length > 0 && plain.length <= 10 && !/\s/.test(plain);
+            return (
+              <td {...props} className={isShortToken ? 'whitespace-nowrap' : undefined}>
+                {children}
+              </td>
             );
           }
         }}
       >
-        {content}
+        {normalized}
       </ReactMarkdown>
     </div>
   );

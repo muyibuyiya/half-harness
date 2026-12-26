@@ -296,6 +296,28 @@ export class WorkspaceStore {
     return proj;
   }
 
+  updateProject(
+    projectId: string,
+    patch: Partial<Pick<ProjectRecord, 'name' | 'approvalModeOverride' | 'extraDirectories'>>
+  ): WorkspaceStoreData {
+    const proj = this.data.projects.find((p) => p.id === projectId);
+    if (!proj) return this.data;
+    if (typeof patch.name === 'string' && patch.name.trim()) {
+      proj.name = patch.name.trim();
+    }
+    if (patch.approvalModeOverride !== undefined) {
+      proj.approvalModeOverride = patch.approvalModeOverride;
+    }
+    if (patch.extraDirectories !== undefined) {
+      proj.extraDirectories = Array.from(
+        new Set(patch.extraDirectories.map((d) => path.resolve(d)).filter(Boolean))
+      );
+    }
+    proj.updatedAt = Date.now();
+    this.persistIndex();
+    return this.data;
+  }
+
   deleteProject(projectId: string): WorkspaceStoreData {
     this.data.projects = this.data.projects.filter((p) => p.id !== projectId);
     const nextConvs: ConversationRecord[] = [];

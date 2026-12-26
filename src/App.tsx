@@ -4,6 +4,7 @@ import { ChatPane } from './components/ChatPane';
 import { CommandPalette } from './components/CommandPalette';
 import { ContextInspectorView } from './components/ContextInspectorView';
 import { CreateProjectModal } from './components/CreateProjectModal';
+import { EnsembleHeaderBar, EnsembleUnifiedFooter } from './components/EnsembleHeaderBar';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { EMPTY_COMPOSER_DRAFT, type ComposerDraft } from './components/FloatingComposer';
 import { ImageLightboxModal } from './components/ImageLightboxModal';
@@ -14,7 +15,7 @@ import { RightDrawer, type RightDrawerTab, type TerminalChunk } from './componen
 import { SettingsModal, type SettingsTab } from './components/SettingsModal';
 import { Sidebar } from './components/Sidebar';
 import { TopTitleBar, type CenterViewMode } from './components/TopTitleBar';
-import { TrajectoryView } from './components/TrajectoryView';
+import { TrajectoryView, type TrajectoryFocusTarget } from './components/TrajectoryView';
 import type {
   AgentEvent,
   ArtifactItem,
@@ -38,6 +39,7 @@ import type {
   SavedPaneRecord,
   SkillsSnapshot,
   ThemeMode,
+  UpdateCheckResult,
   WorkspaceStoreData
 } from './types';
 import { I18nProvider } from './i18n';
@@ -260,6 +262,70 @@ export const App: React.FC = () => {
       const next = updater(cur);
       return { ...prev, [key]: next };
     });
+  };
+
+  const [trajectoryFocus, setTrajectoryFocus] = useState<TrajectoryFocusTarget | null>(null);
+  const [drawerPreviewFile, setDrawerPreviewFile] = useState<{ relPath: string; nonce: number } | null>(null);
+  const [ensembleUnifiedInput, setEnsembleUnifiedInput] = useState(false);
+  const [updateCheckResult, setUpdateCheckResult] = useState<UpdateCheckResult | null>(null);
+
+  useEffect(() => {
+    if (!config || config.autoCheckUpdates === false) return;
+    const timer = window.setTimeout(() => {
+      void window.halfHarness
+        .checkForUpdates()
+        .then((res) => {
+          if (res.status === 'available') setUpdateCheckResult(res);
+        })
+        .catch(() => undefined);
+    }, 8000);
+    return () => window.clearTimeout(timer);
+  }, [config?.autoCheckUpdates]);
+
+  const handleInspectTrace = (paneId: string, messageId: string, toolCallId?: string) => {
+    setTrajectoryFocus({ paneId, messageId, toolCallId, nonce: Date.now() });
+    setCenterView('trajectory');
+  };
+
+  const handleOpenWorkspaceFile = (relPath: string) => {
+    setRightTab('files');
+    setRightDrawerOpen(true);
+    setDrawerPreviewFile({ relPath, nonce: Date.now() });
+  };
+
+  const handleTrimToolOutputs = (paneId: string) => {
+    let trimmedCount = 0;
+    const next = updateConvPanes(
+      activeConvIdRef.current,
+      (prev) =>
+        prev.map((p) => {
+          if (p.id !== paneId) return p;
+          return {
+            ...p,
+            messages: p.messages.map((m) => {
+              if (!m.toolCalls?.length) return m;
+              return {
+                ...m,
+                toolCalls: m.toolCalls.map((tc) => {
+                  if (!tc.result || tc.result.length <= 2500) return tc;
+                  trimmedCount++;
+                  const head = tc.result.slice(0, 700);
+                  const tail = tc.result.slice(-400);
+                  return {
+                    ...tc,
+                    result: `${head}\n\n... [已裁剪中间 ${tc.result.length - 1100} 字符以释放上下文] ...\n\n${tail}`
+                  };
+                })
+              };
+            })
+          };
+        }),
+      { persist: true }
+    );
+    if (trimmedCount > 0) {
+      showToast(`已瘦身 ${trimmedCount} 条超长工具输出，上下文已释放`);
+    }
+    return next;
   };
 
   const showToast = (msg: string) => {
@@ -781,6 +847,51 @@ export const App: React.FC = () => {
           setBrowserUrl(ev.url);
           setRightTab('browser');
           setRightDrawerOpen(true);
+          break;
+
+        case 'step_start':
+          updateConvPanes(ev.conversationId, (prev) =>
+            prev.map((p) =>
+              p.id === ev.paneId
+                ? {
+                    ...p,
+                    messages: p.messages.map((m) => {
+                      if (m.id !== ev.messageId) return m;
+                      const steps = [...(m.traceSteps ?? [])];
+                      const exists = steps.findIndex((s) => s.stepIndex === ev.stepIndex);
+                      const draftStep = {
+                        stepIndex: ev.stepIndex,
+                        startedAt: ev.startedAt,
+                        toolCallIds: [] as string[]
+                      };
+                      if (exists >= 0) steps[exists] = { ...steps[exists], ...draftStep };
+                      else steps.push(draftStep);
+                      return { ...m, traceSteps: steps };
+                    })
+                  }
+                : p
+            )
+          );
+          break;
+
+        case 'step_end':
+          updateConvPanes(ev.conversationId, (prev) =>
+            prev.map((p) =>
+              p.id === ev.paneId
+                ? {
+                    ...p,
+                    messages: p.messages.map((m) => {
+                      if (m.id !== ev.messageId) return m;
+                      const steps = [...(m.traceSteps ?? [])];
+                      const idx = steps.findIndex((s) => s.stepIndex === ev.step.stepIndex);
+                      if (idx >= 0) steps[idx] = ev.step;
+                      else steps.push(ev.step);
+                      return { ...m, traceSteps: steps };
+                    })
+                  }
+                : p
+            )
+          );
           break;
 
         case 'text_delta':
@@ -1707,6 +1818,10 @@ export const App: React.FC = () => {
         centerView={centerView}
         paneCount={panes.length}
         runningCount={runningCount}
+        availableUpdateVersion={
+          updateCheckResult?.status === 'available' ? updateCheckResult.latestVersion : null
+        }
+        onOpenUpdateSettings={() => setSettingsModal({ open: true, tab: 'general' })}
         onGoBack={() => void navigateHistory(-1)}
         onGoForward={() => void navigateHistory(1)}
         onToggleSidebar={() => setSidebarOpen((v) => !v)}
@@ -1886,13 +2001,16 @@ export const App: React.FC = () => {
                 }}
                 onOpenMcpSettings={() => setSettingsModal({ open: true, tab: 'mcp' })}
                 onOpenLink={handleOpenLink}
+                onInspectTrace={handleInspectTrace}
+                onOpenWorkspaceFile={handleOpenWorkspaceFile}
               />
             )}
 
             {centerView === 'trajectory' && (
-              <div className="min-h-0 flex-1 overflow-y-auto">
+              <div className="flex min-h-0 flex-1 overflow-hidden">
                 <TrajectoryView
                   panes={panes}
+                  focusTarget={trajectoryFocus}
                   onJumpToMessage={(paneId, messageId) => {
                     setCenterView(panes.length > 1 ? 'ensemble' : 'chat');
                     setTimeout(() => {
@@ -1911,6 +2029,19 @@ export const App: React.FC = () => {
                   pane={panes[0]}
                   descriptor={toDescriptor(panes[0])}
                   onCompactNow={() => void handleSend(panes[0].id, '/compact')}
+                  onTrimToolOutputs={() => handleTrimToolOutputs(panes[0].id)}
+                  onJumpToMessageIndex={(paneId, msgIdx) => {
+                    const targetPane = panes.find((p) => p.id === paneId);
+                    const targetMsg = targetPane?.messages[msgIdx];
+                    setCenterView(panes.length > 1 ? 'ensemble' : 'chat');
+                    if (targetMsg) {
+                      setTimeout(() => {
+                        document
+                          .getElementById(`msg-${paneId}-${targetMsg.id}`)
+                          ?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                      }, 80);
+                    }
+                  }}
                 />
               </div>
             )}
@@ -1973,7 +2104,27 @@ export const App: React.FC = () => {
             )}
 
             {config && store && centerView === 'ensemble' && (
-              <div className="flex min-h-0 flex-1 gap-2 overflow-x-auto">
+              <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+                <EnsembleHeaderBar
+                  panes={panes}
+                  config={config}
+                  sharedBoard={sharedBoard}
+                  busMessages={busMessages}
+                  ensembleConfig={config.ensemble}
+                  unifiedInputMode={ensembleUnifiedInput}
+                  onToggleUnifiedInput={() => setEnsembleUnifiedInput((v) => !v)}
+                  onAddPane={() => void addSplitPane()}
+                  onUpdateBoard={(content) => {
+                    setSharedBoard(content);
+                    void window.halfHarness.setSharedBoard(content);
+                    void persistCurrentConversation(panesRef.current, content);
+                  }}
+                  onUpdateEnsemble={(patch) => {
+                    if (!config) return;
+                    void updatePartialConfig({ ensemble: { ...config.ensemble, ...patch } });
+                  }}
+                />
+                <div className="flex min-h-0 flex-1 gap-2 overflow-x-auto">
                 {panes.map((pane) => (
                   <ChatPane
                     key={pane.id}
@@ -1988,6 +2139,7 @@ export const App: React.FC = () => {
                     sharedBoard={sharedBoard}
                     projectMemory={projectContext.memoryContent}
                     isSplitMode={true}
+                    hideComposer={ensembleUnifiedInput}
                     canClose={panes.length > 1}
                     externalDraft={paneDrafts[pane.id] ?? null}
                     onDraftChange={(updater) =>
@@ -2053,8 +2205,23 @@ export const App: React.FC = () => {
                     }}
                     onOpenMcpSettings={() => setSettingsModal({ open: true, tab: 'mcp' })}
                     onOpenLink={handleOpenLink}
+                    onInspectTrace={handleInspectTrace}
+                    onOpenWorkspaceFile={handleOpenWorkspaceFile}
                   />
                 ))}
+                </div>
+                {ensembleUnifiedInput && (
+                  <EnsembleUnifiedFooter
+                    panes={panes}
+                    onBroadcast={(paneIds, promptText) => {
+                      for (const pid of paneIds) {
+                        void handleSend(pid, promptText);
+                      }
+                      showToast(`已同步发送给 ${paneIds.length} 个席位`);
+                    }}
+                    onExitUnifiedMode={() => setEnsembleUnifiedInput(false)}
+                  />
+                )}
               </div>
             )}
           </div>
@@ -2065,6 +2232,7 @@ export const App: React.FC = () => {
               activeTab={rightTab}
               onTabChange={setRightTab}
               focusedFile={focusedFile}
+              externalPreviewFile={drawerPreviewFile}
               artifacts={artifacts}
               workspaceFiles={workspaceFiles}
               projectContext={projectContext}
@@ -2188,7 +2356,27 @@ export const App: React.FC = () => {
           }}
           onSkillsChanged={setSkillsSnapshot}
           onOpenProjectFolder={(p) => void window.halfHarness.openFolder(p)}
+          onUpdateProject={async (projectId, patch) => {
+            const nextStore = await window.halfHarness.updateProject(projectId, patch);
+            setStore(nextStore);
+            storeRef.current = nextStore;
+          }}
+          onDeleteProject={async (projectId) => {
+            const nextStore = await window.halfHarness.deleteProject(projectId);
+            setStore(nextStore);
+            storeRef.current = nextStore;
+            await refreshWorkspaceMeta();
+            showToast('已从列表中移除该项目');
+          }}
+          onJumpToConversation={(convId) => {
+            const conv = store.conversations.find((c) => c.id === convId);
+            if (conv && config) {
+              void loadConversationIntoView(conv, config);
+            }
+          }}
           onReopenOnboarding={() => setManualOnboardingOpen(true)}
+          initialUpdateCheck={updateCheckResult}
+          onUpdateFound={(res) => setUpdateCheckResult(res)}
           onClose={() => setSettingsModal((s) => ({ ...s, open: false }))}
         />
         </ErrorBoundary>

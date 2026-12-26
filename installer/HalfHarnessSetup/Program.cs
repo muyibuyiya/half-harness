@@ -19,7 +19,7 @@ namespace HalfHarnessSetup
     internal static class AppMeta
     {
         public const string AppName = "Half Harness";
-        public const string Version = "1.0.0";
+        public const string Version = "1.1.0";
         public const string Publisher = "Half Harness";
         public const string ExeName = "Half Harness.exe";
         public const string Magic = "HHSETUP_ZIP_V1!!"; // exactly 16 ASCII bytes
@@ -316,6 +316,8 @@ namespace HalfHarnessSetup
         private readonly Palette _p = Palette.FromWindowsTheme();
         private readonly FontFamily _font = new FontFamily("MiSans, Microsoft YaHei UI, Segoe UI");
         private readonly bool _uninstallMode;
+        private readonly string _updateTargetDir;
+        private readonly int _waitPid;
         private readonly string _selfPath;
 
         private Grid _bodyHost;
@@ -333,14 +335,19 @@ namespace HalfHarnessSetup
         private string _installedDir;
         private bool _busy;
 
-        public SetupWindow(bool uninstallMode, string selfPath)
+        public SetupWindow(bool uninstallMode, string selfPath, string updateTargetDir, int waitPid)
         {
             _uninstallMode = uninstallMode;
             _selfPath = selfPath;
+            _updateTargetDir = updateTargetDir;
+            _waitPid = waitPid;
+            bool isUpdate = !string.IsNullOrEmpty(_updateTargetDir);
 
-            Title = uninstallMode ? "卸载 " + AppMeta.AppName : AppMeta.AppName + " " + AppMeta.Version + " 安装程序";
+            Title = uninstallMode
+                ? "卸载 " + AppMeta.AppName
+                : (isUpdate ? "正在更新 " + AppMeta.AppName + " " + AppMeta.Version : AppMeta.AppName + " " + AppMeta.Version + " 安装程序");
             Width = 580;
-            Height = uninstallMode ? 360 : 492;
+            Height = (uninstallMode || isUpdate) ? 340 : 492;
             WindowStartupLocation = WindowStartupLocation.CenterScreen;
             WindowStyle = WindowStyle.None;
             AllowsTransparency = true;
@@ -353,6 +360,7 @@ namespace HalfHarnessSetup
 
             BuildChrome();
             if (_uninstallMode) ShowUninstallPage();
+            else if (isUpdate) Loaded += (s, e) => StartSilentUpdate();
             else ShowConfigurePage();
         }
 
@@ -1019,6 +1027,136 @@ namespace HalfHarnessSetup
             }
         }
 
+        private async void StartSilentUpdate()
+        {
+            string targetDir = _updateTargetDir.Trim();
+            _busy = true;
+            _installedDir = targetDir;
+            ShowProgressPage();
+
+            try
+            {
+                await Task.Run(() =>
+                {
+                    if (_waitPid > 0)
+                    {
+                        UpdateProgress(0.04, "正在等待旧版本安全退出…");
+                        try
+                        {
+                            var proc = Process.GetProcessById(_waitPid);
+                            proc.WaitForExit(15000);
+                        }
+                        catch { }
+                        System.Threading.Thread.Sleep(500);
+                    }
+
+                    long stubLen, zipOffset, zipLen;
+                    if (!PayloadReader.TryFindPayload(_selfPath, out stubLen, out zipOffset, out zipLen))
+                    {
+                        throw new InvalidOperationException("更新包载荷损坏或缺失，请重新下载完整安装包。");
+                    }
+
+                    UpdateProgress(0.08, "正在准备覆盖更新到 " + AppMeta.Version + "…");
+                    Directory.CreateDirectory(targetDir);
+
+                    long totalBytesExtracted = 0;
+                    using (var fs = File.OpenRead(_selfPath))
+                    using (var sub = new SubStream(fs, zipOffset, zipLen))
+                    using (var archive = new ZipArchive(sub, ZipArchiveMode.Read))
+                    {
+                        int total = Math.Max(1, archive.Entries.Count);
+                        int done = 0;
+                        foreach (var entry in archive.Entries)
+                        {
+                            string destPath = System.IO.Path.GetFullPath(System.IO.Path.Combine(targetDir, entry.FullName));
+                            if (!destPath.StartsWith(System.IO.Path.GetFullPath(targetDir), StringComparison.OrdinalIgnoreCase))
+                            {
+                                continue;
+                            }
+
+                            if (string.IsNullOrEmpty(entry.Name))
+                            {
+                                Directory.CreateDirectory(destPath);
+                            }
+                            else
+                            {
+                                Directory.CreateDirectory(System.IO.Path.GetDirectoryName(destPath));
+                                // Retry briefly in case antivirus or closing child processes hold a transient lock
+                                Exception lastErr = null;
+                                for (int attempt = 0; attempt < 6; attempt++)
+                                {
+                                    try
+                                    {
+                                        using (var src = entry.Open())
+                                        using (var dst = File.Create(destPath))
+                                        {
+                                            src.CopyTo(dst);
+                                        }
+                                        lastErr = null;
+                                        break;
+                                    }
+                                    catch (IOException ioEx)
+                                    {
+                                        lastErr = ioEx;
+                                        System.Threading.Thread.Sleep(350);
+                                    }
+                                }
+                                if (lastErr != null) throw lastErr;
+                                totalBytesExtracted += entry.Length;
+                            }
+
+                            done++;
+                            if (done % 6 == 0 || done == total)
+                            {
+                                double pct = 0.10 + 0.82 * ((double)done / total);
+                                UpdateProgress(pct, "正在更新组件 (" + done + "/" + total + ")…");
+                            }
+                        }
+                    }
+
+                    UpdateProgress(0.95, "正在刷新卸载程序与版本信息…");
+                    string uninstallExe = System.IO.Path.Combine(targetDir, "Uninstall.exe");
+                    using (var srcFs = File.OpenRead(_selfPath))
+                    using (var dstFs = File.Create(uninstallExe))
+                    {
+                        byte[] buf = new byte[65536];
+                        long remaining = stubLen;
+                        while (remaining > 0)
+                        {
+                            int n = srcFs.Read(buf, 0, (int)Math.Min(buf.Length, remaining));
+                            if (n <= 0) break;
+                            dstFs.Write(buf, 0, n);
+                            remaining -= n;
+                        }
+                    }
+
+                    string appExe = System.IO.Path.Combine(targetDir, AppMeta.ExeName);
+                    WindowsIntegration.RegisterUninstaller(targetDir, appExe, uninstallExe, totalBytesExtracted / 1024);
+                    UpdateProgress(1.0, "更新完成，正在启动新版 Half Harness…");
+                    System.Threading.Thread.Sleep(450);
+
+                    if (File.Exists(appExe))
+                    {
+                        Process.Start(new ProcessStartInfo
+                        {
+                            FileName = appExe,
+                            WorkingDirectory = targetDir,
+                            UseShellExecute = true
+                        });
+                    }
+                });
+
+                _busy = false;
+                Close();
+            }
+            catch (Exception ex)
+            {
+                _busy = false;
+                MessageBox.Show("自动更新失败：" + ex.Message + "\n\n您也可以双击安装包手动覆盖安装。", AppMeta.AppName, MessageBoxButton.OK, MessageBoxImage.Error);
+                Close();
+            }
+        }
+
         private void ShowCompletePage()
         {
             _bodyHost.Children.Clear();
@@ -1202,8 +1340,23 @@ namespace HalfHarnessSetup
             bool isUninstall = args.Any(a => a.Equals("--uninstall", StringComparison.OrdinalIgnoreCase))
                 || string.Equals(System.IO.Path.GetFileName(selfPath), "Uninstall.exe", StringComparison.OrdinalIgnoreCase);
 
+            string updateTargetDir = null;
+            int waitPid = 0;
+            for (int i = 0; i < args.Length; i++)
+            {
+                if (args[i].Equals("--update", StringComparison.OrdinalIgnoreCase) && i + 1 < args.Length)
+                {
+                    updateTargetDir = args[i + 1];
+                }
+                else if (args[i].Equals("--wait-pid", StringComparison.OrdinalIgnoreCase) && i + 1 < args.Length)
+                {
+                    int parsed;
+                    if (int.TryParse(args[i + 1], out parsed)) waitPid = parsed;
+                }
+            }
+
             var app = new Application();
-            app.Run(new SetupWindow(isUninstall, selfPath));
+            app.Run(new SetupWindow(isUninstall, selfPath, updateTargetDir, waitPid));
         }
     }
 }

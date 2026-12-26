@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  Activity,
   ArrowRightLeft,
   BookmarkPlus,
   Check,
@@ -119,6 +120,7 @@ export const ChatPane: React.FC<{
   sharedBoard: string;
   projectMemory: string;
   isSplitMode: boolean;
+  hideComposer?: boolean;
   canClose: boolean;
   externalDraft?: { text: string; nonce: number } | null;
   onDraftChange: (updater: (prev: ComposerDraft) => ComposerDraft) => void;
@@ -152,6 +154,8 @@ export const ChatPane: React.FC<{
   onOpenMcpDrawer: () => void;
   onOpenMcpSettings: () => void;
   onOpenLink: (url: string) => void;
+  onInspectTrace?: (paneId: string, messageId: string, toolCallId?: string) => void;
+  onOpenWorkspaceFile?: (relPath: string) => void;
 }> = ({
   pane,
   peers,
@@ -164,6 +168,7 @@ export const ChatPane: React.FC<{
   sharedBoard,
   projectMemory,
   isSplitMode,
+  hideComposer = false,
   canClose,
   externalDraft,
   onDraftChange,
@@ -196,7 +201,9 @@ export const ChatPane: React.FC<{
   onBindWorkspace,
   onOpenMcpDrawer,
   onOpenMcpSettings,
-  onOpenLink
+  onOpenLink,
+  onInspectTrace,
+  onOpenWorkspaceFile
 }) => {
   const { t } = useI18n();
   const { openContextMenu } = useContextMenu();
@@ -275,27 +282,28 @@ export const ChatPane: React.FC<{
 
   return (
     <div
-      className={`relative flex min-h-0 min-w-0 flex-1 flex-col ${
-        isSplitMode ? 'hh-sheet-surface rounded-[14px]' : ''
+      className={`relative flex min-h-0 flex-1 flex-col ${
+        isSplitMode ? 'hh-sheet-surface min-w-[290px] rounded-[14px]' : 'min-w-0'
       }`}
     >
-      {/* Ultra-minimal Split Pane Sub-header */}
+      {/* Ultra-minimal Split Pane Sub-header (clean Orchestrator badge; set-orchestrator only on hover) */}
       {isSplitMode && (
         <div
-          className="flex items-center justify-between px-4 py-2"
+          className="group/panehead flex items-center justify-between px-3.5 py-2"
           style={{ borderBottom: '1px solid var(--hh-border)' }}
         >
-          <div className="flex items-center gap-2">
+          <div className="flex min-w-0 items-center gap-1.5">
             <span
-              className="hh-code-font inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11.5px] font-semibold"
+              className="hh-code-font inline-flex shrink-0 items-center gap-1 rounded-full px-2.5 py-0.5 text-[11.5px] font-semibold"
               style={{
                 backgroundColor:
-                  pane.role === 'orchestrator' ? 'var(--hh-amber-bg)' : 'var(--hh-accent-soft)',
-                color: pane.role === 'orchestrator' ? 'var(--hh-amber)' : 'var(--hh-accent)'
+                  pane.role === 'orchestrator' ? 'var(--hh-accent)' : 'var(--hh-accent-soft)',
+                color: pane.role === 'orchestrator' ? 'var(--hh-accent-fg)' : 'var(--hh-accent)'
               }}
             >
               {pane.role === 'orchestrator' && <Crown className="h-3 w-3" />}
               @{pane.handle}
+              {pane.role === 'orchestrator' && <span className="ml-0.5 text-[10px] font-medium">· 总控</span>}
             </span>
             <button
               type="button"
@@ -305,12 +313,16 @@ export const ChatPane: React.FC<{
                   ? '点击取消总控身份（恢复平等协奏）'
                   : '设为同屏唯一总控 Orchestrator（其他席位自动降级）'
               }
-              className="rounded-full px-2 py-0.5 text-[11px] transition"
+              className={`shrink-0 rounded-full px-2 py-0.5 text-[11px] transition ${
+                pane.role === 'orchestrator'
+                  ? 'opacity-0 group-hover/panehead:opacity-100'
+                  : 'opacity-0 group-hover/panehead:opacity-100'
+              }`}
               style={{ color: 'var(--hh-fg-muted)' }}
               onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = 'var(--hh-muted)')}
               onMouseLeave={(e) => (e.currentTarget.style.backgroundColor = 'transparent')}
             >
-              {pane.role === 'orchestrator' ? t('chat.orchestrator') : t('chat.setOrchestrator')}
+              {pane.role === 'orchestrator' ? '取消总控' : t('chat.setOrchestrator')}
             </button>
           </div>
 
@@ -406,11 +418,13 @@ export const ChatPane: React.FC<{
         <MinimapRail messages={pane.messages} activeId={activeTurnId} onJump={jumpToMessage} />
       )}
 
-      {/* Main Scrollable Document Stream */}
+      {/* Main Scrollable Document Stream with generous bottom breathing room */}
       <div
         ref={scrollContainerRef}
         onScroll={handleMessageScroll}
-        className={`min-h-0 flex-1 overflow-y-auto ${isSplitMode ? 'px-4 py-4' : 'px-10 py-6'}`}
+        className={`min-h-0 flex-1 overflow-y-auto ${
+          isSplitMode ? 'px-4 pb-10 pt-4' : 'px-10 pb-12 pt-6'
+        }`}
       >
         {pane.messages.length === 0 ? (
           <div className="mx-auto flex h-full max-w-[680px] flex-col items-center justify-center text-center">
@@ -677,6 +691,14 @@ export const ChatPane: React.FC<{
                     isRunning={isStreamingThis}
                     durationMs={msg.usage?.durationMs}
                     defaultExpanded={config.stepDetailLevel === 'detailed'}
+                    onInspectTool={
+                      onInspectTrace
+                        ? (toolCallId) => onInspectTrace(pane.id, msg.id, toolCallId)
+                        : undefined
+                    }
+                    onInspectTurn={
+                      onInspectTrace ? () => onInspectTrace(pane.id, msg.id) : undefined
+                    }
                   />
 
                   {isStreamingThis &&
@@ -695,7 +717,13 @@ export const ChatPane: React.FC<{
                     </div>
                   )}
 
-                  {msg.content && <MarkdownRenderer content={msg.content} onOpenLink={onOpenLink} />}
+                  {msg.content && (
+                    <MarkdownRenderer
+                      content={msg.content}
+                      onOpenLink={onOpenLink}
+                      onOpenFile={onOpenWorkspaceFile}
+                    />
+                  )}
 
                   {msg.error && (() => {
                     const parsedErr = parseFriendlyApiError(msg.error);
@@ -836,6 +864,17 @@ export const ChatPane: React.FC<{
                         </button>
                       )}
 
+                      {onInspectTrace && (
+                        <button
+                          type="button"
+                          onClick={() => onInspectTrace(pane.id, msg.id)}
+                          title="在轨迹视图中检查此条回复的执行步骤与计时"
+                          className="hh-btn-icon"
+                        >
+                          <Activity className="h-3.5 w-3.5" />
+                        </button>
+                      )}
+
                       <span
                         className="tabular-nums ml-1 text-[11px]"
                         style={{ color: 'var(--hh-fg-subtle)' }}
@@ -874,8 +913,17 @@ export const ChatPane: React.FC<{
         )}
       </div>
 
-      {/* Bottom Plan Checklist Card & Floating Composer */}
-      <div className={`shrink-0 ${isSplitMode ? 'px-3 pb-3 pt-1' : 'px-8 pb-3 pt-1'}`}>
+      {/* Bottom Plan Checklist Card & Floating Composer with soft top fade mask */}
+      <div className={`relative shrink-0 ${isSplitMode ? 'px-3 pb-3 pt-1' : 'px-8 pb-3 pt-1'}`}>
+        {!hideComposer && (
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute -top-7 inset-x-0 h-7"
+            style={{
+              background: 'linear-gradient(to bottom, transparent, var(--hh-sheet))'
+            }}
+          />
+        )}
         {pane.plan && pane.plan.steps.length > 0 && (
           <PlanCard
             title={pane.plan.title}
@@ -886,35 +934,37 @@ export const ChatPane: React.FC<{
             onDismiss={() => onUpdatePane(pane.id, { plan: null })}
           />
         )}
-        <FloatingComposer
-          pane={pane}
-          peers={peers}
-          config={config}
-          projects={projects}
-          boundProjectId={boundProjectId}
-          draft={draft}
-          workspaceFiles={workspaceFiles}
-          customCommands={customCommands}
-          sharedBoard={sharedBoard}
-          projectMemory={projectMemory}
-          compact={isSplitMode}
-          externalDraft={externalDraft}
-          onDraftChange={onDraftChange}
-          onSelectProject={onSelectProject}
-          onOpenCreateProject={onOpenCreateProject}
-          onPreviewImages={onPreviewImages}
-          onIgnoreDenyRule={onIgnoreDenyRule}
-          onUpdatePane={(patch) => onUpdatePane(pane.id, patch)}
-          onSend={(txt, imgs) => onSend(pane.id, txt, imgs)}
-          onQueuePrompt={(txt) => onQueuePrompt(pane.id, txt)}
-          onClearQueueItem={(idx) => onClearQueueItem(pane.id, idx)}
-          onAbort={() => onAbort(pane.id)}
-          onDecideApproval={(reqId, d) => onDecideApproval(pane.id, reqId, d)}
-          onOpenApiSettings={onOpenApiSettings}
-          onAddProject={onAddProject}
-          onOpenMcpDrawer={onOpenMcpDrawer}
-          onOpenMcpSettings={onOpenMcpSettings}
-        />
+        {!hideComposer && (
+          <FloatingComposer
+            pane={pane}
+            peers={peers}
+            config={config}
+            projects={projects}
+            boundProjectId={boundProjectId}
+            draft={draft}
+            workspaceFiles={workspaceFiles}
+            customCommands={customCommands}
+            sharedBoard={sharedBoard}
+            projectMemory={projectMemory}
+            compact={isSplitMode}
+            externalDraft={externalDraft}
+            onDraftChange={onDraftChange}
+            onSelectProject={onSelectProject}
+            onOpenCreateProject={onOpenCreateProject}
+            onPreviewImages={onPreviewImages}
+            onIgnoreDenyRule={onIgnoreDenyRule}
+            onUpdatePane={(patch) => onUpdatePane(pane.id, patch)}
+            onSend={(txt, imgs) => onSend(pane.id, txt, imgs)}
+            onQueuePrompt={(txt) => onQueuePrompt(pane.id, txt)}
+            onClearQueueItem={(idx) => onClearQueueItem(pane.id, idx)}
+            onAbort={() => onAbort(pane.id)}
+            onDecideApproval={(reqId, d) => onDecideApproval(pane.id, reqId, d)}
+            onOpenApiSettings={onOpenApiSettings}
+            onAddProject={onAddProject}
+            onOpenMcpDrawer={onOpenMcpDrawer}
+            onOpenMcpSettings={onOpenMcpSettings}
+          />
+        )}
       </div>
     </div>
   );

@@ -4,6 +4,7 @@ import {
   ArrowLeft,
   ArrowRight,
   Copy,
+  Download,
   GitBranch,
   Minus,
   PanelLeft,
@@ -29,6 +30,8 @@ export const TopTitleBar: React.FC<{
   centerView: CenterViewMode;
   paneCount: number;
   runningCount: number;
+  availableUpdateVersion?: string | null;
+  onOpenUpdateSettings?: () => void;
   onGoBack: () => void;
   onGoForward: () => void;
   onToggleSidebar: () => void;
@@ -49,6 +52,8 @@ export const TopTitleBar: React.FC<{
   centerView,
   paneCount,
   runningCount,
+  availableUpdateVersion,
+  onOpenUpdateSettings,
   onGoBack,
   onGoForward,
   onToggleSidebar,
@@ -68,74 +73,71 @@ export const TopTitleBar: React.FC<{
   }, []);
 
   return (
-    <header className="drag-region flex h-[40px] w-full shrink-0 select-none items-center justify-between pl-3 pr-0">
-      {/* Left: Brand Fluid Arch H + Sidebar + Back/Forward + Search */}
-      <div className="no-drag flex min-w-0 items-center gap-1">
-        <div className="flex items-center gap-2 pr-1">
-          <BrandLogo size={18} className="shrink-0" />
-          <span className="text-[13px] font-semibold tracking-tight" style={{ color: 'var(--hh-fg)' }}>
-            Half Harness
-          </span>
-          <span
-            className="hh-code-font hidden rounded-full px-1.5 py-0.5 text-[9.5px] font-medium xl:inline"
-            style={{ backgroundColor: 'var(--hh-muted)', color: 'var(--hh-fg-muted)' }}
-          >
-            1.0.0
-          </span>
+    <header className="drag-region relative flex h-[40px] w-full shrink-0 select-none items-center justify-between pr-0">
+      {/* Left Zone: Brand + Back/Forward + Sidebar Toggle (aligned to 248px sidebar when open) + Left-aligned Conversation Title */}
+      <div className="no-drag flex min-w-0 flex-1 items-center">
+        <div
+          className={`flex shrink-0 items-center justify-between pl-3 pr-2 transition-[width] duration-150 ${
+            sidebarOpen ? 'w-[248px]' : 'w-auto gap-2'
+          }`}
+        >
+          <div className="flex items-center gap-2" title="Half Harness v1.1.0">
+            <BrandLogo size={18} className="shrink-0" />
+            <span className="text-[13px] font-semibold tracking-tight" style={{ color: 'var(--hh-fg)' }}>
+              Half Harness
+            </span>
+          </div>
+
+          <div className="flex items-center gap-0.5">
+            <button
+              type="button"
+              disabled={!canGoBack}
+              onClick={onGoBack}
+              title={`${t('top.back')} (Alt+←)`}
+              className="hh-btn-icon disabled:opacity-30"
+            >
+              <ArrowLeft className="h-3.5 w-3.5" />
+            </button>
+
+            <button
+              type="button"
+              disabled={!canGoForward}
+              onClick={onGoForward}
+              title={`${t('top.forward')} (Alt+→)`}
+              className="hh-btn-icon disabled:opacity-30"
+            >
+              <ArrowRight className="h-3.5 w-3.5" />
+            </button>
+
+            <button
+              type="button"
+              onClick={onToggleSidebar}
+              data-active={sidebarOpen}
+              title={t('top.toggleSidebar')}
+              className="hh-btn-icon"
+            >
+              <PanelLeft className="h-4 w-4" />
+            </button>
+          </div>
         </div>
 
-        <span className="mx-0.5 h-3.5 w-px" style={{ backgroundColor: 'var(--hh-divider)' }} />
+        {!sidebarOpen && (
+          <span className="mr-2.5 h-3.5 w-px shrink-0" style={{ backgroundColor: 'var(--hh-divider)' }} />
+        )}
 
-        <button
-          type="button"
-          onClick={onToggleSidebar}
-          data-active={sidebarOpen}
-          title={t('top.toggleSidebar')}
-          className="hh-btn-icon"
-        >
-          <PanelLeft className="h-4 w-4" />
-        </button>
-
-        <button
-          type="button"
-          disabled={!canGoBack}
-          onClick={onGoBack}
-          title={`${t('top.back')} (Alt+←)`}
-          className="hh-btn-icon disabled:opacity-30"
-        >
-          <ArrowLeft className="h-3.5 w-3.5" />
-        </button>
-
-        <button
-          type="button"
-          disabled={!canGoForward}
-          onClick={onGoForward}
-          title={`${t('top.forward')} (Alt+→)`}
-          className="hh-btn-icon disabled:opacity-30"
-        >
-          <ArrowRight className="h-3.5 w-3.5" />
-        </button>
-
-        <button
-          type="button"
-          onClick={onOpenSearch}
-          title={`${t('top.search')} (Ctrl+K)`}
-          className="hh-btn-icon"
-        >
-          <Search className="h-3.5 w-3.5" />
-        </button>
-      </div>
-
-      {/* Center: Conversation Title + Crisp Segmented View Switch */}
-      <div className="no-drag flex min-w-0 items-center gap-3">
+        {/* Left-aligned Conversation Title anchored cleanly to main panel left edge */}
         <span
-          className="hidden max-w-[190px] truncate text-[12.5px] font-medium md:inline"
-          style={{ color: 'var(--hh-fg-secondary)' }}
+          title={title || t('top.newChat')}
+          className="hidden max-w-[200px] truncate text-[13px] font-medium md:inline lg:max-w-[260px]"
+          style={{ color: 'var(--hh-fg)' }}
         >
           {title || t('top.newChat')}
         </span>
+      </div>
 
-        <nav className="hh-segmented text-[11.5px]">
+      {/* Center: Truly Centered Segmented View Switch (never shifts with title length) */}
+      <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
+        <nav className="no-drag pointer-events-auto hh-segmented text-[11.5px]">
           {(
             [
               ['chat', t('top.chat')],
@@ -157,9 +159,24 @@ export const TopTitleBar: React.FC<{
         </nav>
       </div>
 
-      {/* Right: Git Branch / Status / Add Pane / Fixed Right-Drawer Toggle + Window Controls */}
+      {/* Right: Update Pill / Git Branch / Status / Add Pane / Search / Right-Drawer Toggle + Window Controls */}
       <div className="no-drag flex shrink-0 items-center">
         <div className="flex items-center gap-1.5 pr-2">
+          {availableUpdateVersion && onOpenUpdateSettings && (
+            <button
+              type="button"
+              onClick={onOpenUpdateSettings}
+              title={`检测到新版本 v${availableUpdateVersion}，点击查看更新详情`}
+              className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-semibold transition hover:opacity-90"
+              style={{
+                backgroundColor: 'var(--hh-accent-soft)',
+                color: 'var(--hh-accent)'
+              }}
+            >
+              <Download className="h-3 w-3" />
+              <span>v{availableUpdateVersion}</span>
+            </button>
+          )}
           {gitBranch && (
             <button
               type="button"
@@ -214,6 +231,15 @@ export const TopTitleBar: React.FC<{
               {t('top.addPane')}
             </button>
           )}
+
+          <button
+            type="button"
+            onClick={onOpenSearch}
+            title={`${t('top.search')} (Ctrl+K)`}
+            className="hh-btn-icon"
+          >
+            <Search className="h-3.5 w-3.5" />
+          </button>
 
           <button
             type="button"

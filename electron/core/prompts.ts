@@ -71,6 +71,11 @@ export function buildSystemPrompt(opts: {
   ensemble: EnsembleConfig;
   orchestrator: OrchestratorConfig;
   tools: ToolDefinition[];
+  activeModel?: string;
+  providerName?: string;
+  protocol?: string;
+  reasoningEffort?: string;
+  extraDirectories?: string[];
 }): string {
   const { profile } = opts;
   const sections: string[] = [];
@@ -101,11 +106,32 @@ export function buildSystemPrompt(opts: {
       ? `- Workspace: ${opts.workspaceDir}`
       : `- Workspace: (no project attached — using default scratch directory \`${opts.defaultScratchDir || '~/.halfharness/scratch'}\` for relative paths and \`run_command\`; absolute paths can be inspected directly per approval mode. If creating a new project, create a subdirectory inside the scratch directory or suggest associating a local project folder.)`;
 
+    const runtimeIdentityLines: string[] = [];
+    if (opts.activeModel) {
+      const metaBits = [
+        opts.providerName ? `provider: ${opts.providerName}` : '',
+        opts.protocol ? `protocol: ${opts.protocol}` : '',
+        opts.reasoningEffort ? `reasoning effort: ${opts.reasoningEffort}` : ''
+      ]
+        .filter(Boolean)
+        .join(', ');
+      runtimeIdentityLines.push(
+        `- Active Model: \`${opts.activeModel}\`${metaBits ? ` (${metaBits})` : ''}`,
+        '- Model Identity: If the user asks which model you are running on, state the configured Active Model ID above accurately.'
+      );
+    }
+    if (opts.extraDirectories && opts.extraDirectories.length > 0) {
+      runtimeIdentityLines.push(
+        `- Additional Associated Directories: ${opts.extraDirectories.join(', ')}`
+      );
+    }
+
     sections.push(
       [
         '## Tool & Environment Guidelines',
         `- Platform: ${process.platform} (${process.arch})`,
         workspaceLine,
+        ...runtimeIdentityLines,
         `- ${modeNote}`,
         `- Active tools: ${opts.tools.length} (${opts.tools.filter((t) => t.source === 'mcp').length} MCP)`
       ].join('\n')

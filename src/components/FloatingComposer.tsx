@@ -176,6 +176,7 @@ export const FloatingComposer: React.FC<{
 
   const [dragActive, setDragActive] = useState(false);
   const [contextMenuOpen, setContextMenuOpen] = useState(false);
+  const [compactParamsOpen, setCompactParamsOpen] = useState(false);
   const [projectMenuOpen, setProjectMenuOpen] = useState(false);
   const [projectSearch, setProjectSearch] = useState('');
   const [confirmUnrestricted, setConfirmUnrestricted] = useState(false);
@@ -183,6 +184,7 @@ export const FloatingComposer: React.FC<{
   const [contextSnap, setContextSnap] = useState<ContextInspectionResult | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const contextMenuRef = useRef<HTMLDivElement | null>(null);
+  const compactParamsRef = useRef<HTMLDivElement | null>(null);
   const projectMenuRef = useRef<HTMLDivElement | null>(null);
   const telemetryBarRef = useRef<HTMLDivElement | null>(null);
 
@@ -238,6 +240,17 @@ export const FloatingComposer: React.FC<{
     window.addEventListener('mousedown', onDown);
     return () => window.removeEventListener('mousedown', onDown);
   }, [contextMenuOpen]);
+
+  useEffect(() => {
+    if (!compactParamsOpen) return;
+    const onDown = (e: MouseEvent) => {
+      if (compactParamsRef.current && !compactParamsRef.current.contains(e.target as Node)) {
+        setCompactParamsOpen(false);
+      }
+    };
+    window.addEventListener('mousedown', onDown);
+    return () => window.removeEventListener('mousedown', onDown);
+  }, [compactParamsOpen]);
 
   useEffect(() => {
     if (!projectMenuOpen) return;
@@ -1011,24 +1024,32 @@ export const FloatingComposer: React.FC<{
                 handleSubmit();
               }
             }}
-            rows={2}
+            rows={compact ? 2 : 2}
             placeholder={
               pane.running
                 ? config.queueBehavior === 'steer'
                   ? t('comp.placeholderSteer')
                   : t('comp.placeholderQueue')
-                : config.sendShortcut === 'ctrl+enter'
-                  ? t('comp.placeholderCtrlEnter')
-                  : t('comp.placeholderEnter')
+                : compact
+                  ? `向 @${pane.handle} 提问，@ 引用，/ 指令`
+                  : config.sendShortcut === 'ctrl+enter'
+                    ? t('comp.placeholderCtrlEnter')
+                    : t('comp.placeholderEnter')
             }
-            className="w-full resize-none bg-transparent text-[14px] leading-6 outline-none"
+            className={`w-full resize-none bg-transparent outline-none ${
+              compact ? 'text-[13px] leading-5' : 'text-[14px] leading-6'
+            }`}
             style={{ color: 'var(--hh-fg)' }}
           />
 
-          <div className="mt-1.5 flex flex-wrap items-center justify-between gap-1.5">
-            <div className="flex flex-wrap items-center gap-0.5">
+          <div
+            className={`mt-1.5 flex items-center justify-between gap-1.5 ${
+              compact ? 'flex-nowrap' : 'flex-wrap'
+            }`}
+          >
+            <div className={`flex min-w-0 items-center gap-0.5 ${compact ? 'flex-nowrap' : 'flex-wrap'}`}>
               {/* Antigravity-style unified "+" Add Context Popover Menu */}
-              <div ref={contextMenuRef} className="relative">
+              <div ref={contextMenuRef} className="relative shrink-0">
                 <button
                   type="button"
                   data-active={contextMenuOpen}
@@ -1176,11 +1197,13 @@ export const FloatingComposer: React.FC<{
                   searchable
                   placeholder={t('comp.selectModel')}
                   widthClass="w-72"
+                  maxLabelWidthClass={compact ? 'max-w-[96px]' : 'max-w-[180px]'}
+                  triggerClassName={compact ? '!px-2 !py-1 !text-[11.5px]' : ''}
                   icon={
                     <ModelBrandIcon
                       modelId={pane.model}
                       providerName={currentEndpoint?.name}
-                      size={15}
+                      size={compact ? 14 : 15}
                     />
                   }
                   onChange={(val) => {
@@ -1203,94 +1226,260 @@ export const FloatingComposer: React.FC<{
                 <button
                   type="button"
                   onClick={onOpenApiSettings}
-                  className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[12px] font-medium transition"
+                  className="inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-1 text-[11.5px] font-medium transition"
                   style={{ backgroundColor: 'var(--hh-accent-soft)', color: 'var(--hh-accent)' }}
                 >
                   <Sparkles className="h-3.5 w-3.5" />
-                  <span>未配置模型 · 添加提供商</span>
+                  <span>{compact ? '配置模型' : '未配置模型 · 添加提供商'}</span>
                 </button>
               )}
 
-              {/* Dynamic Per-Model Reasoning Effort Picker — hidden automatically if model does not support reasoning! */}
-              {hasModels && effortOptions.length > 0 && (
-                <PopoverMenu
-                  value={clampedEffort}
-                  options={effortOptions}
-                  widthClass="w-56"
-                  icon={<Brain className="h-3.5 w-3.5 opacity-70" />}
-                  onChange={(v) => onUpdatePane({ reasoningEffort: v as ReasoningEffort })}
-                />
-              )}
+              {/* Compact Multi-Pane Unified Parameters Popover (keeps narrow split panes strictly single-row!) */}
+              {compact ? (
+                <div ref={compactParamsRef} className="relative shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => setCompactParamsOpen((v) => !v)}
+                    title="调整本席位的思考等级、提示词方案、执行/规划模式与权限"
+                    className="inline-flex items-center gap-1 rounded-full px-2 py-1 text-[11px] font-medium transition"
+                    style={{
+                      backgroundColor:
+                        pane.approvalMode === 'unrestricted'
+                          ? 'var(--hh-red-bg)'
+                          : compactParamsOpen
+                            ? 'var(--hh-muted)'
+                            : 'var(--hh-well)',
+                      color:
+                        pane.approvalMode === 'unrestricted'
+                          ? 'var(--hh-red)'
+                          : 'var(--hh-fg-secondary)',
+                      border: '1px solid var(--hh-border)'
+                    }}
+                  >
+                    <SlidersHorizontal className="h-3 w-3 opacity-75" />
+                    <span className="max-w-[78px] truncate">
+                      {(pane.executionMode ?? 'execute') === 'plan' ? '规划' : approvalOptions.find((o) => o.value === pane.approvalMode)?.label.slice(0, 2) ?? '自动'}
+                      {effortOptions.length > 0 ? `·${effortOptions.find((e) => e.value === clampedEffort)?.label.replace(/^思考：\s*/, '') ?? ''}` : ''}
+                    </span>
+                  </button>
 
-              {compact && (
-                <PopoverMenu
-                  value={pane.promptProfileId}
-                  options={promptOptions}
-                  widthClass="w-60"
-                  icon={<SlidersHorizontal className="h-3 w-3 opacity-70" />}
-                  onChange={(v) => onUpdatePane({ promptProfileId: v })}
-                />
+                  {compactParamsOpen && (
+                    <div className="hh-popover-surface absolute bottom-full right-0 z-50 mb-2 w-[264px] space-y-3 rounded-2xl p-3 text-[12px]">
+                      <div className="flex items-center justify-between">
+                        <span className="text-[11.5px] font-semibold" style={{ color: 'var(--hh-fg)' }}>
+                          @{pane.handle} 席位参数
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setCompactParamsOpen(false)}
+                          className="opacity-60 hover:opacity-100"
+                        >
+                          <X className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+
+                      {hasModels && effortOptions.length > 0 && (
+                        <div className="space-y-1">
+                          <div className="text-[11px]" style={{ color: 'var(--hh-fg-subtle)' }}>
+                            思考强度
+                          </div>
+                          <div className="flex flex-wrap gap-1">
+                            {effortOptions.map((opt) => {
+                              const active = opt.value === clampedEffort;
+                              return (
+                                <button
+                                  key={opt.value}
+                                  type="button"
+                                  onClick={() => onUpdatePane({ reasoningEffort: opt.value as ReasoningEffort })}
+                                  className="rounded-lg px-2 py-1 text-[11px] font-medium transition"
+                                  style={{
+                                    backgroundColor: active ? 'var(--hh-accent-soft)' : 'var(--hh-well)',
+                                    color: active ? 'var(--hh-accent)' : 'var(--hh-fg-secondary)',
+                                    border: active ? '1px solid var(--hh-accent)' : '1px solid var(--hh-border)'
+                                  }}
+                                >
+                                  {opt.label.replace(/^思考：\s*/, '')}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      )}
+
+                      <div className="space-y-1">
+                        <div className="text-[11px]" style={{ color: 'var(--hh-fg-subtle)' }}>
+                          工作模式
+                        </div>
+                        <div className="hh-segmented w-full text-[11.5px]">
+                          {(
+                            [
+                              ['execute', t('comp.execute')],
+                              ['plan', t('comp.plan')]
+                            ] as Array<[ExecutionMode, string]>
+                          ).map(([mode, label]) => (
+                            <button
+                              key={mode}
+                              type="button"
+                              data-active={(pane.executionMode ?? 'execute') === mode}
+                              onClick={() => onUpdatePane({ executionMode: mode })}
+                              className="hh-segmented-item flex-1 py-1"
+                            >
+                              {label}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+
+                      <div className="space-y-1">
+                        <div className="text-[11px]" style={{ color: 'var(--hh-fg-subtle)' }}>
+                          工具权限
+                        </div>
+                        <div className="grid grid-cols-2 gap-1">
+                          {approvalOptions.map((opt) => {
+                            const active = opt.value === pane.approvalMode;
+                            const isDanger = opt.value === 'unrestricted';
+                            return (
+                              <button
+                                key={opt.value}
+                                type="button"
+                                onClick={() => {
+                                  const nextMode = opt.value as ApprovalMode;
+                                  if (nextMode === 'unrestricted' && pane.approvalMode !== 'unrestricted') {
+                                    setCompactParamsOpen(false);
+                                    setConfirmUnrestricted(true);
+                                  } else {
+                                    onUpdatePane({ approvalMode: nextMode });
+                                  }
+                                }}
+                                className="rounded-lg px-2 py-1 text-left text-[11px] font-medium transition"
+                                style={{
+                                  backgroundColor: active
+                                    ? isDanger
+                                      ? 'var(--hh-red-bg)'
+                                      : 'var(--hh-accent-soft)'
+                                    : 'var(--hh-well)',
+                                  color: active
+                                    ? isDanger
+                                      ? 'var(--hh-red)'
+                                      : 'var(--hh-accent)'
+                                    : 'var(--hh-fg-secondary)',
+                                  border: active
+                                    ? `1px solid ${isDanger ? 'var(--hh-red)' : 'var(--hh-accent)'}`
+                                    : '1px solid var(--hh-border)'
+                                }}
+                              >
+                                {opt.label}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+
+                      <div className="space-y-1">
+                        <div className="text-[11px]" style={{ color: 'var(--hh-fg-subtle)' }}>
+                          提示词方案
+                        </div>
+                        <div className="max-h-28 space-y-1 overflow-y-auto">
+                          {promptOptions.map((opt) => {
+                            const active = opt.value === pane.promptProfileId;
+                            return (
+                              <button
+                                key={opt.value}
+                                type="button"
+                                onClick={() => onUpdatePane({ promptProfileId: opt.value })}
+                                className="flex w-full items-center justify-between rounded-lg px-2 py-1 text-left text-[11.5px] transition"
+                                style={{
+                                  backgroundColor: active ? 'var(--hh-accent-soft)' : 'var(--hh-well)',
+                                  color: active ? 'var(--hh-accent)' : 'var(--hh-fg-secondary)'
+                                }}
+                              >
+                                <span className="truncate">{opt.label}</span>
+                                {active && <Check className="h-3 w-3 shrink-0" />}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              ) : (
+                /* Full single-pane toolbar: dynamic per-model reasoning effort picker */
+                hasModels &&
+                effortOptions.length > 0 && (
+                  <PopoverMenu
+                    value={clampedEffort}
+                    options={effortOptions}
+                    widthClass="w-56"
+                    icon={<Brain className="h-3.5 w-3.5 opacity-70" />}
+                    onChange={(v) => onUpdatePane({ reasoningEffort: v as ReasoningEffort })}
+                  />
+                )
               )}
             </div>
 
-            <div className="flex items-center gap-1">
-              {/* Plan Mode vs Execute Mode compact pill */}
-              <div className="hh-segmented text-[11px]" title="切换规划模式（只读出计划）与执行模式">
-                {(
-                  [
-                    ['execute', t('comp.execute')],
-                    ['plan', t('comp.plan')]
-                  ] as Array<[ExecutionMode, string]>
-                ).map(([mode, label]) => (
-                  <button
-                    key={mode}
-                    type="button"
-                    data-active={(pane.executionMode ?? 'execute') === mode}
-                    onClick={() => onUpdatePane({ executionMode: mode })}
-                    className="hh-segmented-item px-2 py-0.5"
-                  >
-                    {label}
-                  </button>
-                ))}
-              </div>
+            <div className="flex shrink-0 items-center gap-1">
+              {!compact && (
+                <>
+                  {/* Plan Mode vs Execute Mode compact pill */}
+                  <div className="hh-segmented text-[11px]" title="切换规划模式（只读出计划）与执行模式">
+                    {(
+                      [
+                        ['execute', t('comp.execute')],
+                        ['plan', t('comp.plan')]
+                      ] as Array<[ExecutionMode, string]>
+                    ).map(([mode, label]) => (
+                      <button
+                        key={mode}
+                        type="button"
+                        data-active={(pane.executionMode ?? 'execute') === mode}
+                        onClick={() => onUpdatePane({ executionMode: mode })}
+                        className="hh-segmented-item px-2 py-0.5"
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
 
-              <div
-                className="rounded-full transition"
-                style={
-                  pane.approvalMode === 'unrestricted'
-                    ? { backgroundColor: 'var(--hh-red-bg)', color: 'var(--hh-red)' }
-                    : undefined
-                }
-              >
-                <PopoverMenu
-                  value={pane.approvalMode}
-                  options={approvalOptions}
-                  align="right"
-                  widthClass="w-60"
-                  icon={
-                    pane.approvalMode === 'unrestricted' ? (
-                      <ShieldAlert className="h-3.5 w-3.5" style={{ color: 'var(--hh-red)' }} />
-                    ) : (
-                      <Shield className="h-3.5 w-3.5 opacity-70" />
-                    )
-                  }
-                  onChange={(v) => {
-                    const nextMode = v as ApprovalMode;
-                    if (nextMode === 'unrestricted' && pane.approvalMode !== 'unrestricted') {
-                      setConfirmUnrestricted(true);
-                    } else {
-                      onUpdatePane({ approvalMode: nextMode });
+                  <div
+                    className="rounded-full transition"
+                    style={
+                      pane.approvalMode === 'unrestricted'
+                        ? { backgroundColor: 'var(--hh-red-bg)', color: 'var(--hh-red)' }
+                        : undefined
                     }
-                  }}
-                />
-              </div>
+                  >
+                    <PopoverMenu
+                      value={pane.approvalMode}
+                      options={approvalOptions}
+                      align="right"
+                      widthClass="w-60"
+                      icon={
+                        pane.approvalMode === 'unrestricted' ? (
+                          <ShieldAlert className="h-3.5 w-3.5" style={{ color: 'var(--hh-red)' }} />
+                        ) : (
+                          <Shield className="h-3.5 w-3.5 opacity-70" />
+                        )
+                      }
+                      onChange={(v) => {
+                        const nextMode = v as ApprovalMode;
+                        if (nextMode === 'unrestricted' && pane.approvalMode !== 'unrestricted') {
+                          setConfirmUnrestricted(true);
+                        } else {
+                          onUpdatePane({ approvalMode: nextMode });
+                        }
+                      }}
+                    />
+                  </div>
+                </>
+              )}
 
               {pane.running && !text.trim() && images.length === 0 && attachedFiles.length === 0 ? (
                 <button
                   type="button"
                   onClick={onAbort}
                   title="停止生成"
-                  className="flex h-8 w-8 items-center justify-center rounded-full transition"
+                  className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full transition"
                   style={{ backgroundColor: 'var(--hh-fg)', color: 'var(--hh-sheet)' }}
                 >
                   <Square className="h-3 w-3 fill-current" />
@@ -1301,7 +1490,7 @@ export const FloatingComposer: React.FC<{
                   disabled={!text.trim() && images.length === 0 && attachedFiles.length === 0}
                   onClick={() => handleSubmit()}
                   title={pane.running ? '加入待发送队列' : '发送'}
-                  className="hh-btn-primary h-8 w-8"
+                  className="hh-btn-primary h-8 w-8 shrink-0"
                 >
                   <ArrowUp className="h-4 w-4" />
                 </button>

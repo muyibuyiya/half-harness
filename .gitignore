@@ -18,6 +18,10 @@ coverage/
 id_rsa*
 id_ed25519*
 
+# Local maintainer handover & private docs (never push to GitHub)
+HANDOVER.md
+HANDOVER*.md
+
 # Logs, caches & local databases
 *.log
 npm-debug.log*

@@ -66,6 +66,7 @@ export interface SkillEntry {
   description: string;
   filePath: string;
   scope: 'project' | 'global';
+  pluginName?: string;
 }
 
 export interface CustomCommandEntry {
@@ -154,6 +155,31 @@ export interface BrowserSiteCookieSummary {
   count: number;
 }
 
+export interface UpdateCheckResult {
+  status: 'up-to-date' | 'available' | 'error';
+  currentVersion: string;
+  latestVersion?: string;
+  releaseNotes?: string;
+  publishedAt?: string;
+  releaseUrl?: string;
+  downloadUrl?: string;
+  assetName?: string;
+  assetSize?: number;
+  expectedSha256?: string;
+  error?: string;
+}
+
+export interface UpdateProgressEvent {
+  stage: 'downloading' | 'verifying' | 'ready' | 'error' | 'canceled';
+  downloadedBytes: number;
+  totalBytes: number;
+  percent: number;
+  speedBytesPerSec?: number;
+  filePath?: string;
+  sha256?: string;
+  error?: string;
+}
+
 export interface ContextSectionBreakdown {
   id: string;
   label: string;
@@ -162,12 +188,40 @@ export interface ContextSectionBreakdown {
   color: string;
 }
 
+export interface ContextToolGroupItem {
+  group: 'builtin' | 'collab' | 'plugin' | 'mcp';
+  label: string;
+  count: number;
+  tokens: number;
+  topTools: Array<{ name: string; tokens: number }>;
+}
+
+export interface ContextMessageBreakdownItem {
+  index: number;
+  role: 'user' | 'assistant' | 'tool';
+  preview: string;
+  tokens: number;
+  chars: number;
+  imageCount: number;
+  isCompacted?: boolean;
+}
+
+export interface ContextTurnGrowthPoint {
+  turn: number;
+  label: string;
+  cumulativeTokens: number;
+  addedTokens: number;
+}
+
 export interface ContextInspectionResult {
   totalTokens: number;
   contextWindow: number;
   model: string;
   sections: ContextSectionBreakdown[];
   assembledSystemPrompt: string;
+  toolGroups?: ContextToolGroupItem[];
+  messageBreakdown?: ContextMessageBreakdownItem[];
+  turnGrowth?: ContextTurnGrowthPoint[];
 }
 
 export interface ModelConfigItem {
@@ -300,6 +354,33 @@ export interface McpServerConfig {
   pluginName?: string;
 }
 
+export interface CustomModelPrice {
+  inputPerMillion: number;
+  outputPerMillion: number;
+}
+
+export interface ProjectCustomizationItem {
+  id: string;
+  name: string;
+  tokens: number;
+  detail?: string;
+  filePath?: string;
+  scope?: 'project' | 'global' | 'plugin';
+  pluginName?: string;
+}
+
+export interface ProjectCustomizationSummary {
+  projectPath: string;
+  budgetTokens: number;
+  totalTokens: number;
+  rules: ProjectCustomizationItem[];
+  memory: ProjectCustomizationItem[];
+  skills: ProjectCustomizationItem[];
+  mcpTools: ProjectCustomizationItem[];
+  memoryContent: string;
+  memoryPath: string;
+}
+
 export interface HarnessConfig {
   theme: ThemeMode;
   layoutDensity: LayoutDensity;
@@ -310,6 +391,9 @@ export interface HarnessConfig {
   defaultProjectsDir: string;
   defaultScratchDir: string;
   onboardingCompleted: boolean;
+  autoCheckUpdates?: boolean;
+  customModelPricing?: Record<string, CustomModelPrice>;
+  usageCurrency?: 'USD' | 'CNY';
   activePromptProfileId: string;
   promptProfiles: PromptProfile[];
   endpoints: ApiEndpointConfig[];
@@ -388,6 +472,22 @@ export interface TurnUsage {
   estimatedCostUsd?: number;
 }
 
+export interface TraceStepRecord {
+  stepIndex: number;
+  startedAt: number;
+  firstTokenAt?: number;
+  completedAt?: number;
+  ttftMs?: number;
+  decodingMs?: number;
+  reasoning?: string;
+  content?: string;
+  toolCallIds: string[];
+  inputTokens?: number;
+  outputTokens?: number;
+  cachedInputTokens?: number;
+  error?: string;
+}
+
 export interface ChatMessage {
   id: string;
   role: 'user' | 'assistant';
@@ -397,6 +497,7 @@ export interface ChatMessage {
   reasoningDurationMs?: number;
   isCompactionSummary?: boolean;
   toolCalls?: ToolCallRecord[];
+  traceSteps?: TraceStepRecord[];
   changedFiles?: FileChangeItem[];
   usage?: TurnUsage;
   createdAt: number;
@@ -490,6 +591,8 @@ export interface ProjectRecord {
   path: string;
   createdAt: number;
   updatedAt: number;
+  approvalModeOverride?: 'inherit' | ApprovalMode;
+  extraDirectories?: string[];
 }
 
 export interface ConversationRecord {
@@ -636,6 +739,8 @@ export type AgentEvent =
       reasoningEffort: ReasoningEffort;
     }
   | { type: 'focus'; conversationId?: string | null; paneId: string; focus: string }
+  | { type: 'step_start'; conversationId?: string | null; paneId: string; messageId: string; stepIndex: number; startedAt: number }
+  | { type: 'step_end'; conversationId?: string | null; paneId: string; messageId: string; step: TraceStepRecord }
   | { type: 'reasoning_delta'; conversationId?: string | null; paneId: string; messageId: string; delta: string }
   | { type: 'text_delta'; conversationId?: string | null; paneId: string; messageId: string; delta: string }
   | { type: 'tool_start'; conversationId?: string | null; paneId: string; messageId: string; toolCall: ToolCallRecord }

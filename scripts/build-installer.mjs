@@ -11,7 +11,7 @@ import path from 'node:path';
 import { rcedit } from 'rcedit';
 
 const ROOT = process.cwd();
-const DISPLAY_VERSION = '1.0.0';
+const DISPLAY_VERSION = '1.1.0';
 const RELEASE_DIR = path.join(ROOT, 'release', `Half-Harness-${DISPLAY_VERSION}`);
 const OUT_SETUP_EXE = path.join(ROOT, 'release', `Half-Harness-${DISPLAY_VERSION}-Setup.exe`);
 const BUILD_TMP = path.join(ROOT, 'release', '.installer-build');
@@ -72,11 +72,11 @@ await rcedit(STUB_EXE, {
     OriginalFilename: `Half-Harness-${DISPLAY_VERSION}-Setup.exe`,
     InternalName: 'HalfHarnessSetup'
   },
-  'file-version': '1.0.0.0',
-  'product-version': '1.0.0.0'
+  'file-version': '1.1.0.0',
+  'product-version': '1.1.0.0'
 });
 
-console.log('3/4 Compressing Half-Harness-1.0.0 payload into ZIP...');
+console.log('3/4 Compressing Half-Harness-1.1.0 payload into ZIP...');
 const psScript = [
   'Add-Type -AssemblyName System.IO.Compression.FileSystem;',
   `[System.IO.Compression.ZipFile]::CreateFromDirectory('${RELEASE_DIR.replace(/'/g, "''")}', '${PAYLOAD_ZIP.replace(/'/g, "''")}', [System.IO.Compression.CompressionLevel]::Optimal, $false)`
@@ -86,7 +86,7 @@ execFileSync('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-Co
   windowsHide: true
 });
 
-console.log('4/4 Assembling single-file Half-Harness-1.0.0-Setup.exe...');
+console.log('4/4 Assembling single-file Half-Harness-1.1.0-Setup.exe...');
 async function appendFile(src, dstStream) {
   return new Promise((resolve, reject) => {
     const rs = createReadStream(src);

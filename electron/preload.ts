@@ -26,9 +26,12 @@ import type {
   PluginPanelDescriptor,
   PluginSourceKind,
   ProjectContextSnapshot,
+  ProjectCustomizationSummary,
   ProjectRecord,
   SkillsSnapshot,
   TextFileAttachment,
+  UpdateCheckResult,
+  UpdateProgressEvent,
   UsageRecord,
   WorkspaceStoreData
 } from './core/types';
@@ -66,6 +69,13 @@ export interface HalfHarnessApi {
   pickProjectsDir: () => Promise<HarnessConfig | null>;
   pickScratchDir: () => Promise<HarnessConfig | null>;
   deleteProject: (projectId: string) => Promise<WorkspaceStoreData>;
+  updateProject: (
+    projectId: string,
+    patch: Partial<Pick<ProjectRecord, 'name' | 'approvalModeOverride' | 'extraDirectories'>>
+  ) => Promise<WorkspaceStoreData>;
+  pickExtraProjectDir: (defaultDir?: string) => Promise<string | null>;
+  inspectProjectCustomizations: (projectPath: string) => Promise<ProjectCustomizationSummary>;
+  saveProjectMemoryAtPath: (projectPath: string, content: string) => Promise<ProjectContextSnapshot>;
   saveConversation: (
     conv: ConversationRecord,
     opts?: { keepActive?: boolean }
@@ -76,7 +86,18 @@ export interface HalfHarnessApi {
   deleteConversation: (conversationId: string) => Promise<WorkspaceStoreData>;
   setActive: (projectId: string | null, conversationId: string | null) => Promise<WorkspaceStoreData>;
   openFolder: (folderPath: string) => Promise<{ ok: boolean }>;
+  revealInExplorer: (targetPath: string) => Promise<{ ok: boolean }>;
+  openFileWithDefaultApp: (targetPath: string) => Promise<{ ok: boolean; error?: string }>;
   openExternalUrl: (url: string) => Promise<{ ok: boolean }>;
+  checkForUpdates: () => Promise<UpdateCheckResult>;
+  downloadUpdate: (opts: {
+    downloadUrl: string;
+    assetName: string;
+    expectedSha256?: string;
+  }) => Promise<{ ok: boolean; filePath?: string; sha256?: string; error?: string }>;
+  cancelUpdateDownload: () => Promise<{ ok: boolean }>;
+  installUpdate: (filePath: string) => Promise<{ ok: boolean; mode?: 'updater' | 'dev_reveal'; message?: string; error?: string }>;
+  onUpdateProgress: (handler: (ev: UpdateProgressEvent) => void) => () => void;
   pickBrowserDownloadDir: () => Promise<HarnessConfig | null>;
   listBrowserCookies: () => Promise<BrowserSiteCookieSummary[]>;
   clearBrowserDomainCookies: (domain: string) => Promise<BrowserSiteCookieSummary[]>;
@@ -267,6 +288,12 @@ const api: HalfHarnessApi = {
   pickProjectsDir: () => ipcRenderer.invoke('config:pickProjectsDir'),
   pickScratchDir: () => ipcRenderer.invoke('config:pickScratchDir'),
   deleteProject: (projectId) => ipcRenderer.invoke('store:deleteProject', projectId),
+  updateProject: (projectId, patch) => ipcRenderer.invoke('store:updateProject', projectId, patch),
+  pickExtraProjectDir: (defaultDir) => ipcRenderer.invoke('project:pickExtraDir', defaultDir),
+  inspectProjectCustomizations: (projectPath) =>
+    ipcRenderer.invoke('project:inspectCustomizations', projectPath),
+  saveProjectMemoryAtPath: (projectPath, content) =>
+    ipcRenderer.invoke('project:saveMemoryAtPath', projectPath, content),
   saveConversation: (conv, opts) => ipcRenderer.invoke('store:saveConversation', conv, opts),
   renameConversation: (id, title) => ipcRenderer.invoke('store:renameConversation', id, title),
   togglePinConversation: (id) => ipcRenderer.invoke('store:togglePin', id),
@@ -274,7 +301,18 @@ const api: HalfHarnessApi = {
   deleteConversation: (conversationId) => ipcRenderer.invoke('store:deleteConversation', conversationId),
   setActive: (projectId, conversationId) => ipcRenderer.invoke('store:setActive', projectId, conversationId),
   openFolder: (folderPath) => ipcRenderer.invoke('shell:openFolder', folderPath),
+  revealInExplorer: (targetPath) => ipcRenderer.invoke('shell:revealInFolder', targetPath),
+  openFileWithDefaultApp: (targetPath) => ipcRenderer.invoke('shell:openPath', targetPath),
   openExternalUrl: (url) => ipcRenderer.invoke('browser:openExternal', url),
+  checkForUpdates: () => ipcRenderer.invoke('update:check'),
+  downloadUpdate: (opts) => ipcRenderer.invoke('update:download', opts),
+  cancelUpdateDownload: () => ipcRenderer.invoke('update:cancel'),
+  installUpdate: (filePath) => ipcRenderer.invoke('update:install', filePath),
+  onUpdateProgress: (handler) => {
+    const listener = (_event: Electron.IpcRendererEvent, payload: UpdateProgressEvent) => handler(payload);
+    ipcRenderer.on('update:progress', listener);
+    return () => ipcRenderer.removeListener('update:progress', listener);
+  },
   pickBrowserDownloadDir: () => ipcRenderer.invoke('browser:pickDownloadDir'),
   listBrowserCookies: () => ipcRenderer.invoke('browser:listCookies'),
   clearBrowserDomainCookies: (domain) => ipcRenderer.invoke('browser:clearDomainCookies', domain),

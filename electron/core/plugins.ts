@@ -419,7 +419,8 @@ export function inspectPluginDirectory(
             name: meta.name || entry.name,
             description: meta.description || body.split(/\r?\n/)[0]?.slice(0, 120) || '插件技能',
             filePath: sf,
-            scope: 'global'
+            scope: 'global',
+            pluginName: name
           });
         } else if (entry.name.endsWith('.md')) {
           const sf = path.join(skillsDir, entry.name);
@@ -431,7 +432,8 @@ export function inspectPluginDirectory(
             name: meta.name || base,
             description: meta.description || body.split(/\r?\n/)[0]?.slice(0, 120) || '插件技能',
             filePath: sf,
-            scope: 'global'
+            scope: 'global',
+            pluginName: name
           });
         }
       }
