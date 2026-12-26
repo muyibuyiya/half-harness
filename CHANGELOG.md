@@ -2,6 +2,14 @@
 
 [README](./README.md) · [路线图 / Roadmap](./ROADMAP.md) · [Downloads / 下载](https://github.com/muyibuyiya/half-harness/releases)
 
+## [1.2.6](https://github.com/muyibuyiya/half-harness/releases/tag/v1.2.6)
+
+- 应用内更新下载引擎提速：在 Electron 主进程下切换为 Chromium `net.fetch` 自动遵循系统代理（HTTP/SOCKS5/PAC）与 HTTP/2，并新增 4 线程并发 `Range` 分片下载（按精确字节偏移直写单临时文件、支持分片断点重试、不支持 `Range` 时零重复请求自动降级单流，全程强制 SHA-256 校验）。
+- Accelerated in-app update downloads: switched to Electron `net.fetch` (automatically honoring OS system proxy/PAC and HTTP/2) and added a 4-thread concurrent HTTP `Range` downloader with per-chunk resume retries, seamless single-stream fallback, and full SHA-256 verification.
+
+- Windows 安装器自动识别现有安装目录：手动运行 `Setup.exe` 覆盖更新时，自动从注册表卸载项或运行中进程识别已有安装路径并预填（界面切换为「更新 Half Harness」并自动安全关闭目标目录内旧进程，手动浏览选中已有安装目录时不再错误追加子文件夹）。
+- Windows installer auto-detects existing installations: running `Setup.exe` manually now automatically fills the existing install directory from the Windows Uninstall registry key (or running process), switches into upgrade mode, and cleanly closes any running instance in the target directory before overwriting.
+
 ## [1.2.5](https://github.com/muyibuyiya/half-harness/releases/tag/v1.2.5)
 
 - 安全修复：彻底移除存在已知高危公告（原型污染 / ReDoS）的 `xlsx@0.18.5`，改为基于 Node 内置 `zlib` 的零第三方依赖只读表格解析器（支持 `.xlsx`、`.ods`、RFC-4180 `.csv`/`.tsv`，具备防 ZIP 炸弹体积上限与原型污染隔离），生产依赖 `npm audit --omit=dev` 正式归零（`0 vulnerabilities`）。

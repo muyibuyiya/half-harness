@@ -275,6 +275,70 @@ namespace HalfHarnessSetup
             try { Registry.CurrentUser.DeleteSubKeyTree(AppMeta.DirBgMenuKey, false); } catch { }
         }
 
+        public static bool TryDetectExistingInstall(out string existingDir, out string existingVersion)
+        {
+            existingDir = null;
+            existingVersion = null;
+            try
+            {
+                using (var key = Registry.CurrentUser.OpenSubKey(AppMeta.UninstallRegKey))
+                {
+                    if (key != null)
+                    {
+                        string loc = key.GetValue("InstallLocation") as string;
+                        if (string.IsNullOrWhiteSpace(loc))
+                        {
+                            string icon = key.GetValue("DisplayIcon") as string;
+                            if (!string.IsNullOrWhiteSpace(icon))
+                            {
+                                loc = System.IO.Path.GetDirectoryName(icon.Trim('"'));
+                            }
+                        }
+                        if (!string.IsNullOrWhiteSpace(loc))
+                        {
+                            string trimmed = loc.Trim().TrimEnd('\\');
+                            if (Directory.Exists(trimmed) &&
+                                (File.Exists(System.IO.Path.Combine(trimmed, AppMeta.ExeName)) ||
+                                 File.Exists(System.IO.Path.Combine(trimmed, "Uninstall.exe"))))
+                            {
+                                existingDir = trimmed;
+                                existingVersion = key.GetValue("DisplayVersion") as string;
+                                return true;
+                            }
+                        }
+                    }
+                }
+            }
+            catch { }
+
+            // Fallback: inspect a currently running Half Harness process if registry entry is absent
+            try
+            {
+                var procs = Process.GetProcessesByName("Half Harness");
+                for (int i = 0; i < procs.Length; i++)
+                {
+                    try
+                    {
+                        if (procs[i].Id == Process.GetCurrentProcess().Id) continue;
+                        string modPath = procs[i].MainModule != null ? procs[i].MainModule.FileName : null;
+                        if (!string.IsNullOrWhiteSpace(modPath))
+                        {
+                            string dir = System.IO.Path.GetDirectoryName(modPath);
+                            if (!string.IsNullOrWhiteSpace(dir) && Directory.Exists(dir))
+                            {
+                                existingDir = dir.TrimEnd('\\');
+                                return true;
+                            }
+                        }
+                    }
+                    catch { }
+                }
+            }
+            catch { }
+
+            return false;
+        }
+
         public static void RegisterUninstaller(string installDir, string exePath, string uninstallExePath, long estimatedSizeKb)
         {
             try
@@ -646,6 +710,10 @@ namespace HalfHarnessSetup
             grid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
             grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
 
+            string existingDir;
+            string existingVersion;
+            bool isExistingUpgrade = WindowsIntegration.TryDetectExistingInstall(out existingDir, out existingVersion);
+
             // Hero
             var hero = new StackPanel { HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 2, 0, 18) };
             var logo = BuildBadgeLogo(56);
@@ -653,16 +721,21 @@ namespace HalfHarnessSetup
             hero.Children.Add(logo);
             hero.Children.Add(new TextBlock
             {
-                Text = "安装 Half Harness " + AppMeta.Version,
+                Text = (isExistingUpgrade ? "更新 " : "安装 ") + AppMeta.AppName + " " + AppMeta.Version,
                 Foreground = _p.Fg,
                 FontSize = 20,
                 FontWeight = FontWeights.SemiBold,
                 HorizontalAlignment = HorizontalAlignment.Center,
                 Margin = new Thickness(0, 12, 0, 4)
             });
+            string subtitle = isExistingUpgrade
+                ? (!string.IsNullOrWhiteSpace(existingVersion)
+                    ? "已自动识别现有安装目录（v" + existingVersion + "），将原地覆盖更新"
+                    : "已自动识别现有安装目录，将原地覆盖更新")
+                : "本地多模型 AI 编程与知识工作台";
             hero.Children.Add(new TextBlock
             {
-                Text = "本地多模型 AI 编程与知识工作台",
+                Text = subtitle,
                 Foreground = _p.FgMuted,
                 FontSize = 12.5,
                 HorizontalAlignment = HorizontalAlignment.Center
@@ -673,11 +746,13 @@ namespace HalfHarnessSetup
             // Settings cards
             var stack = new StackPanel();
 
-            // Install path card
-            string defaultDir = System.IO.Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                "Programs",
-                AppMeta.AppName);
+            // Install path card (auto-filled from existing install when detected)
+            string defaultDir = isExistingUpgrade
+                ? existingDir
+                : System.IO.Path.Combine(
+                    Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                    "Programs",
+                    AppMeta.AppName);
 
             var pathCard = new Border
             {
@@ -767,7 +842,7 @@ namespace HalfHarnessSetup
                 FontSize = 11.5,
                 VerticalAlignment = VerticalAlignment.Center
             });
-            var installBtn = MakePillButton("立即安装", true, () => StartInstallAsync());
+            var installBtn = MakePillButton(isExistingUpgrade ? "立即更新" : "立即安装", true, () => StartInstallAsync());
             installBtn.HorizontalAlignment = HorizontalAlignment.Right;
             footer.Children.Add(installBtn);
 
@@ -786,7 +861,8 @@ namespace HalfHarnessSetup
                 if (dlg.ShowDialog() == System.Windows.Forms.DialogResult.OK && !string.IsNullOrWhiteSpace(dlg.SelectedPath))
                 {
                     string picked = dlg.SelectedPath.TrimEnd('\\');
-                    if (!picked.EndsWith(AppMeta.AppName, StringComparison.OrdinalIgnoreCase))
+                    bool alreadyContainsApp = File.Exists(System.IO.Path.Combine(picked, AppMeta.ExeName));
+                    if (!alreadyContainsApp && !picked.EndsWith(AppMeta.AppName, StringComparison.OrdinalIgnoreCase))
                     {
                         picked = System.IO.Path.Combine(picked, AppMeta.AppName);
                     }
@@ -1014,8 +1090,49 @@ namespace HalfHarnessSetup
                         throw new InvalidOperationException("安装包载荷损坏或缺失，请重新下载完整安装包。");
                     }
 
-                    UpdateProgress(0.03, "正在创建安装目录…");
+                    UpdateProgress(0.03, "正在准备安装目录…");
                     Directory.CreateDirectory(targetDir);
+                    string fullTargetDir = System.IO.Path.GetFullPath(targetDir).TrimEnd('\\') + "\\";
+
+                    // Close any running Half Harness instance inside targetDir before overwriting
+                    try
+                    {
+                        var runningProcs = Process.GetProcessesByName("Half Harness");
+                        for (int ri = 0; ri < runningProcs.Length; ri++)
+                        {
+                            var rp = runningProcs[ri];
+                            try
+                            {
+                                if (rp.Id == Process.GetCurrentProcess().Id) continue;
+                                string modPath = rp.MainModule != null ? rp.MainModule.FileName : null;
+                                if (!string.IsNullOrEmpty(modPath) &&
+                                    modPath.StartsWith(fullTargetDir, StringComparison.OrdinalIgnoreCase))
+                                {
+                                    UpdateProgress(0.04, "正在关闭运行中的 Half Harness…");
+                                    try { rp.CloseMainWindow(); } catch { }
+                                    if (!rp.WaitForExit(5000) && !rp.HasExited)
+                                    {
+                                        try { rp.Kill(); } catch { }
+                                        if (!rp.WaitForExit(5000) && !rp.HasExited)
+                                        {
+                                            throw new InvalidOperationException(
+                                                "检测到目标目录内仍有运行中的 Half Harness 进程，无法覆盖文件，请先退出应用后重试。");
+                                        }
+                                    }
+                                }
+                            }
+                            catch (InvalidOperationException)
+                            {
+                                throw;
+                            }
+                            catch { }
+                        }
+                    }
+                    catch (InvalidOperationException)
+                    {
+                        throw;
+                    }
+                    catch { }
 
                     var previousAssets = AssetCleanup.Capture(targetDir);
                     long totalBytesExtracted = 0;

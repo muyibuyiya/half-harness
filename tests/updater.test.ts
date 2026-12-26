@@ -302,4 +302,108 @@ describe('installer identity and freshness', () => {
     expect(third.status).toBe('error');
     expect(third.error).toContain('限流上限');
   });
+
+  it('downloads large payloads via 4 concurrent Range workers with automatic chunk resume and SHA-256 verification', async () => {
+    const name = 'hh-parallel-' + crypto.randomUUID() + '-Setup.exe';
+    const url = 'https://github.com/muyibuyiya/half-harness/releases/download/v2.0.0/' + name;
+    const file = path.join(os.tmpdir(), 'HalfHarnessUpdates', name);
+    cleanup.push(file);
+
+    // 1.2 MiB deterministic synthetic payload (exceeds 1 MiB parallel threshold)
+    const payload = crypto.randomBytes(1200 * 1024);
+    const sha = crypto.createHash('sha256').update(payload).digest('hex');
+
+    const rangeHeaders: string[] = [];
+    let failedSecondChunkOnce = false;
+
+    const fetchMock = vi.fn().mockImplementation(async (_reqUrl: string, init?: RequestInit) => {
+      const headers = (init?.headers ?? {}) as Record<string, string>;
+      if (!headers.Range) {
+        return Response.json({
+          tag_name: 'v2.0.0',
+          body: `SHA-256: \`${sha}\``,
+          assets: [{ name, size: payload.byteLength, browser_download_url: url }]
+        });
+      }
+      rangeHeaders.push(headers.Range);
+      const match = /^bytes=(\d+)-(\d+)$/.exec(headers.Range);
+      expect(match).not.toBeNull();
+      const start = Number(match![1]);
+      const end = Number(match![2]);
+
+      // Simulate a transient mid-stream failure on the 2nd worker's first attempt
+      if (start > 0 && end < payload.byteLength - 1 && !failedSecondChunkOnce) {
+        failedSecondChunkOnce = true;
+        return new Response('temporary glitch', { status: 503 });
+      }
+
+      const slice = payload.subarray(start, end + 1);
+      return new Response(slice, {
+        status: 206,
+        headers: {
+          'content-range': `bytes ${start}-${end}/${payload.byteLength}`,
+          'content-length': String(slice.byteLength)
+        }
+      });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const updater = new AppUpdater('1.2.4', () => undefined, 'win32', 'x64');
+    const checkRes = await updater.checkForUpdates();
+    expect(checkRes.status).toBe('available');
+
+    const dlRes = await updater.downloadUpdate({
+      downloadUrl: url,
+      assetName: name,
+      expectedSha256: sha
+    });
+
+    expect(dlRes.ok).toBe(true);
+    expect(dlRes.sha256).toBe(sha);
+    expect(readFileSync(file).equals(payload)).toBe(true);
+    // 1 probe (0-0) + 4 parallel workers + 1 retry for the simulated 503 glitch = 6 Range calls
+    expect(rangeHeaders[0]).toBe('bytes=0-0');
+    expect(rangeHeaders.length).toBe(6);
+  });
+
+  it('falls back cleanly to single-stream download when server ignores Range and returns 200 OK', async () => {
+    const name = 'hh-fallback-' + crypto.randomUUID() + '-Setup.exe';
+    const url = 'https://github.com/muyibuyiya/half-harness/releases/download/v2.0.0/' + name;
+    const file = path.join(os.tmpdir(), 'HalfHarnessUpdates', name);
+    cleanup.push(file);
+
+    const payload = crypto.randomBytes(1100 * 1024);
+    const sha = crypto.createHash('sha256').update(payload).digest('hex');
+
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        Response.json({
+          tag_name: 'v2.0.0',
+          body: `SHA-256: \`${sha}\``,
+          assets: [{ name, size: payload.byteLength, browser_download_url: url }]
+        })
+      )
+      .mockResolvedValueOnce(
+        new Response(payload, {
+          status: 200,
+          headers: { 'content-length': String(payload.byteLength) }
+        })
+      );
+    vi.stubGlobal('fetch', fetchMock);
+
+    const updater = new AppUpdater('1.2.4', () => undefined, 'win32', 'x64');
+    await updater.checkForUpdates();
+    const dlRes = await updater.downloadUpdate({
+      downloadUrl: url,
+      assetName: name,
+      expectedSha256: sha
+    });
+
+    expect(dlRes.ok).toBe(true);
+    expect(dlRes.sha256).toBe(sha);
+    expect(readFileSync(file).equals(payload)).toBe(true);
+    // Reused the 200 OK response stream directly without a duplicate request!
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
 });

@@ -1,11 +1,47 @@
 import crypto from 'node:crypto';
 import { chmodSync, createReadStream, createWriteStream, existsSync, mkdirSync, renameSync, statSync, unlinkSync } from 'node:fs';
+import { open as openFile } from 'node:fs/promises';
 import { pipeline } from 'node:stream/promises';
 import { spawn } from 'node:child_process';
 import os from 'node:os';
 import path from 'node:path';
 import { extractAssetSha256, selectReleaseAsset } from './platform';
 import type { UpdateCheckResult, UpdateProgressEvent } from './types';
+
+const CONCURRENT_DOWNLOAD_THREADS = 4;
+const MIN_PARALLEL_BYTES = 1 * 1024 * 1024; // 1 MiB threshold for 4-thread Range download
+const MAX_CHUNK_RETRIES = 2;
+
+/**
+ * Uses Electron's Chromium `net.fetch` when running inside Electron main process so that
+ * OS system proxy (HTTP/SOCKS5/PAC) and HTTP/2 are automatically honored.
+ * Falls back transparently to global `fetch` in Node.js / Vitest environments.
+ */
+function updaterFetch(input: string, init?: RequestInit): Promise<Response> {
+  if (process.versions?.electron) {
+    try {
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      const electronMod = require('electron') as {
+        app?: { isReady?: () => boolean };
+        net?: { fetch?: (url: string, init?: RequestInit) => Promise<Response> };
+      };
+      if (electronMod?.app?.isReady?.() && typeof electronMod?.net?.fetch === 'function') {
+        return electronMod.net.fetch(input, init);
+      }
+    } catch {
+      // Fall back to global fetch outside Electron runtime
+    }
+  }
+  return fetch(input, init);
+}
+
+function parseContentRangeTotal(header: string | null): number {
+  if (!header) return 0;
+  const match = /bytes\s+\d+-\d+\/(\d+)/i.exec(header);
+  if (!match) return 0;
+  const total = Number(match[1]);
+  return Number.isSafeInteger(total) && total > 0 ? total : 0;
+}
 
 function computeFileSha256(filePath: string): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -174,7 +210,7 @@ export class AppUpdater {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 10_000);
     try {
-      const res = await fetch(FALLBACK_RELEASE_API, {
+      const res = await updaterFetch(FALLBACK_RELEASE_API, {
         signal: controller.signal,
         headers: {
           Accept: 'application/json',
@@ -229,7 +265,7 @@ export class AppUpdater {
       if (this.lastEtag && this.lastRawRelease) {
         headers['If-None-Match'] = this.lastEtag;
       }
-      const res = await fetch(GITHUB_RELEASE_API, {
+      const res = await updaterFetch(GITHUB_RELEASE_API, {
         signal: controller.signal,
         headers
       });
@@ -380,74 +416,144 @@ export class AppUpdater {
       }
       const targetFile = this.getTargetFilePath(opts.assetName);
       partial = targetFile + '.' + crypto.randomUUID() + '.part';
+      const expectedTotal =
+        this.lastCheckResult?.assetName === opts.assetName
+          ? (this.lastCheckResult.assetSize ?? 0)
+          : 0;
       this.emitProgress({
         stage: 'downloading',
         downloadedBytes: 0,
-        totalBytes:
-          this.lastCheckResult?.assetName === opts.assetName
-            ? (this.lastCheckResult.assetSize ?? 0)
-            : 0,
+        totalBytes: expectedTotal,
         percent: 0,
         version: resolvedVersion,
         assetName: opts.assetName
       });
-      const res = await fetch(opts.downloadUrl, {
-        signal: controller.signal,
-        redirect: 'follow',
-        headers: {
-          'User-Agent': `Half-Harness/${this.currentVersion}`
-        }
-      });
-      controller.signal.throwIfAborted();
-      if (!res.ok || !res.body) {
-        const error = `下载安装包失败 (HTTP ${res.status})`;
-        this.emitProgress({
-          stage: 'error',
-          downloadedBytes: 0,
-          totalBytes: 0,
-          percent: 0,
-          version: resolvedVersion,
-          assetName: opts.assetName,
-          error
-        });
-        return { ok: false, error };
-      }
 
-      const totalBytes = Number(res.headers.get('content-length') || '0') || 0;
-      const hash = crypto.createHash('sha256');
-      let downloadedBytes = 0;
+      const uaHeaders = {
+        'User-Agent': `Half-Harness/${this.currentVersion}`
+      };
+
       const startedAt = Date.now();
       let lastEmitAt = 0;
-      const report = (chunk: Uint8Array) => {
-        controller.signal.throwIfAborted();
-        hash.update(chunk);
-        downloadedBytes += chunk.byteLength;
+      const emitDownloadTick = (downloadedBytes: number, totalBytes: number) => {
         const now = Date.now();
-        if (now - lastEmitAt >= 180) {
-          lastEmitAt = now;
-          this.emitProgress({
-            stage: 'downloading', downloadedBytes, totalBytes,
-            percent: totalBytes ? Math.min(99, Math.round(downloadedBytes * 100 / totalBytes)) : 0,
-            speedBytesPerSec: Math.round(downloadedBytes / Math.max(0.1, (now - startedAt) / 1000)),
-            version: resolvedVersion, assetName: opts.assetName
-          });
-        }
+        if (now - lastEmitAt < 180) return;
+        lastEmitAt = now;
+        this.emitProgress({
+          stage: 'downloading',
+          downloadedBytes,
+          totalBytes,
+          percent: totalBytes ? Math.min(99, Math.round((downloadedBytes * 100) / totalBytes)) : 0,
+          speedBytesPerSec: Math.round(downloadedBytes / Math.max(0.1, (now - startedAt) / 1000)),
+          version: resolvedVersion,
+          assetName: opts.assetName
+        });
       };
-      const reader = res.body.getReader();
-      async function* chunks() {
-        try {
-          while (true) {
-            const { done, value } = await reader.read();
-            if (done) break;
-            report(value);
-            yield value;
+
+      let downloadedBytes = 0;
+      let totalBytes = expectedTotal;
+      let actualSha256: string | null = null;
+      let singleStreamResponse: Response | null = null;
+
+      // Try 4-thread concurrent Range download for payloads >= 1 MiB
+      const shouldTryParallel = expectedTotal === 0 || expectedTotal >= MIN_PARALLEL_BYTES;
+      let parallelUsed = false;
+
+      if (shouldTryParallel) {
+        const probeRes = await updaterFetch(opts.downloadUrl, {
+          signal: controller.signal,
+          redirect: 'follow',
+          headers: { ...uaHeaders, Range: 'bytes=0-0' }
+        });
+        controller.signal.throwIfAborted();
+
+        if (probeRes.status === 206) {
+          const rangeTotal = parseContentRangeTotal(probeRes.headers?.get?.('content-range') ?? null);
+          try {
+            await probeRes.body?.cancel();
+          } catch {
+            // ignore cancel error on 1-byte probe
           }
-        } finally {
-          reader.releaseLock();
+          if (rangeTotal >= MIN_PARALLEL_BYTES) {
+            totalBytes = rangeTotal;
+            const resolvedUrl =
+              probeRes.url && /^https:\/\//i.test(probeRes.url) ? probeRes.url : opts.downloadUrl;
+            downloadedBytes = await this.downloadConcurrentRanges({
+              url: resolvedUrl,
+              totalBytes,
+              partialPath: partial,
+              headers: uaHeaders,
+              signal: controller.signal,
+              onBytes: (delta) => {
+                downloadedBytes += delta;
+                emitDownloadTick(downloadedBytes, totalBytes);
+              }
+            });
+            parallelUsed = true;
+          }
+        } else if (probeRes.ok && probeRes.body) {
+          // Server ignored Range and returned 200 OK with full body: reuse stream directly!
+          singleStreamResponse = probeRes;
+        } else {
+          const error = `下载安装包失败 (HTTP ${probeRes.status})`;
+          this.emitProgress({
+            stage: 'error',
+            downloadedBytes: 0,
+            totalBytes: 0,
+            percent: 0,
+            version: resolvedVersion,
+            assetName: opts.assetName,
+            error
+          });
+          return { ok: false, error };
         }
       }
-      await pipeline(chunks(), createWriteStream(partial), { signal: controller.signal });
-      controller.signal.throwIfAborted();
+
+      if (!parallelUsed) {
+        const res =
+          singleStreamResponse ??
+          (await updaterFetch(opts.downloadUrl, {
+            signal: controller.signal,
+            redirect: 'follow',
+            headers: uaHeaders
+          }));
+        controller.signal.throwIfAborted();
+        if (!res.ok || !res.body) {
+          const error = `下载安装包失败 (HTTP ${res.status})`;
+          this.emitProgress({
+            stage: 'error',
+            downloadedBytes: 0,
+            totalBytes: 0,
+            percent: 0,
+            version: resolvedVersion,
+            assetName: opts.assetName,
+            error
+          });
+          return { ok: false, error };
+        }
+
+        totalBytes = Number(res.headers.get('content-length') || '0') || expectedTotal;
+        const hash = crypto.createHash('sha256');
+        const reader = res.body.getReader();
+        async function* chunks() {
+          try {
+            while (true) {
+              const { done, value } = await reader.read();
+              if (done) break;
+              controller.signal.throwIfAborted();
+              hash.update(value);
+              downloadedBytes += value.byteLength;
+              emitDownloadTick(downloadedBytes, totalBytes);
+              yield value;
+            }
+          } finally {
+            reader.releaseLock();
+          }
+        }
+        await pipeline(chunks(), createWriteStream(partial), { signal: controller.signal });
+        controller.signal.throwIfAborted();
+        actualSha256 = hash.digest('hex').toLowerCase();
+      }
 
       this.emitProgress({
         stage: 'verifying',
@@ -458,7 +564,9 @@ export class AppUpdater {
         assetName: opts.assetName
       });
 
-      const actualSha256 = hash.digest('hex').toLowerCase();
+      if (!actualSha256) {
+        actualSha256 = await computeFileSha256(partial);
+      }
       if (actualSha256 !== opts.expectedSha256.toLowerCase() ||
           !downloadedBytes || (release?.assetSize && downloadedBytes !== release.assetSize)) {
         throw new Error('安装包大小或 SHA-256 校验不匹配，请重新检查更新。');
@@ -497,6 +605,107 @@ export class AppUpdater {
         this.downloadAbort = null;
         this.activeDownloadAsset = null;
       }
+    }
+  }
+
+  /**
+   * Downloads a large installer payload using 4 concurrent HTTP Range workers writing
+   * directly to their exact byte offsets in a single temporary `.part` file.
+   * Each worker automatically resumes its remaining sub-range on transient errors.
+   */
+  private async downloadConcurrentRanges(opts: {
+    url: string;
+    totalBytes: number;
+    partialPath: string;
+    headers: Record<string, string>;
+    signal: AbortSignal;
+    onBytes: (delta: number) => void;
+  }): Promise<number> {
+    const threads = Math.min(
+      CONCURRENT_DOWNLOAD_THREADS,
+      Math.max(1, Math.floor(opts.totalBytes / (256 * 1024)))
+    );
+    const chunkSize = Math.ceil(opts.totalBytes / threads);
+    const ranges: Array<{ start: number; end: number }> = [];
+    for (let i = 0; i < threads; i++) {
+      const start = i * chunkSize;
+      if (start >= opts.totalBytes) break;
+      const end = Math.min(opts.totalBytes - 1, (i + 1) * chunkSize - 1);
+      ranges.push({ start, end });
+    }
+
+    const fh = await openFile(opts.partialPath, 'w');
+    const workerAbort = new AbortController();
+    const onParentAbort = () => workerAbort.abort();
+    if (opts.signal.aborted) {
+      workerAbort.abort();
+    } else {
+      opts.signal.addEventListener('abort', onParentAbort, { once: true });
+    }
+
+    let totalWritten = 0;
+
+    const runWorker = async (range: { start: number; end: number }) => {
+      let writePos = range.start;
+      const expectedEnd = range.end;
+      let attempt = 0;
+
+      while (writePos <= expectedEnd) {
+        workerAbort.signal.throwIfAborted();
+        try {
+          const res = await updaterFetch(opts.url, {
+            signal: workerAbort.signal,
+            redirect: 'follow',
+            headers: {
+              ...opts.headers,
+              Range: `bytes=${writePos}-${expectedEnd}`
+            }
+          });
+          workerAbort.signal.throwIfAborted();
+          if (res.status !== 206 || !res.body) {
+            throw new Error(`分片下载失败 (HTTP ${res.status})`);
+          }
+
+          const reader = res.body.getReader();
+          try {
+            while (true) {
+              const { done, value } = await reader.read();
+              if (done) break;
+              workerAbort.signal.throwIfAborted();
+              const remaining = expectedEnd - writePos + 1;
+              if (remaining <= 0) break;
+              const slice =
+                value.byteLength > remaining ? value.subarray(0, remaining) : value;
+              await fh.write(slice, 0, slice.byteLength, writePos);
+              writePos += slice.byteLength;
+              totalWritten += slice.byteLength;
+              opts.onBytes(slice.byteLength);
+            }
+          } finally {
+            reader.releaseLock();
+          }
+
+          if (writePos <= expectedEnd) {
+            throw new Error('分片流提前结束');
+          }
+        } catch (err) {
+          if (workerAbort.signal.aborted || opts.signal.aborted) throw err;
+          attempt++;
+          if (attempt > MAX_CHUNK_RETRIES) {
+            workerAbort.abort();
+            throw err;
+          }
+          await new Promise((r) => setTimeout(r, 350 * attempt));
+        }
+      }
+    };
+
+    try {
+      await Promise.all(ranges.map((r) => runWorker(r)));
+      return totalWritten;
+    } finally {
+      opts.signal.removeEventListener('abort', onParentAbort);
+      await fh.close().catch(() => undefined);
     }
   }
 
