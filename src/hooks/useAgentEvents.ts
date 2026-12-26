@@ -1,0 +1,554 @@
+import { useEffect, useRef } from 'react';
+import type { RightDrawerTab, TerminalChunk } from '../components/RightDrawer';
+import { resolveEffectiveLocale } from '../i18n';
+import type {
+  AgentEvent,
+  ArtifactItem,
+  AutomationTask,
+  BackgroundProcessInfo,
+  ChatMessage,
+  CollabBusMessage,
+  ConversationRecord,
+  FileSnapshotItem,
+  GitStatusSnapshot,
+  HarnessConfig,
+  PaneState,
+  PluginPanelDescriptor,
+  QueuedPrompt,
+  WorkspaceStoreData
+} from '../types';
+import { takeQueuedPrompt } from '../utils/promptQueue';
+import { playNotificationChime } from '../utils/sound';
+
+export interface AgentEventHandlers {
+  activeConvIdRef: React.MutableRefObject<string | null>;
+  configRef: React.MutableRefObject<HarnessConfig | null>;
+  storeRef: React.MutableRefObject<WorkspaceStoreData | null>;
+  panesRef: React.MutableRefObject<PaneState[]>;
+  draftProjectIdRef: React.MutableRefObject<string | null>;
+  sharedBoardRef: React.MutableRefObject<string>;
+  livePanesByConvRef: React.MutableRefObject<Map<string, PaneState[]>>;
+  termChunkIdRef: React.MutableRefObject<number>;
+  updateConvPanes: (
+    conversationId: string | null | undefined,
+    updater: (prev: PaneState[]) => PaneState[],
+    opts?: { persist?: boolean }
+  ) => PaneState[];
+  persistCurrentConversation: (nextPanes: PaneState[], boardOverride?: string) => Promise<void>;
+  persistConversationById: (
+    convId: string,
+    nextPanes: PaneState[],
+    opts?: { boardOverride?: string; keepActive?: boolean; mute?: boolean }
+  ) => Promise<void>;
+  sendQueued: (
+    cid: string,
+    pane: PaneState,
+    next: PaneState,
+    item: QueuedPrompt
+  ) => void;
+  loadConversationIntoView: (conv: ConversationRecord, cfg: HarnessConfig) => Promise<void>;
+  refreshWorkspaceMeta: () => Promise<void>;
+  showToast: (msg: string) => void;
+  setStore: React.Dispatch<React.SetStateAction<WorkspaceStoreData | null>>;
+  setConfig: React.Dispatch<React.SetStateAction<HarnessConfig | null>>;
+  setDraftProjectId: React.Dispatch<React.SetStateAction<string | null>>;
+  setTerminalLogs: React.Dispatch<React.SetStateAction<TerminalChunk[]>>;
+  setTerminalStatus: React.Dispatch<
+    React.SetStateAction<{ running: boolean; cwd: string; mode?: 'pty' | 'pipe' }>
+  >;
+  setBackgroundProcesses: React.Dispatch<React.SetStateAction<BackgroundProcessInfo[]>>;
+  setPluginPanels: React.Dispatch<React.SetStateAction<PluginPanelDescriptor[]>>;
+  setActivePluginPanelId: React.Dispatch<React.SetStateAction<string | null>>;
+  setAutomations: React.Dispatch<React.SetStateAction<AutomationTask[]>>;
+  setBrowserUrl: React.Dispatch<React.SetStateAction<string>>;
+  setRightTab: React.Dispatch<React.SetStateAction<RightDrawerTab>>;
+  setRightDrawerOpen: React.Dispatch<React.SetStateAction<boolean>>;
+  setArtifacts: React.Dispatch<React.SetStateAction<ArtifactItem[]>>;
+  setBusMessages: React.Dispatch<React.SetStateAction<CollabBusMessage[]>>;
+  setSharedBoard: React.Dispatch<React.SetStateAction<string>>;
+  setSnapshots: React.Dispatch<React.SetStateAction<FileSnapshotItem[]>>;
+  setGitStatus: React.Dispatch<React.SetStateAction<GitStatusSnapshot>>;
+}
+
+/**
+ * Subscribes once to `window.halfHarness.onAgentEvent`, deduplicating sequenced run events
+ * and dispatching streaming chunks, tool updates, approvals, notifications, and workspace events.
+ */
+export function useAgentEvents(handlers: AgentEventHandlers): void {
+  const ref = useRef(handlers);
+  ref.current = handlers;
+
+  useEffect(() => {
+    const streams = new Map<string, { run: string; sequence: number }>();
+
+    const off = window.halfHarness.onAgentEvent((ev: AgentEvent) => {
+      const h = ref.current;
+
+      if (ev.stamp && 'paneId' in ev) {
+        const key = JSON.stringify([ev.conversationId, ev.paneId]);
+        const current = streams.get(key);
+        const { runId, sequence } = ev.stamp;
+        if (
+          current &&
+          ((current.run !== runId && ev.type !== 'run_start') ||
+            (current.run === runId && current.sequence >= sequence))
+        ) {
+          return;
+        }
+        streams.set(key, { run: runId, sequence: ev.type === 'run_end' ? Infinity : sequence });
+        if (streams.size > 1000) streams.delete(streams.keys().next().value!);
+      }
+
+      switch (ev.type) {
+        case 'memory_proposed':
+          if (ev.conversationId === h.activeConvIdRef.current) {
+            h.showToast(
+              {
+                'zh-CN': '收到笔记建议，请在「上下文 → 项目上下文」中审阅',
+                'zh-TW': '收到筆記建議，請在「上下文 → 專案上下文」中審閱',
+                'en-US': 'Review the new note suggestion in Context → Project context.',
+                'ja-JP': 'コンテキストのプロジェクト情報でノートの提案を確認してください。'
+              }[resolveEffectiveLocale(h.configRef.current?.language)]
+            );
+          }
+          break;
+
+        case 'run_start':
+          h.updateConvPanes(ev.conversationId, (prev) =>
+            prev.map((p) =>
+              p.id === ev.paneId
+                ? {
+                    ...p,
+                    running: true,
+                    activeRunId: ev.runId,
+                    dispatching: undefined,
+                    hasPausedInbox: false,
+                    messages: [
+                      ...p.messages,
+                      {
+                        id: ev.messageId,
+                        role: 'assistant',
+                        content: '',
+                        toolCalls: [],
+                        createdAt: Date.now(),
+                        endpointId: ev.endpointId,
+                        protocol: ev.protocol,
+                        model: ev.model,
+                        reasoningEffort: ev.reasoningEffort
+                      }
+                    ]
+                  }
+                : p
+            )
+          );
+          break;
+
+        case 'focus':
+          h.updateConvPanes(ev.conversationId, (prev) =>
+            prev.map((p) => (p.id === ev.paneId ? { ...p, focus: ev.focus } : p))
+          );
+          break;
+
+        case 'reasoning_delta':
+          h.updateConvPanes(ev.conversationId, (prev) =>
+            prev.map((p) =>
+              p.id === ev.paneId
+                ? {
+                    ...p,
+                    messages: p.messages.map((m) =>
+                      m.id === ev.messageId
+                        ? { ...m, reasoning: (m.reasoning ?? '') + ev.delta }
+                        : m
+                    )
+                  }
+                : p
+            )
+          );
+          break;
+
+        case 'compacted':
+          h.updateConvPanes(
+            ev.conversationId,
+            (prev) =>
+              prev.map((p) => {
+                if (p.id !== ev.paneId) return p;
+                const keepTail = Math.min(4, Math.max(1, p.messages.length - ev.compactedCount));
+                const tail = p.messages.slice(-keepTail);
+                const summaryMsg: ChatMessage = {
+                  id: `compact-${Date.now()}`,
+                  role: 'assistant',
+                  content: ev.summaryText,
+                  isCompactionSummary: true,
+                  createdAt: Date.now()
+                };
+                return { ...p, messages: [summaryMsg, ...tail] };
+              }),
+            { persist: true }
+          );
+          h.showToast(
+            `已压缩 ${ev.compactedCount} 条早期消息（约 ${ev.estimatedBefore.toLocaleString()} → ${ev.estimatedAfter.toLocaleString()} tok）`
+          );
+          break;
+
+        case 'terminal_data':
+          h.setTerminalLogs((prev) => {
+            const next = [
+              ...prev,
+              { id: h.termChunkIdRef.current++, text: ev.data, stream: ev.stream }
+            ];
+            return next.length > 600 ? next.slice(-600) : next;
+          });
+          break;
+
+        case 'terminal_status':
+          h.setTerminalStatus({ running: ev.running, cwd: ev.cwd, mode: ev.mode });
+          break;
+
+        case 'processes_updated':
+          h.setBackgroundProcesses(ev.processes);
+          break;
+
+        case 'plugins_updated':
+          h.setPluginPanels(ev.panels);
+          if (ev.panels.length > 0) {
+            h.setActivePluginPanelId((cur) =>
+              cur && ev.panels.some((p) => p.id === cur) ? cur : ev.panels[ev.panels.length - 1].id
+            );
+          }
+          break;
+
+        case 'plan_updated':
+          h.updateConvPanes(ev.conversationId, (prev) =>
+            prev.map((p) =>
+              p.id === ev.paneId ? { ...p, plan: { title: ev.title, steps: ev.steps } } : p
+            )
+          );
+          break;
+
+        case 'automations_updated':
+          h.setAutomations(ev.tasks);
+          break;
+
+        case 'automation_triggered':
+          h.setStore(ev.store);
+          h.storeRef.current = ev.store;
+          h.showToast('自动化任务已结束，请查看结果对话。');
+          break;
+
+        case 'project_auto_bound':
+          h.setStore(ev.store);
+          h.storeRef.current = ev.store;
+          h.setConfig((prev) => (prev ? { ...prev, workspaceDir: ev.workspaceDir } : prev));
+          h.setDraftProjectId(ev.project.id);
+          h.draftProjectIdRef.current = ev.project.id;
+          void h.refreshWorkspaceMeta();
+          h.showToast(`已自动在默认目录新建项目「${ev.project.name}」并关联当前对话`);
+          break;
+
+        case 'focus_conversation': {
+          const targetConv = h.storeRef.current?.conversations.find(
+            (c) => c.id === ev.conversationId
+          );
+          if (targetConv && h.configRef.current) {
+            void h.loadConversationIntoView(targetConv, h.configRef.current);
+          }
+          break;
+        }
+
+        case 'browser_open_url':
+          h.setBrowserUrl(ev.url);
+          h.setRightTab('browser');
+          h.setRightDrawerOpen(true);
+          break;
+
+        case 'step_start':
+          h.updateConvPanes(ev.conversationId, (prev) =>
+            prev.map((p) =>
+              p.id === ev.paneId
+                ? {
+                    ...p,
+                    messages: p.messages.map((m) => {
+                      if (m.id !== ev.messageId) return m;
+                      const steps = [...(m.traceSteps ?? [])];
+                      const exists = steps.findIndex((s) => s.stepIndex === ev.stepIndex);
+                      const draftStep = {
+                        stepIndex: ev.stepIndex,
+                        startedAt: ev.startedAt,
+                        toolCallIds: [] as string[]
+                      };
+                      if (exists >= 0) steps[exists] = { ...steps[exists], ...draftStep };
+                      else steps.push(draftStep);
+                      return { ...m, traceSteps: steps };
+                    })
+                  }
+                : p
+            )
+          );
+          break;
+
+        case 'step_end':
+          h.updateConvPanes(ev.conversationId, (prev) =>
+            prev.map((p) =>
+              p.id === ev.paneId
+                ? {
+                    ...p,
+                    messages: p.messages.map((m) => {
+                      if (m.id !== ev.messageId) return m;
+                      const steps = [...(m.traceSteps ?? [])];
+                      const idx = steps.findIndex((s) => s.stepIndex === ev.step.stepIndex);
+                      if (idx >= 0) steps[idx] = ev.step;
+                      else steps.push(ev.step);
+                      return { ...m, traceSteps: steps };
+                    })
+                  }
+                : p
+            )
+          );
+          break;
+
+        case 'text_delta':
+          h.updateConvPanes(ev.conversationId, (prev) =>
+            prev.map((p) =>
+              p.id === ev.paneId
+                ? {
+                    ...p,
+                    messages: p.messages.map((m) =>
+                      m.id === ev.messageId ? { ...m, content: m.content + ev.delta } : m
+                    )
+                  }
+                : p
+            )
+          );
+          break;
+
+        case 'tool_start':
+          h.updateConvPanes(ev.conversationId, (prev) =>
+            prev.map((p) =>
+              p.id === ev.paneId
+                ? {
+                    ...p,
+                    messages: p.messages.map((m) =>
+                      m.id === ev.messageId
+                        ? { ...m, toolCalls: [...(m.toolCalls ?? []), ev.toolCall] }
+                        : m
+                    )
+                  }
+                : p
+            )
+          );
+          break;
+
+        case 'tool_update':
+          h.updateConvPanes(ev.conversationId, (prev) =>
+            prev.map((p) =>
+              p.id === ev.paneId
+                ? {
+                    ...p,
+                    messages: p.messages.map((m) =>
+                      m.id === ev.messageId
+                        ? {
+                            ...m,
+                            toolCalls: (m.toolCalls ?? []).map((t) =>
+                              t.id === ev.toolCall.id ? ev.toolCall : t
+                            )
+                          }
+                        : m
+                    )
+                  }
+                : p
+            )
+          );
+          break;
+
+        case 'approval_request': {
+          const targetCid = ev.conversationId ?? h.activeConvIdRef.current;
+          h.updateConvPanes(targetCid, (prev) =>
+            prev.map((p) => (p.id === ev.paneId ? { ...p, pendingApproval: ev.request } : p))
+          );
+          if (h.configRef.current?.notifications.soundEnabled) {
+            playNotificationChime(h.configRef.current.notifications.volume, 'alert');
+          }
+          const st = h.storeRef.current;
+          const curConv = st?.conversations.find((c) => c.id === targetCid);
+          const curProj = st?.projects.find(
+            (p) => p.id === (curConv?.projectId ?? h.draftProjectIdRef.current)
+          );
+          const scopeName = curProj?.name || curConv?.title || '当前会话';
+          const req = ev.request;
+          const actionLabel =
+            req.toolName === 'run_command'
+              ? '运行终端命令'
+              : req.toolName === 'edit_file'
+                ? '修改文件'
+                : req.toolName === 'write_file'
+                  ? '写入文件'
+                  : req.toolName === 'delete_file'
+                    ? '删除文件'
+                    : req.toolName.startsWith('mcp_')
+                      ? '调用 MCP 工具'
+                      : `执行工具 (${req.toolName})`;
+          let humanBody = `「${scopeName}」请求${actionLabel}，点击返回查看详情。`;
+          if (req.toolName === 'run_command') {
+            if (req.matchedDenyRule) {
+              humanBody = `「${scopeName}」请求执行终端命令（触发安全规则：${req.matchedDenyRule.trim()}），点击返回查看详情并审批。`;
+            } else {
+              const rawCmd = String(req.args?.command ?? '').trim();
+              const shortCmd = rawCmd.split(/[\r\n;]+/)[0].slice(0, 36);
+              humanBody = `「${scopeName}」请求执行命令${shortCmd ? `（${shortCmd}${rawCmd.length > 36 ? '…' : ''}）` : ''}，点击返回审批。`;
+            }
+          } else if (req.filePath) {
+            const base = req.filePath.split(/[\\/]/).pop() || req.filePath;
+            humanBody = `「${scopeName}」请求改动 ${base}，点击查看差异并决定是否允许。`;
+          }
+          if (targetCid && targetCid !== h.activeConvIdRef.current) {
+            h.showToast(`后台会话「${curConv?.title || scopeName}」等待执行审批`);
+          }
+          void window.halfHarness.showNotification({
+            title: `等待审批 · ${actionLabel}`,
+            body: humanBody,
+            conversationId: targetCid
+          });
+          break;
+        }
+
+        case 'approval_resolved':
+          h.updateConvPanes(ev.conversationId, (prev) =>
+            prev.map((p) =>
+              p.id === ev.paneId && p.pendingApproval?.requestId === ev.requestId
+                ? { ...p, pendingApproval: null }
+                : p
+            )
+          );
+          break;
+
+        case 'artifact':
+          if (ev.conversationId && ev.conversationId !== h.activeConvIdRef.current) break;
+          h.setArtifacts((prev) => [
+            ...prev,
+            {
+              id: `art-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+              paneId: ev.paneId,
+              title: ev.title,
+              kind: ev.kind,
+              content: ev.content,
+              filePath: ev.filePath,
+              createdAt: Date.now()
+            }
+          ]);
+          break;
+
+        case 'bus_message':
+          if (ev.conversationId && ev.conversationId !== h.activeConvIdRef.current) break;
+          h.setBusMessages((prev) => [...prev, ev.message]);
+          break;
+
+        case 'board_updated':
+          if ((ev.conversationId ?? null) === h.activeConvIdRef.current) {
+            h.sharedBoardRef.current = ev.content;
+            h.setSharedBoard(ev.content);
+            void h.persistCurrentConversation(h.panesRef.current, ev.content);
+          } else if (ev.conversationId) {
+            const background = h.livePanesByConvRef.current.get(ev.conversationId);
+            if (background) {
+              void h.persistConversationById(ev.conversationId, background, {
+                boardOverride: ev.content,
+                keepActive: true
+              });
+            }
+          }
+          break;
+
+        case 'snapshots_updated':
+          h.setSnapshots(ev.snapshots);
+          break;
+
+        case 'pane_incoming':
+          h.updateConvPanes(
+            ev.conversationId,
+            (prev) =>
+              prev.map((p) =>
+                p.id === ev.paneId
+                  ? {
+                      ...p,
+                      messages: [...p.messages, ev.message],
+                      hasPausedInbox: !ev.autoRun
+                    }
+                  : p
+              ),
+            { persist: true }
+          );
+          break;
+
+        case 'run_end': {
+          const targetCid = ev.conversationId ?? h.activeConvIdRef.current;
+          const isBackground = Boolean(targetCid && targetCid !== h.activeConvIdRef.current);
+          const finished = h.updateConvPanes(
+            targetCid,
+            (prev) =>
+              prev.map((p) => {
+                if (p.id !== ev.paneId) return p;
+                return {
+                  ...p,
+                  running: !!p.dispatching,
+                  activeRunId: undefined,
+                  focus: null,
+                  pendingApproval: null,
+                  messages: p.messages.map((m) =>
+                    m.id === ev.messageId
+                      ? {
+                          ...m,
+                          usage: ev.usage ?? m.usage,
+                          reasoningDurationMs: ev.reasoningDurationMs ?? m.reasoningDurationMs,
+                          changedFiles:
+                            ev.changedFiles && ev.changedFiles.length > 0
+                              ? ev.changedFiles
+                              : m.changedFiles,
+                          error: ev.error ?? m.error
+                        }
+                      : m
+                  )
+                };
+              }),
+            { persist: true }
+          );
+
+          const pane = finished.find((p) => p.id === ev.paneId);
+          const next = pane && targetCid ? takeQueuedPrompt(pane, ev) : pane;
+          if (targetCid && pane && next && next !== pane) {
+            h.sendQueued(targetCid, pane, next, pane.queuedPrompts[0]);
+          } else if (!ev.aborted) {
+            if (h.configRef.current?.notifications.soundEnabled) {
+              playNotificationChime(
+                h.configRef.current.notifications.volume,
+                ev.error ? 'alert' : 'done'
+              );
+            }
+            const targetTitle =
+              h.storeRef.current?.conversations.find((c) => c.id === targetCid)?.title || '当前会话';
+            const secs = ev.usage ? Math.max(1, Math.round(ev.usage.durationMs / 1000)) : null;
+            if (isBackground) {
+              h.showToast(
+                ev.error
+                  ? `后台会话「${targetTitle}」执行出错`
+                  : `后台会话「${targetTitle}」已完成`
+              );
+            }
+            void window.halfHarness.showNotification({
+              title: ev.error ? '执行遇到问题' : '任务已完成',
+              body: ev.error
+                ? `「${targetTitle}」执行中断，点击返回查看错误信息。`
+                : `「${targetTitle}」已回复完毕${ev.usage ? `（${ev.usage.steps} 步 · ${secs}s）` : ''}。`,
+              conversationId: targetCid
+            });
+          }
+          if (ev.changedFiles && ev.changedFiles.length > 0) {
+            void window.halfHarness.getGitStatus().then(h.setGitStatus).catch(() => undefined);
+          }
+          break;
+        }
+      }
+    });
+
+    return off;
+  }, []);
+}

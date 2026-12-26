@@ -36,7 +36,7 @@ export const BUILTIN_TOOLS: ToolDefinition[] = [
   {
     name: 'read_document',
     description:
-      'Extract readable text or Markdown tables from PDF (.pdf), Word (.docx), Excel (.xlsx/.xls/.ods), or CSV/TSV documents.',
+      'Extract readable text or Markdown tables from PDF (.pdf), Word (.docx), spreadsheets (.xlsx/.ods), or CSV/TSV documents.',
     risk: 'read',
     source: 'builtin',
     inputSchema: {

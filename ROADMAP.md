@@ -7,6 +7,8 @@ These are proposals for discussion. Scope, order and release dates are open.
 
 ## Recently Shipped · 近期已落地
 
+- **Zero-advisory spreadsheet parser / 零依赖安全表格解析** (`v1.2.5`) — Replaced `xlsx@0.18.5` with a built-in ZIP/XML + RFC-4180 parser (`electron/core/spreadsheet.ts`); `npm audit --omit=dev` is now **0 vulnerabilities**.
+- **Core & UI modularization (Phases A–C) / 核心与界面模块化拆分** (`v1.2.5`) — Split `SettingsModal.tsx` (-80%), `electron/main.ts` (-67%), and extracted `useAgentEvents` / `useUpdaterFlow` / `useRevertFlow` / `useThemeCssVars` from `src/App.tsx`.
 - **Plugin hooks / 插件钩子** (`v1.2.0`) — `beforeTool` / `afterTool` / `afterTurn` dispatched in the main agent loop ([docs/plugins.md](./docs/plugins.md)).
 - **Tasks, isolated Git worktrees & Ensemble presets / 任务系统、隔离工作树与协奏组合** (`v1.2.0`) — Per-conversation DAG task board, opt-in Git worktrees with review-before-apply, and JSON-shareable presets ([docs/tasks.md](./docs/tasks.md)).
 - **Linux packages & macOS self-packaging / Linux 安装包与 macOS 一键本机打包** (`v1.2.1`) — Automated Linux `AppImage`/`.deb` releases and `npm run package:mac` ([docs/building.md](./docs/building.md)).
@@ -15,8 +17,7 @@ These are proposals for discussion. Scope, order and release dates are open.
 
 | Proposal / 方向 | How to evaluate it / 验证目标 |
 | --- | --- |
-| Spreadsheet parser replacement / 表格解析依赖替换 | Replace `xlsx@0.18.5` (flagged by `npm audit`) with a maintained zero-advisory parser for `.xlsx`/`.ods`/`.csv` without regressing document extraction. 替换存在已知安全公告的 `xlsx@0.18.5`，使 `npm audit --omit=dev` 归零且不破坏表格提取测试。 |
-| Smaller core & UI modules / 核心与界面模块拆分 | Split `src/App.tsx`, `src/components/SettingsModal.tsx`, and `electron/main.ts` into domain hooks, tab components, and IPC routers while preserving drafts, approvals, and pane state. 渐进拆分超大入口文件，降低单人维护与回归成本。 |
+| Further `App.tsx` session hooks / `App.tsx` 会话层进一步瘦身 | Extract conversation loading/switching and keyboard shortcut bindings into dedicated hooks while preserving drafts and approvals across pane switches. 进一步抽离会话切换与快捷键 Hook，保持分屏草稿与审批零回归。 |
 | Windows & macOS code signing / 代码签名与公证 | Evaluate publisher signing for Windows installers/updates and notarized macOS `.dmg` builds. 评估 Windows 安装包签名与 macOS 公证 `.dmg` 发布方案。 |
 
 ## Collaboration & Ecosystem · 多模型协作与生态

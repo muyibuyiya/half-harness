@@ -24,7 +24,6 @@ import { Sidebar } from './components/Sidebar';
 import { TopTitleBar, type CenterViewMode } from './components/TopTitleBar';
 import type { TrajectoryFocusTarget } from './components/TrajectoryView';
 import type {
-  AgentEvent,
   ArtifactItem,
   AutomationTask,
   BackgroundProcessInfo,
@@ -46,17 +45,24 @@ import type {
   SavedPaneRecord,
   SkillsSnapshot,
   ThemeMode,
-  TurnRevertPreview,
-  UpdateCheckResult,
-  UpdateProgressEvent,
   WorkspaceStoreData
 } from './types';
 import { I18nProvider, resolveEffectiveLocale } from './i18n';
+import { useAgentEvents } from './hooks/useAgentEvents';
+import { useRevertFlow } from './hooks/useRevertFlow';
+import { useThemeCssVars } from './hooks/useThemeCssVars';
+import { useUpdaterFlow } from './hooks/useUpdaterFlow';
+import {
+  createInitialPane,
+  fromSavedPane,
+  normalizePromptProfileId,
+  toDescriptor,
+  toSavedPane
+} from './utils/paneState';
 import { clampEffortForProfile, inferReasoningProfile } from './utils/reasoning';
 import type {QueuedPrompt, QueueAction} from './types';
-import {dispatchPrompt,recallDraft,paneHistory, takeQueuedPrompt, returnQueuedPrompt } from './utils/promptQueue';
+import {dispatchPrompt,recallDraft,paneHistory, returnQueuedPrompt } from './utils/promptQueue';
 import { matchesShortcut } from './utils/shortcuts';
-import { playNotificationChime } from './utils/sound';
 
 const AutomationsView = React.lazy(() => import('./components/AutomationsView').then(m => ({ default: m.AutomationsView })));
 const ContextInspectorView = React.lazy(() => import('./components/ContextInspectorView').then(m => ({ default: m.ContextInspectorView })));
@@ -67,109 +73,6 @@ const TrajectoryView = React.lazy(() => import('./components/TrajectoryView').th
 type CenterView = CenterViewMode;
 
 const THEME_CYCLE: ThemeMode[] = ['light', 'frosted', 'liquid', 'dark'];
-
-function toDescriptor(p: PaneState): PaneDescriptor {
-  return {
-    id: p.id,
-    temporary:p.temporary,
-    handle: p.handle,
-    title: p.title,
-    endpointId: p.endpointId,
-    protocol: p.protocol,
-    model: p.model,
-    reasoningEffort: p.reasoningEffort,
-    approvalMode: p.approvalMode,
-    executionMode: p.executionMode ?? 'execute',
-    workspaceId: p.workspaceId,
-    promptProfileId: p.promptProfileId,
-    role: p.role,
-    running: p.running
-  };
-}
-
-function toSavedPane(p: PaneState): SavedPaneRecord {
-  return {
-    id: p.id,
-    temporary:p.temporary,
-    handle: p.handle,
-    title: p.title,
-    endpointId: p.endpointId,
-    protocol: p.protocol,
-    model: p.model,
-    reasoningEffort: p.reasoningEffort,
-    approvalMode: p.approvalMode,
-    executionMode: p.executionMode ?? 'execute',
-    workspaceId: p.workspaceId,
-    promptProfileId: p.promptProfileId,
-    role: p.role,
-    messages: p.messages
-  };
-}
-
-const LEGACY_PROMPT_ID_MAP: Record<string, string> = {
-  'claude-engineer': 'engineering',
-  'architect-reviewer': 'code-review',
-  'minimal-raw': 'minimal'
-};
-
-function normalizePromptProfileId(id: string | undefined, cfg: HarnessConfig): string {
-  const mapped = id ? LEGACY_PROMPT_ID_MAP[id] ?? id : '';
-  if (mapped && cfg.promptProfiles.some((p) => p.id === mapped)) return mapped;
-  return cfg.activePromptProfileId || cfg.promptProfiles[0]?.id || 'engineering';
-}
-
-function fromSavedPane(s: SavedPaneRecord, cfg: HarnessConfig): PaneState {
-  return {
-    ...s,
-    endpointId: s.endpointId ?? cfg.defaultEndpointId,
-    protocol: s.protocol ?? 'openai-responses',
-    reasoningEffort: s.reasoningEffort ?? cfg.defaultReasoningEffort,
-    executionMode: s.executionMode ?? 'execute',
-    promptProfileId: s.temporary?s.promptProfileId:normalizePromptProfileId(s.promptProfileId, cfg),
-    running: false,
-    focus: null,
-    pendingApproval: null,
-    hasPausedInbox: false,
-    queuedPrompts: [],
-    plan: null
-  };
-}
-
-function createInitialPane(cfg: HarnessConfig): PaneState {
-  const defaultEp =
-    cfg.endpoints.find((e) => e.id === cfg.defaultEndpointId && e.enabled) ??
-    cfg.endpoints.find((e) => e.enabled && e.models.some((m) => m.enabled)) ??
-    null;
-  const firstModel =
-    (defaultEp?.models.some((m) => m.enabled && m.id === cfg.defaultModel)
-      ? cfg.defaultModel
-      : defaultEp?.models.find((m) => m.enabled)?.id) ?? '';
-  const profile = firstModel
-    ? defaultEp?.models.find((m) => m.id === firstModel)?.reasoningProfile ??
-      inferReasoningProfile(firstModel, defaultEp?.protocol ?? 'openai-responses')
-    : 'none';
-
-  return {
-    id: `pane-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
-    handle: 'lead',
-    title: 'Primary',
-    endpointId: defaultEp?.id ?? null,
-    protocol: defaultEp?.protocol ?? 'openai-responses',
-    model: firstModel,
-    reasoningEffort: clampEffortForProfile(cfg.defaultReasoningEffort, profile),
-    approvalMode: cfg.approvalMode,
-    executionMode: 'execute',
-    promptProfileId: normalizePromptProfileId(cfg.activePromptProfileId, cfg),
-    role: 'standard',
-    running: false,
-    messages: [],
-    focus: null,
-    pendingApproval: null,
-    hasPausedInbox: false,
-    queuedPrompts: [],
-    plan: null
-  };
-}
 
 export const App: React.FC = () => {
   const [config, setConfig] = useState<HarnessConfig | null>(null);
@@ -226,13 +129,6 @@ export const App: React.FC = () => {
   });
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [manualOnboardingOpen, setManualOnboardingOpen] = useState(false);
-  const [revertTarget, setRevertTarget] = useState<{
-    paneId: string;
-    message: ChatMessage;
-    wasRunning?: boolean;
-  } | null>(null);
-  const [revertPreview, setRevertPreview] = useState<TurnRevertPreview | null>(null);
-  const [revertPreviewLoading, setRevertPreviewLoading] = useState(false);
   const [paneDrafts, setPaneDrafts] = useState<Record<string, { text: string; nonce: number }>>({});
   const [composerDrafts, setComposerDrafts] = useState<Record<string, ComposerDraft>>({});
   const [inspectedPane,inspectPane]=useState('');
@@ -294,42 +190,30 @@ export const App: React.FC = () => {
   const [ensembleUnifiedInput, setEnsembleUnifiedInput] = useState(false);
   const [ensembleFocusMode, setEnsembleFocusMode] = useState(false);
   const [focusedEnsemblePaneId, setFocusedEnsemblePaneId] = useState<string | null>(null);
-  const [updateCheckResult, setUpdateCheckResult] = useState<UpdateCheckResult | null>(null);
-  const [updateProgress, setUpdateProgress] = useState<UpdateProgressEvent | null>(null);
-  const [updateModalOpen, setUpdateModalOpen] = useState(false);
   const [ensembleLaunchOpen, setEnsembleLaunchOpen] = useState(false);
 
-  useEffect(() => {
-    void window.halfHarness
-      .getUpdateState()
-      .then((st) => {
-        if (st.result) setUpdateCheckResult(st.result);
-        if (st.progress && st.progress.stage !== 'idle') setUpdateProgress(st.progress);
-      })
-      .catch(() => undefined);
-    return window.halfHarness.onUpdateProgress((ev) => {
-      setUpdateProgress(ev.stage === 'idle' ? null : ev);
-    });
-  }, []);
+  const showToast = (msg: string) => {
+    setToast(msg);
+    setTimeout(() => setToast((cur) => (cur === msg ? null : cur)), 3000);
+  };
 
-  const configLoaded = Boolean(config);
-  const autoCheckEnabled = config?.autoCheckUpdates !== false;
+  const pushDraftToPane = (paneId: string, text: string) => {
+    setPaneDrafts((prev) => ({
+      ...prev,
+      [paneId]: { text, nonce: Date.now() + Math.random() }
+    }));
+  };
 
-  useEffect(() => {
-    if (!configLoaded || !autoCheckEnabled) return;
-    const timer = window.setTimeout(() => {
-      void window.halfHarness
-        .checkForUpdates()
-        .then((res) => {
-          if (res.status === 'available' || res.status === 'up-to-date') {
-            setUpdateCheckResult(res);
-            if (res.status === 'up-to-date') setUpdateProgress(null);
-          }
-        })
-        .catch(() => undefined);
-    }, 8000);
-    return () => window.clearTimeout(timer);
-  }, [configLoaded, autoCheckEnabled]);
+  const {
+    updateCheckResult,
+    updateProgress,
+    updateModalOpen,
+    setUpdateModalOpen,
+    handleQuickDownloadUpdate,
+    handleQuickCancelUpdate,
+    handleQuickInstallUpdate,
+    handleUpdateFound
+  } = useUpdaterFlow(config, showToast);
 
   const handleInspectTrace = (paneId: string, messageId: string, toolCallId?: string) => {
     setTrajectoryFocus({ paneId, messageId, toolCallId, nonce: Date.now() });
@@ -377,11 +261,6 @@ export const App: React.FC = () => {
     return next;
   };
 
-  const showToast = (msg: string) => {
-    setToast(msg);
-    setTimeout(() => setToast((cur) => (cur === msg ? null : cur)), 3000);
-  };
-
   const refreshWorkspaceMeta = async () => {
     const [files, projCtx, git, sk] = await Promise.all([
       window.halfHarness.listWorkspaceFiles(),
@@ -395,62 +274,7 @@ export const App: React.FC = () => {
     setSkillsSnapshot(sk);
   };
 
-  useEffect(() => {
-    if (!config) return;
-    const root = document.documentElement;
-    root.setAttribute('data-theme', config.theme);
-    root.setAttribute('data-glass-tint', config.glassTint || 'prism');
-    root.setAttribute('data-contrast', config.highContrast ? 'high' : 'default');
-    root.style.setProperty('--hh-font-size', `${config.fontSize || 14}px`);
-    root.style.setProperty('--hh-font-weight', String(config.fontWeight || 400));
-
-    if (config.fontFamily === 'mono') {
-      root.style.setProperty(
-        '--hh-font-sans',
-        '"SF Mono", "JetBrains Mono", "Cascadia Code", Consolas, "PingFang SC", monospace'
-      );
-    } else if (config.fontFamily === 'system') {
-      root.style.setProperty(
-        '--hh-font-sans',
-        'system-ui, "Segoe UI", "PingFang SC", "Microsoft YaHei UI", sans-serif'
-      );
-    } else if (config.fontFamily === 'custom' && config.customFontFamily?.trim()) {
-      root.style.setProperty(
-        '--hh-font-sans',
-        `"${config.customFontFamily.trim()}", "MiSans VF", "PingFang SC", sans-serif`
-      );
-    } else if (config.fontFamily === 'inter') {
-      root.style.setProperty(
-        '--hh-font-sans',
-        '"Inter", "MiSans VF", "PingFang SC", "Microsoft YaHei UI", sans-serif'
-      );
-    } else {
-      root.style.setProperty(
-        '--hh-font-sans',
-        '"MiSans VF", "MiSans", "Inter", "Segoe UI", "PingFang SC", "Microsoft YaHei UI", sans-serif'
-      );
-    }
-
-    if (/^#[0-9a-fA-F]{6}$/.test(config.accentColor || '')) {
-      const hex = config.accentColor;
-      const r = parseInt(hex.slice(1, 3), 16);
-      const g = parseInt(hex.slice(3, 5), 16);
-      const b = parseInt(hex.slice(5, 7), 16);
-      root.style.setProperty('--hh-accent', hex);
-      root.style.setProperty('--hh-accent-soft', `rgba(${r}, ${g}, ${b}, 0.13)`);
-    } else {
-      root.style.removeProperty('--hh-accent');
-      root.style.removeProperty('--hh-accent-soft');
-    }
-  }, [
-    config?.theme,
-    config?.highContrast,
-    config?.fontSize,
-    config?.fontWeight,
-    config?.fontFamily,
-    config?.customFontFamily,
-    config?.accentColor
-  ]);
+  useThemeCssVars(config);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -807,461 +631,40 @@ export const App: React.FC = () => {
     })();
   }, []);
 
-  useEffect(() => {
-    const streams=new Map<string,{run:string;sequence:number}>();
-    const off = window.halfHarness.onAgentEvent((ev: AgentEvent) => {
-      if(ev.stamp && 'paneId' in ev){
-        const key=JSON.stringify([ev.conversationId,ev.paneId]);
-        const current=streams.get(key);
-        const {runId,sequence}=ev.stamp;
-        if(current && ((current.run!==runId && ev.type!=='run_start')||
-          (current.run===runId && current.sequence>=sequence)))return;
-        streams.set(key,{run:runId,sequence:ev.type==='run_end'?Infinity:sequence});
-        if(streams.size>1000)streams.delete(streams.keys().next().value!);
-      }
-      switch (ev.type) {
-        case 'memory_proposed':
-          if (ev.conversationId === activeConvIdRef.current) {
-            showToast({
-              'zh-CN': '收到笔记建议，请在「上下文 → 项目上下文」中审阅',
-              'zh-TW': '收到筆記建議，請在「上下文 → 專案上下文」中審閱',
-              'en-US': 'Review the new note suggestion in Context → Project context.',
-              'ja-JP': 'コンテキストのプロジェクト情報でノートの提案を確認してください。'
-            }[resolveEffectiveLocale(configRef.current?.language)]);
-          }
-          break;
-        case 'run_start':
-          updateConvPanes(ev.conversationId, (prev) =>
-            prev.map((p) =>
-              p.id === ev.paneId
-                ? {
-                    ...p,
-                    running: true,
-                    activeRunId:ev.runId,
-                    dispatching:undefined,
-                    hasPausedInbox: false,
-                    messages: [
-                      ...p.messages,
-                      {
-                        id: ev.messageId,
-                        role: 'assistant',
-                        content: '',
-                        toolCalls: [],
-                        createdAt: Date.now(),
-                        endpointId: ev.endpointId,
-                        protocol: ev.protocol,
-                        model: ev.model,
-                        reasoningEffort: ev.reasoningEffort
-                      }
-                    ]
-                  }
-                : p
-            )
-          );
-          break;
-
-        case 'focus':
-          updateConvPanes(ev.conversationId, (prev) =>
-            prev.map((p) => (p.id === ev.paneId ? { ...p, focus: ev.focus } : p))
-          );
-          break;
-
-        case 'reasoning_delta':
-          updateConvPanes(ev.conversationId, (prev) =>
-            prev.map((p) =>
-              p.id === ev.paneId
-                ? {
-                    ...p,
-                    messages: p.messages.map((m) =>
-                      m.id === ev.messageId
-                        ? { ...m, reasoning: (m.reasoning ?? '') + ev.delta }
-                        : m
-                    )
-                  }
-                : p
-            )
-          );
-          break;
-
-        case 'compacted':
-          updateConvPanes(
-            ev.conversationId,
-            (prev) =>
-              prev.map((p) => {
-                if (p.id !== ev.paneId) return p;
-                const keepTail = Math.min(4, Math.max(1, p.messages.length - ev.compactedCount));
-                const tail = p.messages.slice(-keepTail);
-                const summaryMsg: ChatMessage = {
-                  id: `compact-${Date.now()}`,
-                  role: 'assistant',
-                  content: ev.summaryText,
-                  isCompactionSummary: true,
-                  createdAt: Date.now()
-                };
-                return { ...p, messages: [summaryMsg, ...tail] };
-              }),
-            { persist: true }
-          );
-          showToast(
-            `已压缩 ${ev.compactedCount} 条早期消息（约 ${ev.estimatedBefore.toLocaleString()} → ${ev.estimatedAfter.toLocaleString()} tok）`
-          );
-          break;
-
-        case 'terminal_data':
-          setTerminalLogs((prev) => {
-            const next = [
-              ...prev,
-              { id: termChunkIdRef.current++, text: ev.data, stream: ev.stream }
-            ];
-            return next.length > 600 ? next.slice(-600) : next;
-          });
-          break;
-
-        case 'terminal_status':
-          setTerminalStatus({ running: ev.running, cwd: ev.cwd, mode: ev.mode });
-          break;
-
-        case 'processes_updated':
-          setBackgroundProcesses(ev.processes);
-          break;
-
-        case 'plugins_updated':
-          setPluginPanels(ev.panels);
-          if (ev.panels.length > 0) {
-            setActivePluginPanelId((cur) =>
-              cur && ev.panels.some((p) => p.id === cur) ? cur : ev.panels[ev.panels.length - 1].id
-            );
-          }
-          break;
-
-        case 'plan_updated':
-          updateConvPanes(ev.conversationId, (prev) =>
-            prev.map((p) =>
-              p.id === ev.paneId ? { ...p, plan: { title: ev.title, steps: ev.steps } } : p
-            )
-          );
-          break;
-
-        case 'automations_updated':
-          setAutomations(ev.tasks);
-          break;
-
-        case 'automation_triggered':
-          setStore(ev.store);
-          storeRef.current = ev.store;
-          showToast('自动化任务已结束，请查看结果对话。');
-          break;
-
-        case 'project_auto_bound':
-          setStore(ev.store);
-          storeRef.current = ev.store;
-          setConfig((prev) => (prev ? { ...prev, workspaceDir: ev.workspaceDir } : prev));
-          setDraftProjectId(ev.project.id);
-          draftProjectIdRef.current = ev.project.id;
-          void refreshWorkspaceMeta();
-          showToast(`已自动在默认目录新建项目「${ev.project.name}」并关联当前对话`);
-          break;
-
-        case 'focus_conversation': {
-          const targetConv = storeRef.current?.conversations.find(
-            (c) => c.id === ev.conversationId
-          );
-          if (targetConv && configRef.current) {
-            void loadConversationIntoView(targetConv, configRef.current);
-          }
-          break;
-        }
-
-        case 'browser_open_url':
-          setBrowserUrl(ev.url);
-          setRightTab('browser');
-          setRightDrawerOpen(true);
-          break;
-
-        case 'step_start':
-          updateConvPanes(ev.conversationId, (prev) =>
-            prev.map((p) =>
-              p.id === ev.paneId
-                ? {
-                    ...p,
-                    messages: p.messages.map((m) => {
-                      if (m.id !== ev.messageId) return m;
-                      const steps = [...(m.traceSteps ?? [])];
-                      const exists = steps.findIndex((s) => s.stepIndex === ev.stepIndex);
-                      const draftStep = {
-                        stepIndex: ev.stepIndex,
-                        startedAt: ev.startedAt,
-                        toolCallIds: [] as string[]
-                      };
-                      if (exists >= 0) steps[exists] = { ...steps[exists], ...draftStep };
-                      else steps.push(draftStep);
-                      return { ...m, traceSteps: steps };
-                    })
-                  }
-                : p
-            )
-          );
-          break;
-
-        case 'step_end':
-          updateConvPanes(ev.conversationId, (prev) =>
-            prev.map((p) =>
-              p.id === ev.paneId
-                ? {
-                    ...p,
-                    messages: p.messages.map((m) => {
-                      if (m.id !== ev.messageId) return m;
-                      const steps = [...(m.traceSteps ?? [])];
-                      const idx = steps.findIndex((s) => s.stepIndex === ev.step.stepIndex);
-                      if (idx >= 0) steps[idx] = ev.step;
-                      else steps.push(ev.step);
-                      return { ...m, traceSteps: steps };
-                    })
-                  }
-                : p
-            )
-          );
-          break;
-
-        case 'text_delta':
-          updateConvPanes(ev.conversationId, (prev) =>
-            prev.map((p) =>
-              p.id === ev.paneId
-                ? {
-                    ...p,
-                    messages: p.messages.map((m) =>
-                      m.id === ev.messageId ? { ...m, content: m.content + ev.delta } : m
-                    )
-                  }
-                : p
-            )
-          );
-          break;
-
-        case 'tool_start':
-          updateConvPanes(ev.conversationId, (prev) =>
-            prev.map((p) =>
-              p.id === ev.paneId
-                ? {
-                    ...p,
-                    messages: p.messages.map((m) =>
-                      m.id === ev.messageId
-                        ? { ...m, toolCalls: [...(m.toolCalls ?? []), ev.toolCall] }
-                        : m
-                    )
-                  }
-                : p
-            )
-          );
-          break;
-
-        case 'tool_update':
-          updateConvPanes(ev.conversationId, (prev) =>
-            prev.map((p) =>
-              p.id === ev.paneId
-                ? {
-                    ...p,
-                    messages: p.messages.map((m) =>
-                      m.id === ev.messageId
-                        ? {
-                            ...m,
-                            toolCalls: (m.toolCalls ?? []).map((t) =>
-                              t.id === ev.toolCall.id ? ev.toolCall : t
-                            )
-                          }
-                        : m
-                    )
-                  }
-                : p
-            )
-          );
-          break;
-
-        case 'approval_request': {
-          const targetCid = ev.conversationId ?? activeConvIdRef.current;
-          updateConvPanes(targetCid, (prev) =>
-            prev.map((p) => (p.id === ev.paneId ? { ...p, pendingApproval: ev.request } : p))
-          );
-          if (configRef.current?.notifications.soundEnabled) {
-            playNotificationChime(configRef.current.notifications.volume, 'alert');
-          }
-          const st = storeRef.current;
-          const curConv = st?.conversations.find((c) => c.id === targetCid);
-          const curProj = st?.projects.find((p) => p.id === (curConv?.projectId ?? draftProjectIdRef.current));
-          const scopeName = curProj?.name || curConv?.title || '当前会话';
-          const req = ev.request;
-          const actionLabel =
-            req.toolName === 'run_command'
-              ? '运行终端命令'
-              : req.toolName === 'edit_file'
-                ? '修改文件'
-                : req.toolName === 'write_file'
-                  ? '写入文件'
-                  : req.toolName === 'delete_file'
-                    ? '删除文件'
-                    : req.toolName.startsWith('mcp_')
-                      ? '调用 MCP 工具'
-                      : `执行工具 (${req.toolName})`;
-          let humanBody = `「${scopeName}」请求${actionLabel}，点击返回查看详情。`;
-          if (req.toolName === 'run_command') {
-            if (req.matchedDenyRule) {
-              humanBody = `「${scopeName}」请求执行终端命令（触发安全规则：${req.matchedDenyRule.trim()}），点击返回查看详情并审批。`;
-            } else {
-              const rawCmd = String(req.args?.command ?? '').trim();
-              const shortCmd = rawCmd.split(/[\r\n;]+/)[0].slice(0, 36);
-              humanBody = `「${scopeName}」请求执行命令${shortCmd ? `（${shortCmd}${rawCmd.length > 36 ? '…' : ''}）` : ''}，点击返回审批。`;
-            }
-          } else if (req.filePath) {
-            const base = req.filePath.split(/[\\/]/).pop() || req.filePath;
-            humanBody = `「${scopeName}」请求改动 ${base}，点击查看差异并决定是否允许。`;
-          }
-          if (targetCid && targetCid !== activeConvIdRef.current) {
-            showToast(`后台会话「${curConv?.title || scopeName}」等待执行审批`);
-          }
-          void window.halfHarness.showNotification({
-            title: `等待审批 · ${actionLabel}`,
-            body: humanBody,
-            conversationId: targetCid
-          });
-          break;
-        }
-
-        case 'approval_resolved':
-          updateConvPanes(ev.conversationId, (prev) =>
-            prev.map((p) =>
-              p.id === ev.paneId && p.pendingApproval?.requestId === ev.requestId
-                ? { ...p, pendingApproval: null }
-                : p
-            )
-          );
-          break;
-
-        case 'artifact':
-          if (ev.conversationId && ev.conversationId !== activeConvIdRef.current) break;
-          setArtifacts((prev) => [
-            ...prev,
-            {
-              id: `art-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-              paneId: ev.paneId,
-              title: ev.title,
-              kind: ev.kind,
-              content: ev.content,
-              filePath: ev.filePath,
-              createdAt: Date.now()
-            }
-          ]);
-          break;
-
-        case 'bus_message':
-          if (ev.conversationId && ev.conversationId !== activeConvIdRef.current) break;
-          setBusMessages((prev) => [...prev, ev.message]);
-          break;
-
-        case 'board_updated':
-          if ((ev.conversationId ?? null) === activeConvIdRef.current) {
-            sharedBoardRef.current = ev.content;
-            setSharedBoard(ev.content);
-            void persistCurrentConversation(panesRef.current, ev.content);
-          } else if (ev.conversationId) {
-            const background = livePanesByConvRef.current.get(ev.conversationId);
-            if (background) void persistConversationById(ev.conversationId, background, {
-              boardOverride: ev.content, keepActive: true
-            });
-          }
-          break;
-
-        case 'snapshots_updated':
-          setSnapshots(ev.snapshots);
-          break;
-
-        case 'pane_incoming':
-          updateConvPanes(
-            ev.conversationId,
-            (prev) =>
-              prev.map((p) =>
-                p.id === ev.paneId
-                  ? {
-                      ...p,
-                      messages: [...p.messages, ev.message],
-                      hasPausedInbox: !ev.autoRun
-                    }
-                  : p
-              ),
-            { persist: true }
-          );
-          break;
-
-        case 'run_end': {
-          const targetCid = ev.conversationId ?? activeConvIdRef.current;
-          const isBackground = Boolean(targetCid && targetCid !== activeConvIdRef.current);
-          const finished = updateConvPanes(
-            targetCid,
-            (prev) =>
-              prev.map((p) => {
-                if (p.id !== ev.paneId) return p;
-                return {
-                  ...p,
-                  running: !!p.dispatching,
-                  activeRunId:undefined,
-                  focus: null,
-                  pendingApproval: null,
-                  messages: p.messages.map((m) =>
-                    m.id === ev.messageId
-                      ? {
-                          ...m,
-                          usage: ev.usage ?? m.usage,
-                          reasoningDurationMs: ev.reasoningDurationMs ?? m.reasoningDurationMs,
-                          changedFiles:
-                            ev.changedFiles && ev.changedFiles.length > 0
-                              ? ev.changedFiles
-                              : m.changedFiles,
-                          error: ev.error ?? m.error
-                        }
-                      : m
-                  )
-                };
-              }),
-            { persist: true }
-          );
-
-          const pane = finished.find((p) => p.id === ev.paneId);
-          const next = pane && targetCid ? takeQueuedPrompt(pane, ev) : pane;
-          if (targetCid && pane && next && next !== pane) {
-            sendQueued(targetCid,pane,next,pane.queuedPrompts[0]);
-          } else if (!ev.aborted) {
-            if (configRef.current?.notifications.soundEnabled) {
-              playNotificationChime(
-                configRef.current.notifications.volume,
-                ev.error ? 'alert' : 'done'
-              );
-            }
-            const targetTitle =
-              storeRef.current?.conversations.find((c) => c.id === targetCid)?.title || '当前会话';
-            const secs = ev.usage ? Math.max(1, Math.round(ev.usage.durationMs / 1000)) : null;
-            if (isBackground) {
-              showToast(
-                ev.error
-                  ? `后台会话「${targetTitle}」执行出错`
-                  : `后台会话「${targetTitle}」已完成`
-              );
-            }
-            void window.halfHarness.showNotification({
-              title: ev.error ? '执行遇到问题' : '任务已完成',
-              body: ev.error
-                ? `「${targetTitle}」执行中断，点击返回查看错误信息。`
-                : `「${targetTitle}」已回复完毕${ev.usage ? `（${ev.usage.steps} 步 · ${secs}s）` : ''}。`,
-              conversationId: targetCid
-            });
-          }
-          if (ev.changedFiles && ev.changedFiles.length > 0) {
-            void window.halfHarness.getGitStatus().then(setGitStatus).catch(() => undefined);
-          }
-          break;
-        }
-      }
-    });
-    return off;
-  }, []);
+  useAgentEvents({
+    activeConvIdRef,
+    configRef,
+    storeRef,
+    panesRef,
+    draftProjectIdRef,
+    sharedBoardRef,
+    livePanesByConvRef,
+    termChunkIdRef,
+    updateConvPanes,
+    persistCurrentConversation,
+    persistConversationById,
+    sendQueued,
+    loadConversationIntoView,
+    refreshWorkspaceMeta,
+    showToast,
+    setStore,
+    setConfig,
+    setDraftProjectId,
+    setTerminalLogs,
+    setTerminalStatus,
+    setBackgroundProcesses,
+    setPluginPanels,
+    setActivePluginPanelId,
+    setAutomations,
+    setBrowserUrl,
+    setRightTab,
+    setRightDrawerOpen,
+    setArtifacts,
+    setBusMessages,
+    setSharedBoard,
+    setSnapshots,
+    setGitStatus
+  });
 
   const updatePartialConfig = async (patch: Partial<HarnessConfig>) => {
     const next = await window.halfHarness.updateConfig(patch);
@@ -1665,54 +1068,6 @@ export const App: React.FC = () => {
     }
   };
 
-  const handleQuickDownloadUpdate = async () => {
-    if (!updateCheckResult?.downloadUrl || !updateCheckResult.assetName) return;
-    setUpdateModalOpen(false);
-    const targetVersion = updateCheckResult.latestVersion ?? '';
-    setUpdateProgress({
-      stage: 'downloading',
-      downloadedBytes: 0,
-      totalBytes: updateCheckResult.assetSize ?? 0,
-      percent: 0,
-      assetName: updateCheckResult.assetName,
-      version: targetVersion
-    });
-    showToast(`正在后台下载 v${targetVersion}，可在左下角查看进度`);
-    const res = await window.halfHarness.downloadUpdate({
-      downloadUrl: updateCheckResult.downloadUrl,
-      assetName: updateCheckResult.assetName,
-      expectedSha256: updateCheckResult.expectedSha256
-    });
-    if (!res.ok) {
-      const state = await window.halfHarness.getUpdateState().catch(() => null);
-      if (state?.progress) {
-        setUpdateProgress(state.progress.stage === 'idle' ? null : state.progress);
-      }
-      if (state?.result) setUpdateCheckResult(state.result);
-      if (res.error && !/取消/.test(res.error)) {
-        showToast(res.error);
-      }
-    }
-  };
-
-  const handleQuickCancelUpdate = async () => {
-    await window.halfHarness.cancelUpdateDownload();
-    setUpdateProgress(null);
-    setUpdateModalOpen(false);
-    showToast('已取消更新下载');
-  };
-
-  const handleQuickInstallUpdate = async () => {
-    if (!updateProgress?.filePath) return;
-    const res = await window.halfHarness.installUpdate(updateProgress.filePath);
-    if (!res.ok && res.error) {
-      showToast(res.error);
-    } else {
-      setUpdateModalOpen(false);
-      if (res.message) showToast(res.message);
-    }
-  };
-
   const startFreshEnsembleConversation = async () => {
     if (!config) return;
     await startNewConversation(activeConv ? activeConv.projectId : draftProjectId);
@@ -1745,86 +1100,22 @@ export const App: React.FC = () => {
     showToast(res.message);
   };
 
-  const pushDraftToPane = (paneId: string, text: string) => {
-    setPaneDrafts((prev) => ({
-      ...prev,
-      [paneId]: { text, nonce: Date.now() + Math.random() }
-    }));
-  };
-
-  const handleRequestRevert = (paneId: string, message: ChatMessage) => {
-    const targetPane = panesRef.current.find((p) => p.id === paneId);
-    const wasRunning = Boolean(targetPane?.running);
-    if (wasRunning) {
-      void window.halfHarness.abortPane(paneId);
-      const stopped = panesRef.current.map((p) =>
-        p.id === paneId
-          ? { ...p, running: false, activeRunId: undefined, focus: null, pendingApproval: null }
-          : p
-      );
-      panesRef.current = stopped;
-      setPanes(stopped);
-    }
-    setRevertTarget({ paneId, message, wasRunning });
-  };
-
-  const handleConfirmRevert = async (rollbackFiles: boolean) => {
-    if (!revertTarget) return;
-    const { paneId, message } = revertTarget;
-    const targetPane = panesRef.current.find((p) => p.id === paneId);
-    if (!targetPane) {
-      setRevertTarget(null);
-      return;
-    }
-
-    if (targetPane.running) {
-      await window.halfHarness.abortPane(paneId);
-    }
-
-    const idx = targetPane.messages.findIndex((m) => m.id === message.id);
-    if (idx === -1) {
-      setRevertTarget(null);
-      return;
-    }
-
-    const removedMessages = targetPane.messages.slice(idx);
-    const keptMessages = targetPane.messages.slice(0, idx);
-
-    if (rollbackFiles) {
-      const turnIds = removedMessages.map((m) => m.id);
-      if (revertPreviewLoading || !revertPreview?.revision || revertPreview.blockedReason) return;
-      const res = await window.halfHarness.undoByTurns(turnIds, revertPreview.revision).catch((err) => ({
-        ok: false, message: '文件还原失败：' + String(err)
-      }));
-      showToast(res.message);
-      if (!res.ok) {
-        setRevertTarget(null);
-        return;
-      }
-      void window.halfHarness.getGitStatus().then(setGitStatus).catch(() => undefined);
-      void window.halfHarness.listWorkspaceFiles().then(setWorkspaceFiles).catch(() => undefined);
-    } else {
-      showToast('已撤回对话并回填到输入框');
-    }
-
-    const nextPanes = panesRef.current.map((p) =>
-      p.id === paneId
-        ? {
-            ...p,
-            running: false,
-            activeRunId: undefined,
-            focus: null,
-            pendingApproval: null,
-            messages: keptMessages
-          }
-        : p
-    );
-    panesRef.current = nextPanes;
-    setPanes(nextPanes);
-    void persistCurrentConversation(nextPanes);
-    pushDraftToPane(paneId, message.content);
-    setRevertTarget(null);
-  };
+  const {
+    revertTarget,
+    setRevertTarget,
+    revertPreview,
+    revertPreviewLoading,
+    handleRequestRevert,
+    handleConfirmRevert
+  } = useRevertFlow({
+    panesRef,
+    setPanes,
+    persistCurrentConversation,
+    pushDraftToPane,
+    setGitStatus,
+    setWorkspaceFiles,
+    showToast
+  });
 
   const handleSend = async (paneId: string, raw: string, images?: ImageAttachment[], unified=false) => {
     const target = panesRef.current.find((p) => p.id === paneId);
@@ -2048,52 +1339,6 @@ export const App: React.FC = () => {
       setRightDrawerOpen(true);
     }
   };
-
-  useEffect(() => {
-    if (!revertTarget) {
-      setRevertPreview(null);
-      setRevertPreviewLoading(false);
-      return;
-    }
-    const targetPane = panesRef.current.find((p) => p.id === revertTarget.paneId);
-    if (!targetPane) {
-      setRevertPreview({ hasCheckpoint: false, files: [] });
-      return;
-    }
-    const idx = targetPane.messages.findIndex((m) => m.id === revertTarget.message.id);
-    if (idx === -1) {
-      setRevertPreview({ hasCheckpoint: false, files: [] });
-      return;
-    }
-    const turnIds = targetPane.messages.slice(idx).map((m) => m.id);
-    let cancelled = false;
-    setRevertPreviewLoading(true);
-    void (async () => {
-      try {
-        const maxAttempts = revertTarget.wasRunning ? 14 : 1;
-        let lastRes: TurnRevertPreview | null = null;
-        for (let attempt = 0; attempt < maxAttempts; attempt++) {
-          if (cancelled) return;
-          const res = await window.halfHarness.previewTurnRevert(turnIds);
-          lastRes = res;
-          if (!res.blockedReason || !res.blockedReason.includes('正在执行任务') || attempt === maxAttempts - 1) {
-            break;
-          }
-          await new Promise((r) => window.setTimeout(r, 120));
-        }
-        if (!cancelled && lastRes) setRevertPreview(lastRes);
-      } catch {
-        if (!cancelled) {
-          setRevertPreview({ hasCheckpoint: false, files: [], blockedReason: '无法获取文件预览，请重试。' });
-        }
-      } finally {
-        if (!cancelled) setRevertPreviewLoading(false);
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [revertTarget]);
 
   const activeConv = store?.conversations.find((c) => c.id === activeConvId);
   const muteSuggestions=(mute:boolean)=>{
@@ -2885,12 +2130,7 @@ export const App: React.FC = () => {
               }}
               onReopenOnboarding={() => setManualOnboardingOpen(true)}
               initialUpdateCheck={updateCheckResult}
-              onUpdateFound={(res) => {
-                if (res.status === 'available' || res.status === 'up-to-date') {
-                  setUpdateCheckResult(res);
-                  if (res.status === 'up-to-date') setUpdateProgress(null);
-                }
-              }}
+              onUpdateFound={handleUpdateFound}
               onClose={() => setSettingsModal((s) => ({ ...s, open: false }))}
             />
           </React.Suspense>

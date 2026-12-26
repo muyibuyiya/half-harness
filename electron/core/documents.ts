@@ -1,5 +1,6 @@
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
+import { parseDelimitedText, parseOdsBuffer, parseXlsxBuffer } from './spreadsheet';
 
 export interface DocumentExtractResult {
   ok: boolean;
@@ -132,22 +133,38 @@ export async function extractDocumentText(
       };
     }
 
-    // 3. Spreadsheets & CSV/TSV via SheetJS (xlsx)
-    if (ext === '.xlsx' || ext === '.xls' || ext === '.ods' || ext === '.csv' || ext === '.tsv') {
-      const XLSX = await import('xlsx');
-      const wb = XLSX.read(readFileSync(filePath), { type: 'buffer' });
-      const sheetNames = wb.SheetNames ?? [];
+    // 3. Spreadsheets & CSV/TSV via zero-dependency built-in parser (immune to xlsx prototype pollution & ReDoS)
+    if (ext === '.xls') {
+      return {
+        ok: false,
+        format: 'xlsx',
+        fileName,
+        content: '',
+        summary: `暂不支持旧版二进制 .xls 格式: ${fileName}`,
+        error:
+          'Legacy binary .xls (Excel 97-2003) is disabled for security; please save the file as .xlsx or .csv and retry.'
+      };
+    }
+
+    if (ext === '.xlsx' || ext === '.ods' || ext === '.csv' || ext === '.tsv') {
+      const wb =
+        ext === '.xlsx'
+          ? parseXlsxBuffer(readFileSync(filePath))
+          : ext === '.ods'
+            ? parseOdsBuffer(readFileSync(filePath))
+            : parseDelimitedText(readFileSync(filePath, 'utf8'), ext === '.tsv' ? '\t' : ',');
+
+      const sheetNames = wb.sheets.map((s) => s.name);
       const selected =
         opts?.sheet && sheetNames.includes(opts.sheet)
-          ? [opts.sheet]
-          : sheetNames.slice(0, 6);
+          ? wb.sheets.filter((s) => s.name === opts.sheet)
+          : wb.sheets.slice(0, 6);
 
       const blocks: string[] = [];
-      for (const name of selected) {
-        const ws = wb.Sheets[name];
-        if (!ws) continue;
-        const rows = XLSX.utils.sheet_to_json<unknown[]>(ws, { header: 1, defval: '' });
-        blocks.push(`## Sheet: ${name} (${rows.length} rows)\n${rowsToMarkdownTable(rows)}`);
+      for (const sheet of selected) {
+        blocks.push(
+          `## Sheet: ${sheet.name} (${sheet.totalRows} rows)\n${rowsToMarkdownTable(sheet.rows)}`
+        );
       }
       if (sheetNames.length > selected.length && !opts?.sheet) {
         blocks.push(

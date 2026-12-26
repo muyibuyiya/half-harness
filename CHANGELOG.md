@@ -2,6 +2,17 @@
 
 [README](./README.md) · [路线图 / Roadmap](./ROADMAP.md) · [Downloads / 下载](https://github.com/muyibuyiya/half-harness/releases)
 
+## [1.2.5](https://github.com/muyibuyiya/half-harness/releases/tag/v1.2.5)
+
+- 安全修复：彻底移除存在已知高危公告（原型污染 / ReDoS）的 `xlsx@0.18.5`，改为基于 Node 内置 `zlib` 的零第三方依赖只读表格解析器（支持 `.xlsx`、`.ods`、RFC-4180 `.csv`/`.tsv`，具备防 ZIP 炸弹体积上限与原型污染隔离），生产依赖 `npm audit --omit=dev` 正式归零（`0 vulnerabilities`）。
+- Security: Removed `xlsx@0.18.5` (flagged for prototype pollution and ReDoS) and replaced it with a zero-dependency built-in spreadsheet parser (`electron/core/spreadsheet.ts`) supporting `.xlsx`, `.ods`, and RFC-4180 `.csv`/`.tsv` with ZIP-bomb size caps and safe `Map`-based XML parsing — bringing `npm audit --omit=dev` to **0 vulnerabilities**.
+
+- 架构模块化拆分（零功能回归）：
+  - 将 `SettingsModal.tsx`（2,693 → 533 行）按左侧分组拆分为 `src/components/settings/` 下 9 个独立模块；
+  - 将 `electron/main.ts`（2,105 → 699 行）拆分为 `electron/core/configStore.ts` 与 `electron/ipc/` 分域路由（`registerWorkspaceIpc`、`registerPluginsMcpIpc`、`registerPaneIpc`、`registerRuntimeIpc`）；
+  - 从 `src/App.tsx`（3,024 → 2,264 行）抽离 `paneState` 工具及 `useAgentEvents`、`useUpdaterFlow`、`useRevertFlow`、`useThemeCssVars` 四个核心领域 Hook。
+- Modularization (zero behavior regressions): Split `SettingsModal.tsx` (-80%), `electron/main.ts` (-67%), and core hooks/utilities out of `src/App.tsx` (-25%) to reduce regression risk and improve maintainability.
+
 ## [1.2.4](https://github.com/muyibuyiya/half-harness/releases/tag/v1.2.4)
 
 - 左下角（及侧栏收起时右上角）更新胶囊改为直连轻量确认弹窗：点击「立即下载更新」后自动收起并在左下角显示后台下载进度，校验完成后再次点击直接弹出「立即重启并更新」确认窗。
