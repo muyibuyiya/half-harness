@@ -2,6 +2,12 @@ import os from 'node:os';
 import path from 'node:path';
 import type { ApprovalMode, ExecutionMode, HarnessConfig, ToolRisk } from './types';
 
+const authority: ApprovalMode[] = ['read-only', 'ask', 'auto', 'unrestricted'];
+
+export function leastAuthority(...modes: ApprovalMode[]): ApprovalMode {
+  return authority[Math.min(...modes.map(mode => authority.indexOf(mode)))] ?? 'read-only';
+}
+
 export interface PolicyDecision {
   action: 'allow' | 'ask' | 'deny';
   reason?: string;

@@ -1,3 +1,7 @@
+import { closeAction, exitAction } from './core/runtimeLifecycle';
+import {ledger} from './core/runtimeLedger';
+import {runtimeHost} from './core/runtimeHost';
+import {scheduler} from './core/scheduler';
 import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, Notification, powerSaveBlocker, shell, Tray } from 'electron';
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
@@ -49,6 +53,8 @@ import { toolRegistry } from './core/toolRegistry';
 import {
   BUILTIN_TOOLS,
   COLLAB_TOOLS,
+  taskToolsFor,
+  MEMORY_TOOLS,
   listWorkspaceFiles,
   ORCHESTRATOR_TOOLS,
   registerBrowserController,
@@ -139,6 +145,31 @@ processManager.setOnChanged(() => {
   }
 });
 let workspaceStore: WorkspaceStore;
+import { validWorkerPool } from '../shared/team';
+import { proposalTool } from '../shared/ensembleSuggestions';
+import { encodePreset } from '../shared/presetFile';
+
+ipcMain.handle('ensemble:export', async (_event, preset: import('../shared/ensemblePresets').Preset) => {
+  if (!mainWindow) return false;
+  const text = encodePreset(preset);
+  const res = await dialog.showSaveDialog(mainWindow, {
+    defaultPath: 'half-harness.ensemble.json',
+    filters: [{ name: 'Half Harness Ensemble', extensions: ['json'] }]
+  });
+  if (res.canceled || !res.filePath) return false;
+  if (!/\.json$/i.test(res.filePath)) throw Error('Expected a .json file');
+  writeFileSync(res.filePath, text, 'utf8');
+  return true;
+});
+
+import { PresetStore } from './core/presetStore';
+const presetStore = () => new PresetStore(path.join(app.getPath('userData'),'ensemble-presets.json'));
+ipcMain.handle('ensemble:join',(_event,request:import('../shared/team').JoinRequest)=>
+  sessionManager.joinTeam(request,conv=>workspaceStore.saveConversation(conv,{keepActive:true})));
+ipcMain.handle('ensemble:presets', (_event, project:string|null, action:import('../shared/ensemblePresets').PresetAction) => {
+  if(project!==null && !workspaceStore.getData().projects.some(p=>p.id===project))throw Error('Project unavailable');
+  return presetStore().act(project,action,currentConfig);
+});
 let modelCatalog: ModelCatalog;
 let usageStore: UsageStore;
 let automationManager: AutomationManager;
@@ -327,7 +358,10 @@ function loadConfig(): HarnessConfig {
         activePromptProfileId: parsed.activePromptProfileId ?? profiles[0].id,
         endpoints,
         orchestrator: { ...base.orchestrator, ...(parsed.orchestrator ?? {}) },
-        ensemble: { ...base.ensemble, ...(parsed.ensemble ?? {}) },
+        ensemble: {
+          ...base.ensemble, ...parsed.ensemble,
+          workerPool: validWorkerPool(parsed.ensemble?.workerPool) ? parsed.ensemble.workerPool : []
+        },
         mcpServers: Array.isArray(parsed.mcpServers) ? parsed.mcpServers : [],
         notifications: { ...base.notifications, ...(parsed.notifications ?? {}) },
         shortcuts: { ...base.shortcuts, ...(parsed.shortcuts ?? {}) },
@@ -448,7 +482,36 @@ function applyWindowChrome(theme: ThemeMode): void {
   mainWindow.setBackgroundColor(c.bg);
 }
 
+function hasWork() {
+  return (
+    sessionManager.busy ||
+    automationManager?.busy ||
+    scheduler.size > 0 ||
+    processManager.list().some((p) => p.status === 'running')
+  );
+}
+
+function confirmExit() {
+  if (!app.isReady()) return true;
+  const action=exitAction(sessionManager.committing,hasWork());
+  if (action==='wait') {
+    dialog.showMessageBoxSync({ type: 'info', message: '正在应用或撤回工作区更改，请完成后再退出。' });
+    return false;
+  }
+  return (
+    action==='exit' ||
+    dialog.showMessageBoxSync({
+      type: 'warning',
+      buttons: ['取消', '停止并退出'],
+      defaultId: 0,
+      cancelId: 0,
+      message: '仍有执行中的任务。退出将中断执行，已发生的文件修改不会自动撤回。'
+    }) === 1
+  );
+}
+
 function applySystemBehaviors(cfg: HarnessConfig): void {
+  scheduler.configure(cfg.runtimeLimits);
   // Power save blocker ("防止休眠")
   if (cfg.preventSleep) {
     if (powerSaveId === null || !powerSaveBlocker.isStarted(powerSaveId)) {
@@ -482,7 +545,6 @@ function applySystemBehaviors(cfg: HarnessConfig): void {
           {
             label: '退出',
             click: () => {
-              isQuitting = true;
               app.quit();
             }
           }
@@ -561,7 +623,7 @@ const sessionManager = new SessionManager(
     const conv = conversationId
       ? data?.conversations.find((c) => c.id === conversationId)
       : data?.conversations.find((c) => c.id === data.activeConversationId);
-    const projId = conv ? conv.projectId : data?.activeProjectId ?? null;
+    const projId = conv ? conv.projectId : conversationId ? null : data?.activeProjectId ?? null;
     const proj = projId ? data?.projects.find((p) => p.id === projId) : undefined;
     return {
       projectId: proj?.id ?? null,
@@ -609,9 +671,33 @@ function createWindow(): void {
   });
 
   mainWindow.on('close', (e) => {
-    if (currentConfig.minimizeToTray && !isQuitting) {
+    const action=closeAction(currentConfig,hasWork(),isQuitting);
+    if (action==='ask') {
+      e.preventDefault();
+      const choice = dialog.showMessageBoxSync({
+        type: 'question',
+        buttons: ['后台运行', '取消', '停止并退出'],
+        defaultId: 0,
+        cancelId: 1,
+        message: '任务仍在运行，是否保留在系统托盘？'
+      });
+      if (choice === 0) {
+        if (!tray) applySystemBehaviors({ ...currentConfig, minimizeToTray: true });
+        mainWindow?.hide();
+      } else if (choice === 2 && !sessionManager.committing) {
+        isQuitting = true;
+        setImmediate(() => app.quit());
+      } else if (choice === 2) confirmExit();
+      return;
+    }
+    if (action==='hide') {
       e.preventDefault();
       mainWindow?.hide();
+      return;
+    }
+    if (action==='requestQuit') {
+      e.preventDefault();
+      setImmediate(() => app.quit());
     }
   });
 
@@ -640,6 +726,15 @@ function createWindow(): void {
 
 app.whenReady().then(async () => {
   currentConfig = loadConfig();
+  ledger.configure(path.join(app.getPath('userData'),'runtime-interruptions'));
+  runtimeHost.configure(path.join(__dirname,'runtime.cjs'));
+  sessionManager.configureWorktrees(path.join(app.getPath('userData'), 'worktrees.json'));
+  sessionManager.configureSuggestions({
+    conversation:id=>workspaceStore.getData().conversations.find(c=>c.id===id),
+    presets:project=>presetStore().act(project,{type:'list'},currentConfig).items
+  });
+  sessionManager.configureContext(path.join(app.getPath('userData'), 'project-notes'));
+  sessionManager.configureTasks(path.join(app.getPath('userData'), 'agent-tasks'));
   snapshotStore.configureStorage(path.join(app.getPath('userData'), 'checkpoints'));
   cliSessionStore.configure(path.join(app.getPath('userData'), 'cli-sessions.json'));
   workspaceStore = new WorkspaceStore(path.join(app.getPath('userData'), 'sessions-v2.json'));
@@ -721,9 +816,16 @@ app.whenReady().then(async () => {
   });
 });
 
-app.on('before-quit', () => {
+app.on('before-quit', (event) => {
+  if (!isQuitting && !confirmExit()) {
+    event.preventDefault();
+    return;
+  }
   isQuitting = true;
-  automationManager?.stop();
+  ledger.interruptAll();
+  sessionManager.shutdown();
+  automationManager?.shutdown();
+  runtimeHost.stop();
   browserController?.dispose();
   processManager.disposeAll();
   if (powerSaveId !== null && powerSaveBlocker.isStarted(powerSaveId)) {
@@ -767,6 +869,8 @@ ipcMain.handle('window:isMaximized', () => mainWindow?.isMaximized() ?? false);
 ipcMain.handle('config:get', () => currentConfig);
 
 ipcMain.handle('config:update', async (_event, next: Partial<HarnessConfig>) => {
+  if (next.ensemble?.workerPool !== undefined && !validWorkerPool(next.ensemble.workerPool))
+    throw Error('Invalid ensemble model pool.');
   const prevMcp = JSON.stringify(currentConfig.mcpServers);
   const prevTheme = currentConfig.theme;
   currentConfig = {
@@ -892,7 +996,24 @@ ipcMain.handle('config:pickScratchDir', async () => {
 });
 
 ipcMain.handle('store:deleteProject', (_event, projectId: string) => {
+  const state=workspaceStore.getData();
+  if(!state.projects.some(p=>p.id===projectId))return state;
+  const presets=presetStore();
+  const hasLocalPresets=presets.act(projectId,{type:'list'},currentConfig).items.some(x=>x.projectId===projectId);
+  if(sessionManager.hasProjectNotes(projectId)||hasLocalPresets){
+    const cancel=dialog.showMessageBoxSync({
+      type:'warning',buttons:['取消','移除项目及本地记录'],defaultId:0,cancelId:0,
+      message:'移除项目将删除项目级协奏组合与 HH 本地项目笔记，包括交接记录和待审建议。项目目录中的文件和 MEMORY.md 将保留。'
+    })!==1;
+    if(cancel)return state;
+  }
+  const affected = state.conversations.filter(c => c.projectId === projectId);
   const next = workspaceStore.deleteProject(projectId);
+  if(hasLocalPresets)presets.removeProject(projectId);
+  if(projectId) sessionManager.removeProjectNotes(projectId);
+  for (const conv of affected) {
+    if (!next.conversations.some(c => c.id === conv.id)) sessionManager.forgetConversation(conv.id);
+  }
   const activeProj = next.projects.find((p) => p.id === next.activeProjectId);
   currentConfig = { ...currentConfig, workspaceDir: activeProj?.path ?? '' };
   saveConfig(currentConfig);
@@ -957,6 +1078,7 @@ ipcMain.handle('automations:toggle', (_event, id: string, status: AutomationStat
 ipcMain.handle('automations:runNow', async (_event, id: string) => automationManager.runNow(id));
 
 ipcMain.handle('store:deleteConversation', (_event, conversationId: string) => {
+  sessionManager.forgetConversation(conversationId);
   snapshotStore.deleteConversationCheckpoints(conversationId);
   cliSessionStore.clearConversation(conversationId);
   return workspaceStore.deleteConversation(conversationId);
@@ -1035,6 +1157,7 @@ ipcMain.handle('update:cancel', () => {
 });
 
 ipcMain.handle('update:install', async (_event, filePath: string) => {
+  if(!confirmExit()) return {ok:false,error:'已取消安装'};
   const res = await appUpdater.launchInstallerForUpdate({
     installerPath: filePath,
     isPackaged: app.isPackaged,
@@ -1380,8 +1503,8 @@ ipcMain.handle('dialog:pickAttachments', async () => {
 
 ipcMain.handle(
   'pane:sync',
-  (_event, descriptor: PaneDescriptor, conversationId?: string | null) => {
-    sessionManager.syncPaneDescriptor(descriptor, conversationId);
+  (_event, descriptor: PaneDescriptor, conversationId?: string | null, initialHistory?: LlmMessage[]) => {
+    sessionManager.syncPaneDescriptor(descriptor, conversationId, initialHistory);
     return { ok: true };
   }
 );
@@ -1400,8 +1523,11 @@ ipcMain.handle(
     history: LlmMessage[],
     relayDepth = 0,
     userMessageId?: string,
-    conversationId?: string | null
+    conversationId?: string | null,
+    interruptRunId?:string
   ) => {
+    if(interruptRunId && (!conversationId || paneId!==descriptor.id ||
+       !sessionManager.interruptForPrompt(paneId,conversationId,interruptRunId)))return {ok:false};
     void sessionManager.runPane(
       paneId,
       descriptor,
@@ -1556,8 +1682,31 @@ ipcMain.handle(
 );
 
 ipcMain.handle(
+  'context:notes',
+  (_event, project: string, action: import('./core/types').NotesAction) => {
+    const store = workspaceStore.getData();
+    if (!store.projects.some((p) => p.id === project)) throw Error('项目不存在');
+    return sessionManager.projectNotes(project, action, store.conversations);
+  }
+);
+
+ipcMain.handle(
   'context:inspect',
-  (_event, descriptor: PaneDescriptor, history: LlmMessage[]): ContextInspectionResult => {
+  (
+    _event,
+    descriptor: PaneDescriptor,
+    history: LlmMessage[],
+    scope?: { projectId: string | null; conversationId: string | null }
+  ): ContextInspectionResult => {
+    const store = workspaceStore.getData();
+    const cid = scope ? scope.conversationId : store.activeConversationId;
+    const projectId = scope ? scope.projectId : store.activeProjectId;
+    if (cid && !store.conversations.some((c) => c.id === cid && c.projectId === projectId))
+      throw Error('会话项目已变化');
+    const activeProj = store.projects.find((p) => p.id === projectId);
+    const directory = descriptor.workspaceId
+      ? sessionManager.terminalDirectory(cid ?? '', descriptor.workspaceId)
+      : activeProj?.path ?? '';
     const profile =
       currentConfig.promptProfiles.find((p) => p.id === descriptor.promptProfileId) ??
       currentConfig.promptProfiles.find((p) => p.id === currentConfig.activePromptProfileId) ??
@@ -1568,6 +1717,13 @@ ipcMain.handle(
     const pluginTools = toolRegistry.getDefinitions();
     const collabTools = [
       ...COLLAB_TOOLS,
+      ...(cid && descriptor.protocol!=='local-cli' && currentConfig.ensemble.suggestions!=='off' &&
+        store.conversations.some(c=>c.id===cid && !c.muteEnsembleSuggestions && c.panes.length===1) ? [proposalTool] : []),
+      ...(cid && activeProj && profile.includeWorkspaceRules && descriptor.protocol !== 'local-cli' ? MEMORY_TOOLS : []),
+      ...(cid
+        ? taskToolsFor(descriptor.role === 'orchestrator' && currentConfig.orchestrator.enabled &&
+            descriptor.executionMode !== 'plan')
+        : []),
       ...(descriptor.role === 'orchestrator' && currentConfig.orchestrator.enabled
         ? ORCHESTRATOR_TOOLS
         : [])
@@ -1577,19 +1733,19 @@ ipcMain.handle(
     const activeEp =
       currentConfig.endpoints.find((e) => e.id === descriptor.endpointId) ??
       currentConfig.endpoints.find((e) => e.id === currentConfig.defaultEndpointId);
-    const activeProj = workspaceStore?.getData().projects.find(
-      (p) => path.resolve(p.path).toLowerCase() === path.resolve(currentConfig.workspaceDir || '').toLowerCase()
-    );
+    const projectNotes = profile.includeWorkspaceRules ? sessionManager.notePrompt(activeProj?.id) : '';
     const assembledSystemPrompt = buildSystemPrompt({
       profile,
-      workspaceDir: currentConfig.workspaceDir,
+      projectNotes,
+      isolated: !!descriptor.workspaceId,
+      workspaceDir: directory,
       defaultScratchDir: currentConfig.defaultScratchDir,
       approvalMode: descriptor.approvalMode,
       executionMode: descriptor.executionMode ?? 'execute',
       paneHandle: descriptor.handle,
       paneRole: descriptor.role,
-      peers: sessionManager.listPanes(),
-      sharedBoard: sessionManager.getSharedBoard(workspaceStore.getData().activeConversationId),
+      peers: sessionManager.listPanes(cid),
+      sharedBoard: sessionManager.getSharedBoard(cid),
       ensemble: currentConfig.ensemble,
       orchestrator: currentConfig.orchestrator,
       tools: allTools,
@@ -1597,17 +1753,26 @@ ipcMain.handle(
       providerName: activeEp?.name,
       protocol: descriptor.protocol,
       reasoningEffort: descriptor.reasoningEffort,
-      extraDirectories: activeProj?.extraDirectories
+      extraDirectories: descriptor.workspaceId ? [] : activeProj?.extraDirectories
     });
 
-    const projCtx = loadProjectContext(currentConfig.workspaceDir);
-    const rulesChars = projCtx.snapshot.rules
-      .filter((r) => r.kind === 'rule')
-      .reduce((s, r) => s + r.size, 0);
-    const memoryChars = projCtx.snapshot.memoryContent.length;
-    const skillsSnap = discoverSkillsAndCommands(currentConfig.workspaceDir);
-    const skillsChars = skillsSnap.skills.reduce((s, sk) => s + sk.name.length + sk.description.length + 12, 0);
-    const corePromptChars = Math.max(0, assembledSystemPrompt.length - rulesChars - memoryChars - skillsChars);
+    const projCtx = loadProjectContext(directory);
+    const rulesChars = profile.includeWorkspaceRules
+      ? projCtx.snapshot.rules
+          .filter((r) => r.kind === 'rule')
+          .reduce((s, r) => s + Math.min(12000, r.size), 0)
+      : 0;
+    const memoryChars = profile.includeWorkspaceRules
+      ? Math.min(8000, projCtx.snapshot.memoryContent.length)
+      : 0;
+    const skillsSnap = discoverSkillsAndCommands(directory);
+    const skillsChars = profile.includeWorkspaceRules
+      ? skillsSnap.skills.reduce((s, sk) => s + sk.name.length + sk.description.length + 12, 0)
+      : 0;
+    const corePromptChars = Math.max(
+      0,
+      assembledSystemPrompt.length - rulesChars - memoryChars - skillsChars - projectNotes.length
+    );
     const toTok = (c: number) => Math.round(c / 3.2);
     const toolTok = (t: (typeof allTools)[number]) =>
       toTok(JSON.stringify({ name: t.name, desc: t.description, schema: t.inputSchema }).length);
@@ -1648,29 +1813,83 @@ ipcMain.handle(
       return {
         index,
         role: m.role,
-        preview: (m.content || (imageCount > 0 ? `[${imageCount} 张图片]` : '')).replace(/\s+/g, ' ').slice(0, 140),
+        preview: (m.content || (imageCount > 0 ? `[${imageCount} 张图片]` : ''))
+          .replace(/\s+/g, ' ')
+          .slice(0, 140),
         tokens: toTok(chars),
         chars,
         imageCount,
-        isCompacted: (m.content ?? '').startsWith('[Auto-Compacted') || (m.content ?? '').startsWith('### 上下文压缩摘要')
+        isCompacted:
+          (m.content ?? '').startsWith('[Auto-Compacted') ||
+          (m.content ?? '').startsWith('### 上下文压缩摘要')
       };
     });
 
     const historyChars = messageBreakdown.reduce((s, m) => s + m.chars, 0);
 
     const sections = [
-      { id: 'core', label: '内置/自定义系统提示词', chars: corePromptChars, tokens: toTok(corePromptChars), color: '#3b82f6' },
-      { id: 'rules', label: '项目规则 (AGENTS/CLAUDE.md)', chars: rulesChars, tokens: toTok(rulesChars), color: '#8b5cf6' },
-      { id: 'memory', label: '项目记忆 (MEMORY.md)', chars: memoryChars, tokens: toTok(memoryChars), color: '#ec4899' },
-      { id: 'skills', label: 'Skills 技能索引', chars: skillsChars, tokens: toTok(skillsChars), color: '#14b8a6' },
-      { id: 'tools', label: `工具 Schema (${allTools.length} 个)`, chars: toolsChars, tokens: toTok(toolsChars), color: '#f59e0b' },
-      { id: 'history', label: `对话历史 (${history.length} 条)`, chars: historyChars, tokens: toTok(historyChars), color: '#10b981' }
+      {
+        id: 'core',
+        label: '内置/自定义系统提示词',
+        chars: corePromptChars,
+        tokens: toTok(corePromptChars),
+        color: '#3b82f6'
+      },
+      {
+        id: 'rules',
+        label: '项目规则 (AGENTS/CLAUDE.md)',
+        chars: rulesChars,
+        tokens: toTok(rulesChars),
+        color: '#8b5cf6'
+      },
+      ...(projectNotes
+        ? [
+            {
+              id: 'notes',
+              label: '项目笔记',
+              chars: projectNotes.length,
+              tokens: toTok(projectNotes.length),
+              color: '#0ea5e9'
+            }
+          ]
+        : []),
+      {
+        id: 'memory',
+        label: '项目记忆 (MEMORY.md)',
+        chars: memoryChars,
+        tokens: toTok(memoryChars),
+        color: '#ec4899'
+      },
+      {
+        id: 'skills',
+        label: 'Skills 技能索引',
+        chars: skillsChars,
+        tokens: toTok(skillsChars),
+        color: '#14b8a6'
+      },
+      {
+        id: 'tools',
+        label: `工具 Schema (${allTools.length} 个)`,
+        chars: toolsChars,
+        tokens: toTok(toolsChars),
+        color: '#f59e0b'
+      },
+      {
+        id: 'history',
+        label: `对话历史 (${history.length} 条)`,
+        chars: historyChars,
+        tokens: toTok(historyChars),
+        color: '#10b981'
+      }
     ];
 
-    const baseTokens = sections
-      .filter((s) => s.id !== 'history')
-      .reduce((sum, s) => sum + s.tokens, 0);
-    const turnGrowth: Array<{ turn: number; label: string; cumulativeTokens: number; addedTokens: number }> = [];
+    const baseTokens = sections.filter((s) => s.id !== 'history').reduce((sum, s) => sum + s.tokens, 0);
+    const turnGrowth: Array<{
+      turn: number;
+      label: string;
+      cumulativeTokens: number;
+      addedTokens: number;
+    }> = [];
     let runningCum = baseTokens;
     let turnNum = 0;
     let bucketTokens = 0;
@@ -1737,6 +1956,7 @@ ipcMain.handle(
 );
 
 registerRuntimeIpc({
+  terminalDirectory: (id,key) => sessionManager.terminalDirectory(id,key),
   getConfig: () => currentConfig,
   getMainWindow: () => mainWindow,
   terminalManager,
@@ -1763,6 +1983,34 @@ ipcMain.handle(
     return { ok: true };
   }
 );
+
+ipcMain.handle('workspace:action', (_event, id: string, action: import('./core/types').WorkspaceAction) => {
+  if (!workspaceStore.getData().conversations.some(c => c.id === id)) throw Error('会话不存在');
+  return sessionManager.workspaceAction(id, action);
+});
+
+ipcMain.handle('runtime:interruptions',(_event,id:string,remove?:string)=>{
+  const conv=workspaceStore.getData().conversations.find(c=>c.id===id);
+  if(!conv)return [];
+  return ledger.list(id,conv.projectId,remove);
+});
+ipcMain.handle('tasks:list', (_event, id: string) => sessionManager.listTasks(id));
+ipcMain.handle('tasks:act', (_event, id: string, action: import('./core/types').TaskAction) => {
+  if (!workspaceStore.getData().conversations.some(c => c.id === id)) throw Error('会话不存在');
+  return action.type === 'accept' ? sessionManager.acceptTask(id, action) : sessionManager.taskAction(id, action);
+});
+
+ipcMain.handle('tasks:verify', (_event, id: string, request: import('./core/types').VerifyRequest) => {
+  if (!workspaceStore.getData().conversations.some(c => c.id === id)) throw Error('会话不存在');
+  return sessionManager.verifyTask(id, request, async (cwd, command) => {
+    if (!mainWindow || mainWindow.isDestroyed()) return false;
+    const result = await dialog.showMessageBox(mainWindow, {
+      type: 'question', title: 'Half Harness', message: command, detail: cwd,
+      buttons: ['取消 / Cancel', '运行 / Run'], defaultId: 0, cancelId: 0
+    });
+    return result.response === 1;
+  });
+});
 
 ipcMain.handle('board:get', (_event, id?: string | null) => sessionManager.getSharedBoard(
   id === undefined ? workspaceStore.getData().activeConversationId : id

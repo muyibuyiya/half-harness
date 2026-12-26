@@ -1,4 +1,12 @@
-import type { AgentEvent, ChatMessage, LlmMessage, PaneState } from '../types';
+import type {
+  ImageAttachment,
+  TextFileAttachment,
+  AgentEvent,
+  ChatMessage,
+  LlmMessage,
+  PaneState,
+  QueuedPrompt
+} from '../types';
 
 export function paneHistory(pane: PaneState): LlmMessage[] {
   return pane.messages
@@ -15,9 +23,20 @@ export function takeQueuedPrompt(
   event: Extract<AgentEvent, { type: 'run_end' }>
 ): PaneState {
   const next = pane.queuedPrompts[0];
-  if (!next || event.aborted || event.error || pane.id !== event.paneId ||
-      pane.messages.at(-1)?.id !== event.messageId) return pane;
+  if (
+    !next ||
+    event.aborted ||
+    event.error ||
+    pane.id !== event.paneId ||
+    pane.messages.at(-1)?.id !== event.messageId
+  )
+    return pane;
 
+  return dispatchPrompt(pane, next);
+}
+
+export function dispatchPrompt(pane: PaneState, next: QueuedPrompt): PaneState {
+  if (pane.dispatching || !pane.queuedPrompts.includes(next)) return pane;
   const message: ChatMessage = {
     id: 'user-' + crypto.randomUUID(),
     role: 'user',
@@ -26,16 +45,45 @@ export function takeQueuedPrompt(
     createdAt: Date.now()
   };
   return {
-    ...pane, running: true, hasPausedInbox: false,
-    queuedPrompts: pane.queuedPrompts.slice(1),
+    ...pane,
+    running: true,
+    dispatching: message.id,
+    queuedPrompts: pane.queuedPrompts.filter((q) => q !== next),
     messages: [...pane.messages, message]
   };
 }
 
-export function returnQueuedPrompt(pane: PaneState, message: ChatMessage): PaneState {
-  if (pane.messages.at(-1)?.id !== message.id) return pane;
+export function recallDraft(
+  prev: { text: string; images: ImageAttachment[]; attachedFiles: TextFileAttachment[] },
+  q: QueuedPrompt
+) {
   return {
-    ...pane, running: false, messages: pane.messages.slice(0, -1),
-    queuedPrompts: [{ text: message.content, images: message.images }, ...pane.queuedPrompts]
+    text: [prev.text, q.draft?.text ?? q.text].filter(Boolean).join('\n'),
+    images: [...prev.images, ...(q.images ?? [])],
+    attachedFiles: [...prev.attachedFiles, ...(q.draft?.attachedFiles ?? [])]
+  };
+}
+
+export function returnQueuedPrompt(
+  pane: PaneState,
+  message: ChatMessage,
+  original?: QueuedPrompt,
+  index = 0
+): PaneState {
+  if (!pane.messages.some((m) => m.id === message.id)) return pane;
+  // A different run can start before the rejection reaches the renderer.
+  const dispatching = pane.dispatching === message.id ? undefined : pane.dispatching;
+  const queuedPrompts = pane.queuedPrompts.slice();
+  queuedPrompts.splice(
+    index,
+    0,
+    original ?? { id: message.id, text: message.content, images: message.images }
+  );
+  return {
+    ...pane,
+    dispatching,
+    running: !!pane.activeRunId || !!dispatching,
+    messages: pane.messages.filter((m) => m.id !== message.id),
+    queuedPrompts
   };
 }

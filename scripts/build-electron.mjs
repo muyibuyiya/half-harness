@@ -10,6 +10,16 @@ mkdirSync('dist-electron', { recursive: true });
 
 await Promise.all([
   build({
+    entryPoints: ['electron/runtime.ts'],
+    bundle: true,
+    platform: 'node',
+    format: 'cjs',
+    outfile: 'dist-electron/runtime.cjs',
+    define,
+    sourcemap: true,
+    target: 'node22'
+  }),
+  build({
     entryPoints: ['electron/main.ts'],
     bundle: true,
     platform: 'node',

@@ -1,3 +1,4 @@
+import {scheduler} from './scheduler';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import os from 'node:os';
@@ -40,6 +41,7 @@ export class BackgroundProcessManager {
   }
 
   async start(opts: {
+    signal?: AbortSignal;
     command: string;
     cwd: string;
     label?: string;
@@ -56,20 +58,33 @@ export class BackgroundProcessManager {
     const env = { ...process.env };
     delete env.ELECTRON_RUN_AS_NODE;
 
-    const child =
-      process.platform === 'win32'
-        ? spawn('powershell.exe', ['-NoLogo', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', opts.command], {
-            cwd,
-            env,
-            windowsHide: true,
-            stdio: ['ignore', 'pipe', 'pipe']
-          })
-        : spawn('/bin/sh', ['-c', opts.command], {
-            cwd,
-            env,
-            stdio: ['ignore', 'pipe', 'pipe']
-          });
-
+    const release = await scheduler.acquire({ type: 'shell', background: true }, opts.signal);
+    let child: ChildProcess;
+    try {
+      opts.signal?.throwIfAborted();
+      child =
+        process.platform === 'win32'
+          ? spawn(
+              'powershell.exe',
+              ['-NoLogo', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', opts.command],
+              {
+                cwd,
+                env,
+                windowsHide: true,
+                stdio: ['ignore', 'pipe', 'pipe']
+              }
+            )
+          : spawn('/bin/sh', ['-c', opts.command], {
+              cwd,
+              env,
+              stdio: ['ignore', 'pipe', 'pipe']
+            });
+    } catch (error) {
+      release();
+      throw error;
+    }
+    child.once('close', release);
+    child.once('error', release);
     const rec: ManagedBackgroundProcess = {
       id,
       label: opts.label?.trim() || opts.command.slice(0, 60),

@@ -50,6 +50,7 @@ export interface GitWorktreeInfo {
   branch: string;
   head: string;
   isMain: boolean;
+  locked?: boolean;
 }
 
 export interface GitStatusSnapshot {
@@ -274,7 +275,22 @@ export interface OrchestratorConfig {
   plannerInstruction: string;
 }
 
+export type SuggestionFrequency = 'active'|'balanced'|'conservative'|'off';
+export interface EnsembleSuggestion {
+  invite?: {handle:string;model?:string;profile?:string;approval:'ask'|'read-only'};
+  joined?:boolean;
+  template: 'compare'|'development_review'|'team'|'cross_review';
+  reason: string;
+  workers: string[];
+  presetId?: string;
+  dismissed?: boolean;
+}
 export interface EnsembleConfig {
+  workerPool?: {endpointId:string;model:string}[];
+  suggestions?: SuggestionFrequency;
+  suggestDuringWork?: boolean;
+  suggestReview?: boolean;
+  preferPresets?: boolean;
   busEnabled: boolean;
   maxAutoRelayHops: number;
   injectSharedBoard: boolean;
@@ -407,6 +423,8 @@ export interface HarnessConfig {
   mcpServers: McpServerConfig[];
   preventSleep: boolean;
   minimizeToTray: boolean;
+  runtimeLimits?: Partial<RuntimeLimits>;
+  askBeforeBackground?: boolean;
   stepDetailLevel: StepDetailLevel;
   language: LanguageMode;
   fontFamily: FontFamilyOption;
@@ -433,6 +451,8 @@ export interface ToolDefinition {
 }
 
 export interface FileChangeItem {
+  projectId?: string | null;
+  workspaceId?: string;
   filePath: string;
   relPath: string;
   additions: number;
@@ -440,7 +460,14 @@ export interface FileChangeItem {
   diff: string;
 }
 
+export interface CommandResult {
+  exitCode: number | null;
+  timedOut: boolean;
+}
+
 export interface ToolCallRecord {
+  ensembleSuggestion?: EnsembleSuggestion;
+  commandResult?: CommandResult;
   id: string;
   name: string;
   args: Record<string, unknown>;
@@ -536,6 +563,53 @@ export interface ProjectRuleInfo {
   size: number;
 }
 
+export type NoteKind = 'background' | 'decision' | 'constraint' | 'todo' | 'handoff';
+export interface ProjectNote {
+  id: string;
+  kind: NoteKind;
+  content: string;
+  pinned: boolean;
+  searchable?: boolean;
+  updatedAt: number;
+}
+export interface MemoryProposal {
+  id: string;
+  kind: NoteKind;
+  content: string;
+  targetId?: string;
+  targetUpdatedAt?: number;
+  handle: string;
+  model: string;
+  createdAt: number;
+}
+export type NotesAction =
+  | {type:'list'}
+  | {type:'save';revision:number;proposalId?:string;note:Pick<ProjectNote,'kind'|'content'|'pinned'|'searchable'> & {id?:string}}
+  | {type:'dismiss';revision:number;id:string}
+  | {type:'remove';revision:number;id:string};
+export interface ProjectNotes {
+  revision:number;
+  notes:ProjectNote[];
+  proposals?: MemoryProposal[];
+}
+export interface ProjectActivity {
+  conversation:string;
+  createdAt:number;
+  assignee:string;
+  task?:string;
+  title?:string;
+  status?:TaskStatus;
+  isolated?:boolean;
+  integrated?:boolean;
+  files:string[];
+  output?:string;
+}
+export interface ProjectOverview extends ProjectNotes {
+  activity:ProjectActivity[];
+  incomplete:boolean;
+  promptChars:number;
+}
+
 export interface ProjectContextSnapshot {
   rules: ProjectRuleInfo[];
   memoryContent: string;
@@ -558,6 +632,8 @@ export interface ApprovalRequest {
 export type ApprovalDecision = 'approve' | 'approve_session' | 'reject';
 
 export interface PaneDescriptor {
+  temporary?: boolean;
+  workspaceId?: string;
   id: string;
   handle: string;
   title: string;
@@ -573,6 +649,8 @@ export interface PaneDescriptor {
 }
 
 export interface SavedPaneRecord {
+  temporary?: boolean;
+  workspaceId?: string;
   id: string;
   handle: string;
   title: string;
@@ -598,6 +676,7 @@ export interface ProjectRecord {
 }
 
 export interface ConversationRecord {
+  muteEnsembleSuggestions?: boolean;
   id: string;
   projectId: string | null;
   title: string;
@@ -730,7 +809,140 @@ export interface McpImportResult {
   status: McpStatusItem[];
 }
 
-export type AgentEvent =
+export type TaskStatus = 'pending' | 'blocked' | 'running' | 'reviewing' | 'completed' | 'failed' | 'cancelled' | 'paused';
+
+export type CheckName = 'diff' | 'typecheck' | 'test' | 'build';
+export interface VerificationPlan {
+  mode: 'advisory' | 'strict';
+  checks: CheckName[];
+}
+export interface VerificationCheck {
+  name: CheckName;
+  status: 'passed' | 'failed' | 'skipped' | 'timeout';
+  durationMs: number;
+  output: string;
+  exitCode?: number | null;
+}
+export interface VerificationReport {
+  id: string;
+  startedAt: number;
+  finishedAt?: number;
+  status: 'running' | 'passed' | 'failed' | 'stale' | 'cancelled';
+  revision?: string;
+  checks: VerificationCheck[];
+  error?: string;
+  overridden?: boolean;
+}
+export interface WorktreeInfo {
+  undoTag?: string;
+  id: string;
+  branch: string;
+  directory: string;
+}
+export type WorkspaceAction =
+  | { type: 'list' }
+  | { type: 'create'; name: string; copy: boolean }
+  | { type: 'preview'; workspaceId: string }
+  | { type: 'undo'; workspaceId: string; tag: string }
+  | { type: 'apply'; workspaceId: string; token: string };
+export interface WorkspaceResult {
+  items: WorktreeInfo[];
+  review?: { id: string; diff: string; token?: string; conflict?: string };
+  applied?: string;
+}
+
+export interface TaskSpec {
+  deliverable?: 'code' | 'report';
+  workspaceId?: string;
+  verification?: VerificationPlan;
+  title: string;
+  assignee: string;
+  parentId?: string;
+  dependencies?: string[];
+  priority?: 'low' | 'normal' | 'high';
+  criteria?: string;
+}
+
+export interface TaskAttempt {
+  report?: VerificationReport;
+  startedAt: number;
+  finishedAt?: number;
+  assignee: string;
+  model: string;
+  messageId?: string;
+  output?: string;
+  files?: string[];
+  error?: string;
+}
+
+export interface AgentTask extends TaskSpec {
+  recovery?: Pick<InterruptedRun,'completed'|'pending'|'files'>;
+  integratedAt?: number;
+  acceptedTree?: string;
+  id: string;
+  paneId: string;
+  projectId: string | null;
+  status: TaskStatus;
+  priority: NonNullable<TaskSpec['priority']>;
+  dependencies: string[];
+  createdAt: number;
+  updatedAt: number;
+  ceiling: ApprovalMode;
+  relayDepth: number;
+  attempts: TaskAttempt[];
+}
+
+export type TaskAction =
+  | { type: 'create'; spec: TaskSpec }
+  | {
+      type: 'accept' | 'cancel' | 'retry' | 'reopen';
+      id: string;
+      resumeId?: string;
+      assignee?: string;
+      reportId?: string;
+      override?: boolean;
+    };
+
+export interface VerifyRequest {
+  id: string;
+  plan?: VerificationPlan;
+  stop?: boolean;
+}
+
+export interface RuntimeLimits {
+  agents: number;
+  endpoint: number;
+  workers: number;
+  automation: number;
+  shell: number;
+}
+export interface RunStamp {
+  eventId: string;
+  runtimeId: string;
+  runId: string;
+  taskId?: string;
+  sequence: number;
+  timestamp: number;
+}
+export interface InterruptedRun {
+  runId: string;
+  conversationId: string;
+  projectId?: string | null;
+  paneId: string;
+  handle: string;
+  taskId?: string;
+  workspaceId?: string;
+  inputId?: string;
+  updatedAt: number;
+  completed: number;
+  pending: string[];
+  files: string[];
+  phase: 'queued' | 'model' | 'tools' | 'approval' | 'finishing';
+}
+export type AgentEvent = { stamp?: RunStamp } & AgentPayload;
+type AgentPayload =
+  | { type: 'memory_proposed'; projectId: string; conversationId: string }
+  | { type: 'tasks_updated'; conversationId: string; tasks: AgentTask[] }
   | {
       type: 'run_start';
       conversationId?: string | null;

@@ -53,10 +53,32 @@ async function showStats() {
 Call `showStats()` from a panel button. `callTool` resolves to the output string and rejects on error. Use `textContent` for untrusted output. `sendToChat(text)` passes text to the host. `getState()` and `setState(value)` store small UI preferences. Keep secrets out of panel state.
 在面板按钮的点击事件中调用 `showStats()`。工具调用成功时返回输出字符串，失败时抛错。用 `textContent` 展示外部内容。可向对话传递文本，也可保存少量界面偏好。不要将密钥写入面板状态。
 
-### Hooks in 1.1.5 · 钩子限制
+### Agent hooks · 智能体钩子（未发布 / Unreleased）
 
-`beforeTool`, `afterTool` and `afterTurn` can be registered in `hooks`. The current agent loop does not dispatch these plugin events. Avoid depending on them for access control or automation.
-当前版本可以注册这三类插件钩子，但智能体流程尚未触发它们。请勿将权限控制或自动化建立在这些钩子上。
+The published 1.1.5 build registers hooks without dispatching them. In the development build, enabled plugins can declare the following entries in `plugin.json`.
+已发布的 1.1.5 仅注册钩子。开发版会调用已启用插件的钩子，升级前请检查已有插件。工具参数可能含项目内容。
+
+```json
+{
+  "hooks": [
+    { "event": "beforeTool", "entry": "check.cjs" },
+    { "event": "afterTool", "entry": "observe.cjs" },
+    { "event": "afterTurn", "entry": "summary.cjs" }
+  ]
+}
+```
+
+| Event / 事件 | Behavior / 行为 |
+| --- | --- |
+| `beforeTool` | Receives `toolName`, `toolCallId` and a copy of `args` after approval. 审批通过后、执行前调用，返回 `{ block: true, reason: "..." }` 可拒绝本次调用。 |
+| `afterTool` | Receives `toolName`, `toolCallId`, `status` and optional `commandResult`. 仅在工具实际尝试执行后触发，包含错误，不含审批拒绝或前置拦截。 |
+| `afterTurn` | Receives `aborted`, optional `error` and `changedFiles` paths. 已启动的智能体轮次结束时调用，含取消与异常路径。 |
+
+Handlers export a CommonJS function or `{ handle }`. Return `{ note: "..." }` for a diagnostic. Each async wait is limited to five seconds. A pre-hook exception or timeout rejects the call. Later hooks report errors without reversing changes.
+处理函数可读取 `runId`、`conversationId`、`paneId`、`paneHandle`、`workspaceDir` 和 `turnMessageId`。每个异步钩子最多等待 5 秒，前置钩子出错或超时会拒绝调用，后置钩子错误只报告。并发只读工具的事件可能交错。
+
+These events cover the main agent tool loop. They do not intercept panel calls, CLI internals, research subagent internals or lifecycle shell commands. Timing out does not stop synchronous Node.js code or cancel an outstanding plugin operation.
+范围限于主执行循环。面板直接调用、外部 CLI 内部操作、研究子智能体内部调用和生命周期命令不触发这组工具钩子。超时无法中断同步代码或终止仍在运行的插件，请仅启用可信插件。
 
 ## Debug · 调试
 

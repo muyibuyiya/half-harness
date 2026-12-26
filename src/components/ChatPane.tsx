@@ -32,6 +32,8 @@ import type {
 import { BrandLogo } from './BrandLogo';
 import { ChangedFilesCard } from './ChangedFilesCard';
 import { useContextMenu } from './ContextMenu';
+import { PromptQueue } from './PromptQueue';
+import type {QueuedPrompt, QueueAction} from '../types';
 import { FloatingComposer, type ComposerDraft } from './FloatingComposer';
 import { MarkdownRenderer } from './MarkdownRenderer';
 import { MinimapRail } from './MinimapRail';
@@ -108,12 +110,16 @@ function formatTimeAgo(ts: number): string {
   return `${Math.floor(hrs / 24)}d ago`;
 }
 
+import {teamText} from './TeamDialog';
+import {SuggestionCard,type SuggestionAction} from './EnsembleSuggestion';
 export const ChatPane: React.FC<{
   pane: PaneState;
   peers: PaneState[];
   config: HarnessConfig;
   projects: ProjectRecord[];
   boundProjectId: string | null;
+  conversationId: string | null;
+  onSuggestion?: SuggestionAction;
   draft: ComposerDraft;
   workspaceFiles: string[];
   customCommands: CustomCommandEntry[];
@@ -138,8 +144,8 @@ export const ChatPane: React.FC<{
   onSaveToMemory: (content: string) => void;
   onClosePane: (paneId: string) => void;
   onSend: (paneId: string, text: string, images?: ImageAttachment[]) => void;
-  onQueuePrompt: (paneId: string, text: string, images?: ImageAttachment[]) => void;
-  onClearQueueItem: (paneId: string, idx: number) => void;
+  onQueuePrompt: (paneId:string,text:string,images?:ImageAttachment[],draft?:QueuedPrompt['draft'],immediate?:boolean)=>void;
+  onQueueAction:(paneId:string,item:QueuedPrompt,action:QueueAction)=>void;
   onAbort: (paneId: string) => void;
   onDecideApproval: (paneId: string, requestId: string, decision: ApprovalDecision) => void;
   onForward: (fromHandle: string, targetPaneId: string, content: string) => void;
@@ -162,6 +168,8 @@ export const ChatPane: React.FC<{
   config,
   projects,
   boundProjectId,
+  conversationId,
+  onSuggestion,
   draft,
   workspaceFiles,
   customCommands,
@@ -187,7 +195,7 @@ export const ChatPane: React.FC<{
   onClosePane,
   onSend,
   onQueuePrompt,
-  onClearQueueItem,
+  onQueueAction,
   onAbort,
   onDecideApproval,
   onForward,
@@ -205,7 +213,7 @@ export const ChatPane: React.FC<{
   onInspectTrace,
   onOpenWorkspaceFile
 }) => {
-  const { t } = useI18n();
+  const { t,locale } = useI18n();
   const { openContextMenu } = useContextMenu();
   const bottomRef = useRef<HTMLDivElement | null>(null);
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
@@ -287,7 +295,7 @@ export const ChatPane: React.FC<{
       }`}
     >
       {/* Ultra-minimal Split Pane Sub-header (clean Orchestrator badge; set-orchestrator only on hover) */}
-      {isSplitMode && (
+      {(isSplitMode || pane.temporary) && (
         <div
           className="group/panehead flex items-center justify-between px-3.5 py-2"
           style={{ borderBottom: '1px solid var(--hh-border)' }}
@@ -302,11 +310,13 @@ export const ChatPane: React.FC<{
               }}
             >
               {pane.role === 'orchestrator' && <Crown className="h-3 w-3" />}
-              @{pane.handle}
+              @{pane.handle}{pane.temporary?' · '+teamText[locale][1]:''}
               {pane.role === 'orchestrator' && <span className="ml-0.5 text-[10px] font-medium">· 总控</span>}
             </span>
             <button
               type="button"
+              disabled={pane.temporary}
+              hidden={pane.temporary}
               onClick={() => onToggleOrchestrator(pane.id)}
               title={
                 pane.role === 'orchestrator'
@@ -327,6 +337,7 @@ export const ChatPane: React.FC<{
           </div>
 
           <div className="flex items-center gap-1">
+            {pane.temporary&&<button className="hh-btn-secondary text-[11px] px-1" disabled={pane.running} onClick={()=>onUpdatePane(pane.id,{temporary:false})}>{teamText[locale][2]}</button>}
             {pane.running && pane.focus && (
               <span className="max-w-[160px] truncate text-[11px]" style={{ color: 'var(--hh-accent)' }}>
                 {pane.focus}
@@ -514,6 +525,7 @@ export const ChatPane: React.FC<{
         ) : (
           <div className={`mx-auto w-full space-y-6 ${isSplitMode ? '' : 'max-w-[768px]'}`}>
             {pane.messages.map((msg, idx) => {
+              const proposal=msg.toolCalls?.find(c=>(c.name==='propose_ensemble'||c.name==='spawn_pane')&&c.status==='done'&&c.ensembleSuggestion)?.ensembleSuggestion;
               const isLast = idx === pane.messages.length - 1;
               const isStreamingThis = isLast && msg.role === 'assistant' && pane.running;
 
@@ -686,6 +698,7 @@ export const ChatPane: React.FC<{
                     />
                   )}
 
+                  {onSuggestion && proposal && <SuggestionCard suggestion={proposal} act={action=>onSuggestion(msg.id,proposal,action)}/>}
                   <WorkedForBlock
                     toolCalls={msg.toolCalls ?? []}
                     isRunning={isStreamingThis}
@@ -934,8 +947,10 @@ export const ChatPane: React.FC<{
             onDismiss={() => onUpdatePane(pane.id, { plan: null })}
           />
         )}
-        {!hideComposer && (
+        <PromptQueue pane={pane} onAction={onQueueAction}/>
+        {(!hideComposer || pane.pendingApproval) && (
           <FloatingComposer
+            conversationId={conversationId}
             pane={pane}
             peers={peers}
             config={config}
@@ -955,8 +970,7 @@ export const ChatPane: React.FC<{
             onIgnoreDenyRule={onIgnoreDenyRule}
             onUpdatePane={(patch) => onUpdatePane(pane.id, patch)}
             onSend={(txt, imgs) => onSend(pane.id, txt, imgs)}
-            onQueuePrompt={(txt, imgs) => onQueuePrompt(pane.id, txt, imgs)}
-            onClearQueueItem={(idx) => onClearQueueItem(pane.id, idx)}
+            onQueuePrompt={(...args) => onQueuePrompt(pane.id,...args)}
             onAbort={() => onAbort(pane.id)}
             onDecideApproval={(reqId, d) => onDecideApproval(pane.id, reqId, d)}
             onOpenApiSettings={onOpenApiSettings}

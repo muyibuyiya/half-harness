@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  Layers,
   Activity,
   ArrowLeft,
   ArrowRight,
@@ -17,6 +18,7 @@ import {
 } from 'lucide-react';
 import { APP_VERSION } from '../../shared/version';
 import { useI18n } from '../i18n';
+import {presetLabels} from './presetLabels';
 import { BrandLogo } from './BrandLogo';
 
 export type CenterViewMode = 'chat' | 'trajectory' | 'context' | 'ensemble' | 'automations' | 'plugins';
@@ -42,6 +44,7 @@ export const TopTitleBar: React.FC<{
   onToggleRightDrawer: () => void;
   onOpenSearch: () => void;
   onOpenGitPanel: () => void;
+  onPresets:()=>void;
   onSelectCenterView: (view: CenterViewMode) => void;
   onOpenCollabDrawer: () => void;
   onAddSplitPane: () => void;
@@ -66,11 +69,12 @@ export const TopTitleBar: React.FC<{
   onToggleRightDrawer,
   onOpenSearch,
   onOpenGitPanel,
+  onPresets,
   onSelectCenterView,
   onOpenCollabDrawer,
   onAddSplitPane
 }) => {
-  const { t } = useI18n();
+  const { t,locale } = useI18n();
   const [maximized, setMaximized] = useState(false);
   const [editingTitle, setEditingTitle] = useState(false);
   const [titleDraft, setTitleDraft] = useState(title);
@@ -241,6 +245,7 @@ export const TopTitleBar: React.FC<{
               {label}
             </button>
           ))}
+          <button className="hh-segmented-item px-2 py-[3px]" title={presetLabels[locale].title} aria-label={presetLabels[locale].title} onClick={onPresets}><Layers size={14}/></button>
         </nav>
       </div>
 

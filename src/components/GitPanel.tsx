@@ -179,17 +179,17 @@ export const GitPanel: React.FC<{
               >
                 <div className="min-w-0">
                   <div className="hh-code-font truncate font-medium" style={{ color: 'var(--hh-fg)' }}>
-                    {wt.branch} {wt.isMain ? '(主仓库)' : ''}
+                    {wt.branch} {wt.isMain ? '(主仓库)' : wt.locked ? ' · 🔒' : ''}
                   </div>
                   <div className="hh-code-font truncate text-[10px]" style={{ color: 'var(--hh-fg-subtle)' }}>
                     {wt.path}
                   </div>
                 </div>
-                {!wt.isMain && (
+                {!wt.isMain && !wt.locked && (
                   <button
                     type="button"
                     title="移除此 Worktree"
-                    onClick={() => void onWorktreeRemoved(wt.path)}
+                    onClick={() => { if(window.confirm('确认移除此 Worktree？\n'+wt.path)) void onWorktreeRemoved(wt.path); }}
                     className="hh-btn-icon"
                     style={{ color: 'var(--hh-red)' }}
                   >

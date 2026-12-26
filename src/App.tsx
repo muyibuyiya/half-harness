@@ -2,6 +2,13 @@ import React, { useEffect, useRef, useState } from 'react';
 import { ChatPane } from './components/ChatPane';
 import { CommandPalette } from './components/CommandPalette';
 import { CreateProjectModal } from './components/CreateProjectModal';
+import { TaskPanel } from './components/TaskPanel';
+import type {SuggestionAction} from './components/EnsembleSuggestion';
+import {TeamDialog,teamText,type TeamPreview} from './components/TeamDialog';
+import {invitationText,type JoinRequest} from '../shared/team';
+import {PresetDialog} from './components/PresetDialog';
+import {newEnsemble,provisionGroups} from './utils/presets';
+import type {Preset} from '../shared/ensemblePresets';
 import { EnsembleHeaderBar, EnsembleUnifiedFooter } from './components/EnsembleHeaderBar';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { EMPTY_COMPOSER_DRAFT, type ComposerDraft } from './components/FloatingComposer';
@@ -41,9 +48,10 @@ import type {
   UpdateProgressEvent,
   WorkspaceStoreData
 } from './types';
-import { I18nProvider } from './i18n';
+import { I18nProvider, resolveEffectiveLocale } from './i18n';
 import { clampEffortForProfile, inferReasoningProfile } from './utils/reasoning';
-import { paneHistory, takeQueuedPrompt, returnQueuedPrompt } from './utils/promptQueue';
+import type {QueuedPrompt, QueueAction} from './types';
+import {dispatchPrompt,recallDraft,paneHistory, takeQueuedPrompt, returnQueuedPrompt } from './utils/promptQueue';
 import { matchesShortcut } from './utils/shortcuts';
 import { playNotificationChime } from './utils/sound';
 
@@ -60,6 +68,7 @@ const THEME_CYCLE: ThemeMode[] = ['light', 'frosted', 'liquid', 'dark'];
 function toDescriptor(p: PaneState): PaneDescriptor {
   return {
     id: p.id,
+    temporary:p.temporary,
     handle: p.handle,
     title: p.title,
     endpointId: p.endpointId,
@@ -68,6 +77,7 @@ function toDescriptor(p: PaneState): PaneDescriptor {
     reasoningEffort: p.reasoningEffort,
     approvalMode: p.approvalMode,
     executionMode: p.executionMode ?? 'execute',
+    workspaceId: p.workspaceId,
     promptProfileId: p.promptProfileId,
     role: p.role,
     running: p.running
@@ -77,6 +87,7 @@ function toDescriptor(p: PaneState): PaneDescriptor {
 function toSavedPane(p: PaneState): SavedPaneRecord {
   return {
     id: p.id,
+    temporary:p.temporary,
     handle: p.handle,
     title: p.title,
     endpointId: p.endpointId,
@@ -85,6 +96,7 @@ function toSavedPane(p: PaneState): SavedPaneRecord {
     reasoningEffort: p.reasoningEffort,
     approvalMode: p.approvalMode,
     executionMode: p.executionMode ?? 'execute',
+    workspaceId: p.workspaceId,
     promptProfileId: p.promptProfileId,
     role: p.role,
     messages: p.messages
@@ -110,7 +122,7 @@ function fromSavedPane(s: SavedPaneRecord, cfg: HarnessConfig): PaneState {
     protocol: s.protocol ?? 'openai-responses',
     reasoningEffort: s.reasoningEffort ?? cfg.defaultReasoningEffort,
     executionMode: s.executionMode ?? 'execute',
-    promptProfileId: normalizePromptProfileId(s.promptProfileId, cfg),
+    promptProfileId: s.temporary?s.promptProfileId:normalizePromptProfileId(s.promptProfileId, cfg),
     running: false,
     focus: null,
     pendingApproval: null,
@@ -218,6 +230,7 @@ export const App: React.FC = () => {
   const [revertPreviewLoading, setRevertPreviewLoading] = useState(false);
   const [paneDrafts, setPaneDrafts] = useState<Record<string, { text: string; nonce: number }>>({});
   const [composerDrafts, setComposerDrafts] = useState<Record<string, ComposerDraft>>({});
+  const [inspectedPane,inspectPane]=useState('');
   const [draftProjectId, setDraftProjectId] = useState<string | null>(null);
   const [createProjectModal, setCreateProjectModal] = useState<{
     open: boolean;
@@ -269,6 +282,10 @@ export const App: React.FC = () => {
 
   const [trajectoryFocus, setTrajectoryFocus] = useState<TrajectoryFocusTarget | null>(null);
   const [drawerPreviewFile, setDrawerPreviewFile] = useState<{ relPath: string; nonce: number } | null>(null);
+  const [teamPreview,setTeamPreview]=useState<TeamPreview>();
+  const [showPresets,openPresets]=useState(false);
+  const broadcastDrafts=useRef(new Map<string,{text:string;excludedIds:Set<string>}>());
+  const unifiedPrefs=useRef(new Map<string,boolean>());
   const [ensembleUnifiedInput, setEnsembleUnifiedInput] = useState(false);
   const [updateCheckResult, setUpdateCheckResult] = useState<UpdateCheckResult | null>(null);
   const [updateProgress, setUpdateProgress] = useState<UpdateProgressEvent | null>(null);
@@ -427,6 +444,7 @@ export const App: React.FC = () => {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if(document.querySelector('dialog[open]'))return;
       const cfg = configRef.current;
       if (!cfg) return;
       const sc = cfg.shortcuts;
@@ -483,7 +501,7 @@ export const App: React.FC = () => {
   const persistConversationById = async (
     convId: string,
     nextPanes: PaneState[],
-    opts?: { boardOverride?: string; keepActive?: boolean }
+    opts?: { boardOverride?: string; keepActive?: boolean; mute?:boolean }
   ) => {
     const st = storeRef.current;
     if (!st || !convId) return;
@@ -499,6 +517,7 @@ export const App: React.FC = () => {
 
     const conv: ConversationRecord = {
       id: convId,
+      ...(opts?.mute!==undefined?{muteEnsembleSuggestions:opts.mute}:{}),
       projectId,
       title: derivedTitle,
       pinned: existing?.pinned,
@@ -556,15 +575,41 @@ export const App: React.FC = () => {
     return next;
   };
 
-  const queuePrompt = (id: string, text: string, images?: ImageAttachment[]) =>
-    updateConvPanes(activeConvIdRef.current, (prev) => prev.map((p) =>
-      p.id === id ? { ...p, queuedPrompts: [...p.queuedPrompts, { text, images }] } : p
-    ));
+  const sendQueued=(cid:string,pane:PaneState,next:PaneState,item:QueuedPrompt,interrupt?:string)=>{
+    if(next===pane)return;
+    const message=next.messages.at(-1)!;
+    const index=pane.queuedPrompts.indexOf(item);
+    updateConvPanes(cid,prev=>prev.map(p=>p===pane?next:p),{persist:true});
+    void window.halfHarness.runPane(next.id,toDescriptor(next),paneHistory(next),0,message.id,cid,interrupt)
+      .then(res=>{if(!res.ok)throw Error('运行状态已变更，请重新确认')})
+      .catch(err=>{
+        updateConvPanes(cid,prev=>prev.map(p=>p.id===next.id?returnQueuedPrompt(p,message,item,index):p),{persist:true});
+        showToast('排队消息发送失败 · '+String(err));
+      })
+  };
 
-  const clearQueueItem = (id: string, index: number) =>
-    updateConvPanes(activeConvIdRef.current, (prev) => prev.map((p) =>
-      p.id === id ? { ...p, queuedPrompts: p.queuedPrompts.filter((_, i) => i !== index) } : p
-    ));
+  const queueAction=(id:string,item:QueuedPrompt,action:QueueAction)=>{
+    const cid=activeConvIdRef.current;
+    const pane=panesRef.current.find(p=>p.id===id);
+    if(!cid||!pane||!pane.queuedPrompts.includes(item))return;
+    if(action==='send'){
+      sendQueued(cid,pane,dispatchPrompt(pane,item),item,pane.activeRunId);
+      return;
+    }
+    if(action==='recall'){
+      updateComposerDraft(getDraftKey(cid,pane),prev=>recallDraft(prev,item));
+      setEnsembleUnifiedInput(false);
+    }
+    updateConvPanes(cid,prev=>prev.map(p=>p===pane?{...p,queuedPrompts:p.queuedPrompts.filter(q=>q!==item)}:p));
+  };
+
+  const queuePrompt=(id:string,text:string,images?:ImageAttachment[],draft?:QueuedPrompt['draft'],immediate=false)=>{
+    const item={id:crypto.randomUUID(),text,images,draft};
+    const updated=updateConvPanes(activeConvIdRef.current,prev=>prev.map(p=>
+      p.id===id?{...p,queuedPrompts:[...p.queuedPrompts,item]}:p));
+    const pane=updated.find(p=>p.id===id);
+    if(pane && (immediate || !pane.running))queueAction(id,item,'send');
+  };
 
   const loadConversationIntoView = async (
     conv: ConversationRecord,
@@ -598,6 +643,8 @@ export const App: React.FC = () => {
       livePanesByConvRef.current.set(conv.id, hydrated);
     }
 
+    if(panesRef.current[0])unifiedPrefs.current.set(panesRef.current[0].id,ensembleUnifiedInput);
+    setEnsembleUnifiedInput(unifiedPrefs.current.get(hydrated[0].id)??false);
     setActiveConvId(conv.id);
     activeConvIdRef.current = conv.id;
     if (!opts?.skipNavPush) {
@@ -613,7 +660,7 @@ export const App: React.FC = () => {
     setSharedBoard(conv.sharedBoard || '');
     await window.halfHarness.setSharedBoard(conv.sharedBoard || '', conv.id);
     for (const p of hydrated) {
-      await window.halfHarness.syncPane(toDescriptor(p), conv.id);
+      await window.halfHarness.syncPane(toDescriptor(p), conv.id, existingLive?.length ? undefined : paneHistory(p));
     }
     setCenterView(hydrated.length > 1 ? 'ensemble' : 'chat');
     const updatedStore = await window.halfHarness.setActive(conv.projectId, conv.id);
@@ -652,7 +699,10 @@ export const App: React.FC = () => {
     if (!cfg || !st) return;
 
     const existingLeadDraft = composerDraftsRef.current['draft:lead'];
-    const hasUnsentDraft = Boolean(
+    const hasUnsentDraft = draftPanesRef.current?.some(p=>{
+      const d=composerDraftsRef.current[getDraftKey(null,p)];
+      return broadcastDrafts.current.get(p.id)?.text.trim()||d?.text.trim()||d?.images.length||d?.attachedFiles.length;
+    }) || Boolean(
       existingLeadDraft &&
         (existingLeadDraft.text.trim() ||
           existingLeadDraft.images.length > 0 ||
@@ -677,6 +727,8 @@ export const App: React.FC = () => {
         ? draftPanesRef.current
         : [createInitialPane(cfg)];
 
+    if(panesRef.current[0])unifiedPrefs.current.set(panesRef.current[0].id,ensembleUnifiedInput);
+    setEnsembleUnifiedInput(unifiedPrefs.current.get(nextPanes[0].id)??false);
     draftPanesRef.current = nextPanes;
     setDraftProjectId(targetProjectId);
     draftProjectIdRef.current = targetProjectId;
@@ -734,8 +786,28 @@ export const App: React.FC = () => {
   }, []);
 
   useEffect(() => {
+    const streams=new Map<string,{run:string;sequence:number}>();
     const off = window.halfHarness.onAgentEvent((ev: AgentEvent) => {
+      if(ev.stamp && 'paneId' in ev){
+        const key=JSON.stringify([ev.conversationId,ev.paneId]);
+        const current=streams.get(key);
+        const {runId,sequence}=ev.stamp;
+        if(current && ((current.run!==runId && ev.type!=='run_start')||
+          (current.run===runId && current.sequence>=sequence)))return;
+        streams.set(key,{run:runId,sequence:ev.type==='run_end'?Infinity:sequence});
+        if(streams.size>1000)streams.delete(streams.keys().next().value!);
+      }
       switch (ev.type) {
+        case 'memory_proposed':
+          if (ev.conversationId === activeConvIdRef.current) {
+            showToast({
+              'zh-CN': '收到笔记建议，请在「上下文 → 项目上下文」中审阅',
+              'zh-TW': '收到筆記建議，請在「上下文 → 專案上下文」中審閱',
+              'en-US': 'Review the new note suggestion in Context → Project context.',
+              'ja-JP': 'コンテキストのプロジェクト情報でノートの提案を確認してください。'
+            }[resolveEffectiveLocale(configRef.current?.language)]);
+          }
+          break;
         case 'run_start':
           updateConvPanes(ev.conversationId, (prev) =>
             prev.map((p) =>
@@ -743,6 +815,8 @@ export const App: React.FC = () => {
                 ? {
                     ...p,
                     running: true,
+                    activeRunId:ev.runId,
+                    dispatching:undefined,
                     hasPausedInbox: false,
                     messages: [
                       ...p.messages,
@@ -853,7 +927,7 @@ export const App: React.FC = () => {
         case 'automation_triggered':
           setStore(ev.store);
           storeRef.current = ev.store;
-          showToast('自动化任务已执行完成并生成结果对话');
+          showToast('自动化任务已结束，请查看结果对话。');
           break;
 
         case 'project_auto_bound':
@@ -1041,6 +1115,7 @@ export const App: React.FC = () => {
           break;
 
         case 'artifact':
+          if (ev.conversationId && ev.conversationId !== activeConvIdRef.current) break;
           setArtifacts((prev) => [
             ...prev,
             {
@@ -1056,6 +1131,7 @@ export const App: React.FC = () => {
           break;
 
         case 'bus_message':
+          if (ev.conversationId && ev.conversationId !== activeConvIdRef.current) break;
           setBusMessages((prev) => [...prev, ev.message]);
           break;
 
@@ -1074,31 +1150,6 @@ export const App: React.FC = () => {
 
         case 'snapshots_updated':
           setSnapshots(ev.snapshots);
-          break;
-
-        case 'pane_spawned':
-          updateConvPanes(
-            ev.conversationId,
-            (prev) => {
-              if (prev.some((p) => p.id === ev.pane.id)) return prev;
-              return [
-                ...prev,
-                {
-                  ...ev.pane,
-                  messages: ev.initialMessage ? [ev.initialMessage] : [],
-                  focus: null,
-                  pendingApproval: null,
-                  hasPausedInbox: false,
-                  queuedPrompts: []
-                }
-              ];
-            },
-            { persist: true }
-          );
-          if ((ev.conversationId ?? activeConvIdRef.current) === activeConvIdRef.current) {
-            setCenterView('ensemble');
-          }
-          showToast(`编排器已创建执行席位 @${ev.pane.handle}`);
           break;
 
         case 'pane_incoming':
@@ -1128,7 +1179,8 @@ export const App: React.FC = () => {
                 if (p.id !== ev.paneId) return p;
                 return {
                   ...p,
-                  running: false,
+                  running: !!p.dispatching,
+                  activeRunId:undefined,
                   focus: null,
                   pendingApproval: null,
                   messages: p.messages.map((m) =>
@@ -1152,20 +1204,8 @@ export const App: React.FC = () => {
 
           const pane = finished.find((p) => p.id === ev.paneId);
           const next = pane && targetCid ? takeQueuedPrompt(pane, ev) : pane;
-          if (targetCid && next && next !== pane) {
-            // Dispatch from the originating conversation, even when its tab is hidden.
-            const message = next.messages.at(-1)!;
-            updateConvPanes(targetCid, (prev) => prev.map((p) => p === pane ? next : p), { persist: true });
-            void window.halfHarness.runPane(
-              next.id, toDescriptor(next), paneHistory(next), 0, message.id, targetCid
-            ).then((res) => {
-              if (!res.ok) throw new Error('未能启动排队任务');
-            }).catch((err) => {
-              updateConvPanes(targetCid, (prev) => prev.map((p) =>
-                p.id === next.id ? returnQueuedPrompt(p, message) : p
-              ), { persist: true });
-              showToast('排队消息发送失败：' + String(err));
-            });
+          if (targetCid && pane && next && next !== pane) {
+            sendQueued(targetCid,pane,next,pane.queuedPrompts[0]);
           } else if (!ev.aborted) {
             if (configRef.current?.notifications.soundEnabled) {
               playNotificationChime(
@@ -1208,6 +1248,7 @@ export const App: React.FC = () => {
     // Automatically bind first valid enabled model if active pane has none or its endpoint changed protocol
     setPanes((prev) =>
       prev.map((p) => {
+        if(p.temporary)return p;
         const matchedEp = next.endpoints.find((e) => e.id === p.endpointId && e.enabled);
         if (matchedEp && matchedEp.models.some((m) => m.enabled && m.id === p.model)) {
           return { ...p, protocol: matchedEp.protocol };
@@ -1548,6 +1589,47 @@ export const App: React.FC = () => {
     setCenterView('ensemble');
   };
 
+  const launchPreset = async (preset:Preset) => {
+    const projectId=contextProject?.id??null;
+    const cfg=await window.halfHarness.getConfig();
+    const conv=newEnsemble(preset,cfg,projectId);
+    const groups=[...new Set(preset.seats.map(s=>s.isolation).filter(Boolean))];
+    if(groups.length && (!projectId || !(await window.halfHarness.getGitStatus()).isRepo))
+      throw Error('Git project required for isolated workspaces.');
+    const persist=async()=>{
+      const next=await window.halfHarness.saveConversation(conv,{keepActive:true});
+      storeRef.current=next;
+      setStore(next);
+    };
+    try {
+      await provisionGroups(conv,persist,name=>
+        window.halfHarness.workspaceAction(conv.id,{type:'create',name,copy:false}));
+    } catch(error) {
+      if(groups.length && storeRef.current?.conversations.some(c=>c.id===conv.id)){
+        const result=await window.halfHarness.workspaceAction(conv.id,{type:'list'}).catch(()=>null);
+        if(result && !result.items.length){
+          const next=await window.halfHarness.deleteConversation(conv.id);
+          storeRef.current=next;
+          setStore(next);
+        }else{
+          throw Error(String(error)+' · '+conv.title+' · '+({
+            'zh-CN':'已保留部分配置，请在会话的工作区中检查绑定。',
+            'zh-TW':'已保留部分設定，請在對話工作區檢查綁定。',
+            'en-US':'Partial setup retained. Check workspace bindings in this conversation.',
+            'ja-JP':'一部の設定が残っています。会話の作業領域を確認してください。'
+          }[resolveEffectiveLocale(cfg.language)]));
+        }
+      }
+      throw error;
+    }
+    unifiedPrefs.current.set(conv.panes[0].id,preset.unified);
+    await loadConversationIntoView(conv,cfg);
+    setBusMessages([]);
+    setArtifacts([]);
+    setFocusedFile(null);
+    setSidebarOpen(false);
+  };
+
   const openEnsembleView = () => {
     if (panes.length < 2) {
       addSplitPane({
@@ -1563,8 +1645,14 @@ export const App: React.FC = () => {
 
   const handleClosePane = async (paneId: string) => {
     if (panes.length <= 1) return;
+    const target=panes.find(p=>p.id===paneId);
+    if(target?.temporary){
+      const t=teamText[resolveEffectiveLocale(config?.language)];
+      if(target.running||target.pendingApproval||target.queuedPrompts.length){showToast(t[21]);return}
+      if(!window.confirm(t[20]))return;
+    }
     await window.halfHarness.removePane(paneId);
-    const next = panes.filter((p) => p.id !== paneId);
+    const next = panesRef.current.filter((p) => p.id !== paneId);
     setPanes(next);
     if (next.length === 1) setCenterView('chat');
     void persistCurrentConversation(next);
@@ -1626,11 +1714,12 @@ export const App: React.FC = () => {
     setRevertTarget(null);
   };
 
-  const handleSend = async (paneId: string, raw: string, images?: ImageAttachment[]) => {
+  const handleSend = async (paneId: string, raw: string, images?: ImageAttachment[], unified=false) => {
     const target = panesRef.current.find((p) => p.id === paneId);
     if (!target || !config) return;
 
-    // Guarantee both draft slot and any one-shot external draft for this pane are cleared on send
+    // A broadcast has its own composer. Keep the user’s independent drafts.
+    if(!unified){
     const sentDraftKey = getDraftKey(activeConvIdRef.current, target);
     setComposerDrafts((prev) =>
       prev[sentDraftKey] ? { ...prev, [sentDraftKey]: EMPTY_COMPOSER_DRAFT } : prev
@@ -1642,6 +1731,7 @@ export const App: React.FC = () => {
       return next;
     });
 
+    }
     if (raw.startsWith('/')) {
       const [cmd, ...restParts] = raw.trim().split(/\s+/);
       const arg = restParts[0];
@@ -1727,6 +1817,7 @@ export const App: React.FC = () => {
         ? { ...p, messages: [...p.messages, userMsg], hasPausedInbox: false }
         : p
     );
+    panesRef.current=nextPanes;
     setPanes(nextPanes);
 
     let conversationId = activeConvIdRef.current;
@@ -1758,6 +1849,10 @@ export const App: React.FC = () => {
         for (const [k, v] of Object.entries(prev)) {
           if (!k.startsWith('draft:')) cleaned[k] = v;
         }
+        for(const p of nextPanes){
+          const existing=prev[getDraftKey(null,p)];
+          if(existing && (unified || p.id!==paneId))cleaned[getDraftKey(newConvId,p)]=existing;
+        }
         return cleaned;
       });
       const curStack = navStackRef.current.slice(0, navIndexRef.current + 1);
@@ -1768,7 +1863,7 @@ export const App: React.FC = () => {
       const updatedStore = await window.halfHarness.saveConversation(newConv);
       setStore(updatedStore);
       storeRef.current = updatedStore;
-      livePanesByConvRef.current.set(newConvId, nextPanes);
+      if(!livePanesByConvRef.current.has(newConvId))livePanesByConvRef.current.set(newConvId, nextPanes);
       await window.halfHarness.setSharedBoard(newConv.sharedBoard || '', newConvId);
       if (activeConvIdRef.current === newConvId) {
         await window.halfHarness.setActive(newConv.projectId, newConvId);
@@ -1860,6 +1955,81 @@ export const App: React.FC = () => {
   }, [revertTarget]);
 
   const activeConv = store?.conversations.find((c) => c.id === activeConvId);
+  const muteSuggestions=(mute:boolean)=>{
+    if(activeConvId)void persistConversationById(activeConvId,panesRef.current,{mute,keepActive:true}).catch(e=>showToast(String(e)));
+  };
+  const onSuggestion:SuggestionAction=(message,s,action)=>{
+    if(!activeConvId)return;
+    if(action==='preview'){
+      const pane=panes.find(p=>p.messages.some(m=>m.id===message));
+      if(pane)setTeamPreview({source:pane.id,conversationId:activeConvId,messageId:message,s});
+      return;
+    }
+    if(action==='mute'){muteSuggestions(true);return}
+    updateConvPanes(activeConvId,list=>list.map(p=>({...p,messages:p.messages.map(m=>m.id!==message?m:{
+      ...m,toolCalls:m.toolCalls?.map(tool=>tool.ensembleSuggestion===s?{...tool,ensembleSuggestion:{...s,dismissed:true}}:tool)
+    })})),{persist:true});
+  };
+  const joinTeam = async (req: JoinRequest) => {
+    if (!config || req.conversationId !== activeConvIdRef.current) return;
+    const added = await window.halfHarness.joinTeam(req);
+    const cid = req.conversationId;
+    const fresh = added.map((p) => fromSavedPane(p, config));
+    updateConvPanes(
+      cid,
+      (list) => [
+        ...list.map((p) =>
+          p.id !== req.source
+            ? p
+            : {
+                ...p,
+                role: req.promote ? ('orchestrator' as const) : p.role,
+                messages: p.messages.map((m) =>
+                  m.id !== req.messageId
+                    ? m
+                    : {
+                        ...m,
+                        toolCalls: m.toolCalls?.map((t) =>
+                          t.ensembleSuggestion
+                            ? { ...t, ensembleSuggestion: { ...t.ensembleSuggestion, joined: true } }
+                            : t
+                        )
+                      }
+                )
+              }
+        ),
+        ...fresh
+      ],
+      { persist: true }
+    );
+    if (activeConvIdRef.current === cid) {
+      setEnsembleUnifiedInput(false);
+      setCenterView('ensemble');
+      setSidebarOpen(false);
+    }
+    for (const [i, p] of fresh.entries()) {
+      const draft = () =>
+        updateComposerDraft(getDraftKey(cid, p), (prev) => ({
+          ...prev,
+          text: invitationText(req.workers[i].task, req.context)
+        }));
+      if (!req.send) {
+        draft();
+        continue;
+      }
+      void window.halfHarness
+        .runPane(p.id, toDescriptor(p), paneHistory(p), 0, p.messages[0].id, cid)
+        .then((r) => {
+          if (!r.ok) throw Error('Invitation failed');
+        })
+        .catch((e) => {
+          draft();
+          showToast(String(e));
+        });
+    }
+  };
+  const inspected=panes.find(p=>p.id===inspectedPane) ?? panes[0];
+  const contextProject=store?.projects.find(p=>p.id===(activeConvId ? activeConv?.projectId : draftProjectId));
   const runningCount = Array.from(livePanesByConvRef.current.values()).reduce(
     (sum, list) => sum + list.filter((p) => p.running).length,
     0
@@ -1873,7 +2043,16 @@ export const App: React.FC = () => {
       style={{ color: 'var(--hh-fg)' }}
     >
       {/* Unified Full-Width Transparent Top Title Bar — Zero Window-Control Overlap */}
+      {showPresets && config && <PresetDialog config={config} panes={panes} project={contextProject} unified={ensembleUnifiedInput}
+        muted={activeConv?.muteEnsembleSuggestions}
+        toggleMute={activeConvId?()=>muteSuggestions(!activeConv?.muteEnsembleSuggestions):undefined}
+        close={()=>openPresets(false)} launch={launchPreset}/>}
+      {teamPreview&&config&&activeConvId===teamPreview.conversationId&&panes.some(p=>p.id===teamPreview.source)&&
+        <TeamDialog preview={teamPreview} panes={panes} project={contextProject} config={config}
+          close={()=>setTeamPreview(undefined)} submit={joinTeam}
+          settings={()=>{setTeamPreview(undefined);setSettingsModal({open:true,tab:'orchestrator'})}}/>}
       <TopTitleBar
+        onPresets={()=>openPresets(true)}
         title={activeConv?.title || '新对话'}
         canRenameTitle={Boolean(activeConv)}
         onRenameTitle={(nextTitle) => {
@@ -1971,6 +2150,8 @@ export const App: React.FC = () => {
               void (async () => {
                 const liveList = livePanesByConvRef.current.get(id) ?? [];
                 for (const p of liveList) {
+                  broadcastDrafts.current.delete(p.id);
+                  unifiedPrefs.current.delete(p.id);
                   await window.halfHarness.removePane(p.id);
                 }
                 livePanesByConvRef.current.delete(id);
@@ -1989,6 +2170,7 @@ export const App: React.FC = () => {
             onOpenProjectFolder={(p) => void window.halfHarness.openFolder(p)}
             onDeleteProject={(id) =>
               void window.halfHarness.deleteProject(id).then(async (s) => {
+                if(s.projects.some(p=>p.id===id))return;
                 setStore(s);
                 storeRef.current = s;
                 await refreshWorkspaceMeta();
@@ -2018,13 +2200,21 @@ export const App: React.FC = () => {
               centerView === 'ensemble' ? '' : 'hh-sheet-surface'
             }`}
           >
+            {activeConvId && panes.length > 0 && (centerView === 'chat' || centerView === 'ensemble') && (
+              <TaskPanel key={activeConvId} id={activeConvId} panes={panes} draft={(pane,text)=>{
+                if(panes.length>1)setCenterView('ensemble');
+                pushDraftToPane(pane,text);
+              }} bind={(id,workspaceId)=>handleUpdatePane(id,{workspaceId})} />
+            )}
             {config && store && centerView === 'chat' && panes[0] && (
               <ChatPane
+                onSuggestion={panes.length===1 && !activeConv?.muteEnsembleSuggestions && config.ensemble.suggestions!=='off'?onSuggestion:undefined}
                 pane={panes[0]}
                 peers={panes}
                 config={config}
                 projects={store.projects}
                 boundProjectId={activeConv ? activeConv.projectId : draftProjectId}
+                    conversationId={activeConvId}
                 draft={composerDrafts[getDraftKey(activeConvId, panes[0])] ?? EMPTY_COMPOSER_DRAFT}
                 workspaceFiles={workspaceFiles}
                 customCommands={skillsSnapshot.commands}
@@ -2053,7 +2243,7 @@ export const App: React.FC = () => {
                 onClosePane={(id) => void handleClosePane(id)}
                 onSend={(id, txt, imgs) => void handleSend(id, txt, imgs)}
                 onQueuePrompt={queuePrompt}
-                onClearQueueItem={clearQueueItem}
+                onQueueAction={queueAction}
                 onAbort={(id) => void window.halfHarness.abortPane(id)}
                 onDecideApproval={(id, reqId, d) =>
                   void window.halfHarness.resolveApproval(id, reqId, d)
@@ -2106,10 +2296,17 @@ export const App: React.FC = () => {
               {centerView === 'context' && panes[0] && (
                 <div className="min-h-0 flex-1 overflow-y-auto">
                   <ContextInspectorView
-                    pane={panes[0]}
-                    descriptor={toDescriptor(panes[0])}
-                    onCompactNow={() => void handleSend(panes[0].id, '/compact')}
-                    onTrimToolOutputs={() => handleTrimToolOutputs(panes[0].id)}
+                    key={JSON.stringify([activeConvId,contextProject?.id])}
+                    projectId={contextProject?.id ?? null}
+                    projectName={contextProject?.name ?? ''}
+                    conversationId={activeConvId}
+                    rulesEnabled={config?.promptProfiles.find(p=>p.id===inspected.promptProfileId)?.includeWorkspaceRules ?? true}
+                    panes={panes}
+                    onInspectPane={inspectPane}
+                    pane={inspected}
+                    descriptor={toDescriptor(inspected)}
+                    onCompactNow={() => void handleSend(inspected.id, '/compact')}
+                    onTrimToolOutputs={() => handleTrimToolOutputs(inspected.id)}
                     onJumpToMessageIndex={(paneId, msgIdx) => {
                       const targetPane = panes.find((p) => p.id === paneId);
                       const targetMsg = targetPane?.messages[msgIdx];
@@ -2191,6 +2388,9 @@ export const App: React.FC = () => {
             {config && store && centerView === 'ensemble' && (
               <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
                 <EnsembleHeaderBar
+                  onPresets={()=>openPresets(true)}
+                  hasConversation={!!activeConvId}
+                  onToggleLead={handleToggleOrchestrator}
                   panes={panes}
                   config={config}
                   sharedBoard={sharedBoard}
@@ -2212,12 +2412,14 @@ export const App: React.FC = () => {
                 <div className="flex min-h-0 flex-1 gap-2 overflow-x-auto">
                 {panes.map((pane) => (
                   <ChatPane
+                    onSuggestion={panes.length<4&&!activeConv?.muteEnsembleSuggestions&&config.ensemble.suggestions!=='off'?onSuggestion:undefined}
                     key={pane.id}
                     pane={pane}
                     peers={panes}
                     config={config}
                     projects={store.projects}
                     boundProjectId={activeConv ? activeConv.projectId : draftProjectId}
+                    conversationId={activeConvId}
                     draft={composerDrafts[getDraftKey(activeConvId, pane)] ?? EMPTY_COMPOSER_DRAFT}
                     workspaceFiles={workspaceFiles}
                     customCommands={skillsSnapshot.commands}
@@ -2249,7 +2451,7 @@ export const App: React.FC = () => {
                     onClosePane={(id) => void handleClosePane(id)}
                     onSend={(id, txt, imgs) => void handleSend(id, txt, imgs)}
                     onQueuePrompt={queuePrompt}
-                    onClearQueueItem={clearQueueItem}
+                    onQueueAction={queueAction}
                     onAbort={(id) => void window.halfHarness.abortPane(id)}
                     onDecideApproval={(id, reqId, d) =>
                       void window.halfHarness.resolveApproval(id, reqId, d)
@@ -2281,18 +2483,33 @@ export const App: React.FC = () => {
                   />
                 ))}
                 </div>
-                {ensembleUnifiedInput && (
-                  <EnsembleUnifiedFooter
+                <EnsembleUnifiedFooter
+                    visible={ensembleUnifiedInput}
+                    drafts={broadcastDrafts.current}
+                    key={panes[0]?.id}
+                    sendShortcut={config.sendShortcut}
                     panes={panes}
-                    onBroadcast={(paneIds, promptText) => {
-                      for (const pid of paneIds) {
-                        void handleSend(pid, promptText);
+                    onBroadcast={async (paneIds, promptText) => {
+                      let cid=activeConvIdRef.current;
+                      let queued=0,sent=0;
+                      for(const pid of paneIds){
+                        if(activeConvIdRef.current!==cid)break;
+                        const target=panesRef.current.find(p=>p.id===pid);
+                        if(!target)continue;
+                        if(target.running && !promptText.startsWith('/')){
+                          queuePrompt(pid,promptText);
+                          queued++;
+                        }else{
+                          const pending=handleSend(pid,promptText,undefined,true);
+                          if(!cid)cid=activeConvIdRef.current;
+                          await pending;
+                          sent++;
+                        }
                       }
-                      showToast(`已同步发送给 ${paneIds.length} 个席位`);
+                      showToast(`已发送 ${sent} 个席位${queued?' · 已排队 '+queued+' 个席位':''}`);
                     }}
                     onExitUnifiedMode={() => setEnsembleUnifiedInput(false)}
                   />
-                )}
               </div>
             )}
           </div>
@@ -2300,6 +2517,7 @@ export const App: React.FC = () => {
           {config && (
             <ErrorBoundary areaName="右侧工作抽屉">
             <RightDrawer
+              conversationId={activeConvId}
               isOpen={rightDrawerOpen}
               activeTab={rightTab}
               onTabChange={setRightTab}
@@ -2436,6 +2654,7 @@ export const App: React.FC = () => {
               }}
               onDeleteProject={async (projectId) => {
                 const nextStore = await window.halfHarness.deleteProject(projectId);
+                if(nextStore.projects.some(p=>p.id===projectId))return;
                 setStore(nextStore);
                 storeRef.current = nextStore;
                 await refreshWorkspaceMeta();

@@ -1,7 +1,7 @@
 import type { McpManager } from './mcp';
-import { runProviderTurn } from './providers';
+import { singleInference } from './runtimeHost';
 import type { SnapshotStore } from './snapshots';
-import { BUILTIN_TOOLS, executeBuiltinOrMcpTool, previewToolAction } from './tools';
+import { checkWorktreePath, BUILTIN_TOOLS, executeBuiltinOrMcpTool, previewToolAction } from './tools';
 import type { ApiEndpointConfig, HarnessConfig, LlmMessage, ToolDefinition } from './types';
 
 const RESEARCH_TOOL_NAMES = new Set([
@@ -28,6 +28,8 @@ const RESEARCH_SYSTEM_PROMPT = [
  * so broad codebase/doc exploration does not bloat the main conversation.
  */
 export async function runResearchSubagent(opts: {
+  /** Guarded seats can only delegate to their own authorized model. */
+  beforeSend?: () => void;
   goal: string;
   scopeHint?: string;
   maxSteps?: number;
@@ -35,6 +37,7 @@ export async function runResearchSubagent(opts: {
   fallbackEndpoint: ApiEndpointConfig;
   fallbackModel: string;
   workspaceDir: string;
+  isolated?: boolean;
   defaultScratchDir?: string;
   mcpManager: McpManager;
   snapshotStore: SnapshotStore;
@@ -59,7 +62,7 @@ export async function runResearchSubagent(opts: {
 
   // Prefer configured fast worker model if available; otherwise inherit parent endpoint/model
   const workerEp =
-    config.orchestrator.workerEndpointId && config.orchestrator.workerModel
+    !opts.beforeSend && config.orchestrator.workerEndpointId && config.orchestrator.workerModel
       ? config.endpoints.find(
           (e) => e.id === config.orchestrator.workerEndpointId && e.enabled
         ) ?? null
@@ -104,7 +107,8 @@ export async function runResearchSubagent(opts: {
     stepsUsed++;
     emitProgress(`· 第 ${step + 1} 步：分析并检索中…`);
 
-    const turn = await runProviderTurn({
+    const turn = await singleInference({
+      beforeSend: opts.beforeSend,
       endpoint,
       model,
       reasoningEffort: 'low',
@@ -144,6 +148,7 @@ export async function runResearchSubagent(opts: {
         continue;
       }
 
+      if(opts.isolated && tc.args.path !== undefined) checkWorktreePath(workspaceDir,tc.args.path);
       const preview = previewToolAction(workspaceDir, tc.name, tc.args, defaultScratchDir);
       if (tc.name === 'read_file') filesReadCount++;
       emitProgress(`  ↳ ${preview.summary}`);

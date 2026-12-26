@@ -2,7 +2,7 @@ import { execFile } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { buildUnifiedDiff } from './diff';
-import { runProviderTurn } from './providers';
+import { singleInference } from './runtimeHost';
 import type { ApiEndpointConfig, GitFileChange, GitStatusSnapshot, GitWorktreeInfo } from './types';
 
 function runGit(cwd: string, args: string[], timeoutMs = 15_000): Promise<{ ok: boolean; stdout: string; stderr: string }> {
@@ -69,6 +69,7 @@ export async function getGitStatus(workspaceDir: string): Promise<GitStatusSnaps
           path: wtPath,
           branch: rawBranch ?? (isDetached ? `detached@${head}` : 'HEAD'),
           head,
+          locked: /^locked(?:\s|$)/m.test(block),
           isMain: idx === 0
         });
       }
@@ -155,7 +156,7 @@ export async function generateAiCommitMessage(opts: {
   ].join('\n');
 
   try {
-    const turn = await runProviderTurn({
+    const turn = await singleInference({
       endpoint,
       model,
       reasoningEffort: 'off',
@@ -209,7 +210,10 @@ export async function removeGitWorktree(
   workspaceDir: string,
   worktreePath: string
 ): Promise<{ ok: boolean; error?: string }> {
-  const res = await runGit(workspaceDir, ['worktree', 'remove', '--force', worktreePath]);
+  if(!path.isAbsolute(worktreePath))return {ok:false,error:'无效的工作区路径'};
+  const status=await runGit(worktreePath,['status','--porcelain','--ignored','--untracked-files=normal']);
+  if(!status.ok || status.stdout.trim())return {ok:false,error:'请先检查工作区内的修改、未跟踪文件及忽略文件'};
+  const res = await runGit(workspaceDir, ['worktree', 'remove', '--', worktreePath]);
   if (!res.ok) {
     return { ok: false, error: res.stderr.trim() || '移除 Worktree 失败' };
   }

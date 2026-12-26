@@ -13,6 +13,9 @@ import {
   Send
 } from 'lucide-react';
 import type { CollabBusMessage, EnsembleConfig, HarnessConfig, PaneState } from '../types';
+import {presetLabels} from './presetLabels';
+import {useI18n} from '../i18n';
+import {EnsembleGuide} from './EnsembleGuide';
 import { ModelBrandIcon } from './ModelBrandIcon';
 
 /**
@@ -23,6 +26,9 @@ import { ModelBrandIcon } from './ModelBrandIcon';
 export const EnsembleHeaderBar: React.FC<{
   panes: PaneState[];
   config: HarnessConfig;
+  hasConversation:boolean;
+  onPresets:()=>void;
+  onToggleLead:(id:string)=>void;
   sharedBoard: string;
   busMessages: CollabBusMessage[];
   ensembleConfig: EnsembleConfig;
@@ -35,6 +41,9 @@ export const EnsembleHeaderBar: React.FC<{
   panes,
   config,
   sharedBoard,
+  hasConversation,
+  onPresets,
+  onToggleLead,
   busMessages,
   ensembleConfig,
   unifiedInputMode,
@@ -43,12 +52,13 @@ export const EnsembleHeaderBar: React.FC<{
   onUpdateBoard,
   onUpdateEnsemble
 }) => {
+  const labels=presetLabels[useI18n().locale];
   const [boardOpen, setBoardOpen] = useState(false);
 
   return (
     <div className="mb-2 shrink-0 space-y-2">
       {/* Main Fleet Roster Bar */}
-      <div className="hh-sheet-surface flex flex-wrap items-center justify-between gap-2 rounded-[14px] px-3 py-2">
+      <div className="hh-sheet-surface relative flex flex-wrap items-center justify-between gap-2 rounded-[14px] px-3 py-2">
         <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
           {panes.map((p) => {
             const ep = config.endpoints.find((e) => e.id === p.endpointId);
@@ -103,7 +113,9 @@ export const EnsembleHeaderBar: React.FC<{
           )}
         </div>
 
-        <div className="flex shrink-0 items-center gap-1.5">
+        <div className="flex flex-wrap items-center gap-1.5">
+          <button className="hh-btn-secondary px-2 py-1 text-xs" onClick={onPresets}><ClipboardList size={14}/>{labels.title}</button>
+          <EnsembleGuide panes={panes} initial={!hasConversation} unified={unifiedInputMode} toggle={onToggleUnifiedInput} leadChange={onToggleLead} enabled={config.orchestrator.enabled} bus={ensembleConfig.busEnabled}/>
           <button
             type="button"
             onClick={onToggleUnifiedInput}
@@ -244,12 +256,22 @@ export const EnsembleHeaderBar: React.FC<{
  */
 export const EnsembleUnifiedFooter: React.FC<{
   panes: PaneState[];
+  sendShortcut:HarnessConfig['sendShortcut'];
+  visible: boolean;
+  drafts: Map<string,{text:string;excludedIds:Set<string>}>;
   onBroadcast: (paneIds: string[], prompt: string) => void;
   onExitUnifiedMode: () => void;
-}> = ({ panes, onBroadcast, onExitUnifiedMode }) => {
-  const [text, setText] = useState('');
-  const [excludedIds, setExcludedIds] = useState<Set<string>>(new Set());
+}> = ({ panes, visible, drafts, sendShortcut, onBroadcast, onExitUnifiedMode }) => {
+  const key=panes[0]?.id;
+  const [text, setText] = useState(()=>drafts.get(key)?.text??'');
+  const [excludedIds, setExcludedIds] = useState<Set<string>>(()=>drafts.get(key)?.excludedIds??new Set());
+  React.useEffect(()=>{
+    if(text||excludedIds.size)drafts.set(key,{text,excludedIds});
+    else drafts.delete(key);
+  },[drafts,key,text,excludedIds]);
 
+  // Preserve unsent broadcast text while a recalled message is edited in a pane.
+  if (!visible) return null;
   const targetIds = panes.filter((p) => !excludedIds.has(p.id)).map((p) => p.id);
 
   const toggleTarget = (id: string) => {
@@ -331,12 +353,13 @@ export const EnsembleUnifiedFooter: React.FC<{
           value={text}
           onChange={(e) => setText(e.target.value)}
           onKeyDown={(e) => {
-            if (e.key === 'Enter' && !e.shiftKey) {
+            if(e.nativeEvent.isComposing || e.keyCode===229)return;
+            if (e.key === 'Enter' && !e.shiftKey && (sendShortcut==='ctrl+enter'?e.ctrlKey||e.metaKey:!e.ctrlKey&&!e.metaKey)) {
               e.preventDefault();
               handleSend();
             }
           }}
-          placeholder={`输入指令，同步发给已选中的 ${targetIds.length} 个席位（Enter 发送，Shift+Enter 换行）…`}
+          placeholder={`输入指令，同步发给已选中的 ${targetIds.length} 个席位（${sendShortcut==='ctrl+enter'?'Ctrl+Enter':'Enter'} 发送，Shift+Enter 换行）…`}
           className="min-w-0 flex-1 resize-none rounded-xl px-3 py-2 text-[13px] leading-5 outline-none"
           style={{
             backgroundColor: 'var(--hh-well)',

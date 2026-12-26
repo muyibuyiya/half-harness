@@ -51,6 +51,16 @@ Imagine saving an article offline and reconnecting twice. Should you see two cop
 
 Forward a review comment directly to the builder, or let the models hand off work with `send_to_pane`. Each conversation has its own shared board.
 
+### Reuse a developer and reviewer pairing
+
+Already discussing offline saves? Invite a reviewer from your approved model pool, preview the deduplication rule you want to share, then decide whether to send it. Save the pairing for your next feature.
+
+[Get the build and review example](examples/build-review.ensemble.json) · [JSON](docs/tasks.md#preset-json)
+
+Open the layers icon and choose **Ensemble presets → Import**. Check the local models and prompts for both seats. Both start read-only. Adjust the developer’s permissions before asking it to edit files.
+
+![Reuse a developer and reviewer pairing](docs/assets/preset-en.png)
+
 ## See what ran and what filled the context window
 
 | Trajectory | Context inspector |

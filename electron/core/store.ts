@@ -54,8 +54,13 @@ function safeFileId(id: string): string {
 function writeJsonAtomic(filePath: string, payload: unknown): void {
   mkdirSync(path.dirname(filePath), { recursive: true });
   const tmp = `${filePath}.${process.pid}.${Date.now()}.tmp`;
-  writeFileSync(tmp, JSON.stringify(payload, null, 2), 'utf8');
-  renameSync(tmp, filePath);
+  try {
+    writeFileSync(tmp, JSON.stringify(payload, null, 2), 'utf8');
+    renameSync(tmp, filePath);
+  } catch (error) {
+    try { rmSync(tmp, { force: true }); } catch { /* Preserve the original write error. */ }
+    throw error;
+  }
 }
 
 /**
@@ -354,25 +359,38 @@ export class WorkspaceStore {
     opts?: { keepActive?: boolean }
   ): WorkspaceStoreData {
     const idx = this.data.conversations.findIndex((c) => c.id === conv.id);
-    let merged: ConversationRecord;
-    if (idx === -1) {
-      merged = conv;
-      this.data.conversations = [merged, ...this.data.conversations];
-    } else {
-      merged = { ...this.data.conversations[idx], ...conv };
-      this.data.conversations[idx] = merged;
-    }
+    const previous = this.data.conversations[idx];
+    const merged = previous ? { ...previous, ...conv } : conv;
+    const { activeConversationId, activeProjectId, conversations } = this.data;
+    const project = this.data.projects.find(p => p.id === merged.projectId);
+    const updatedAt = project?.updatedAt;
     if (!opts?.keepActive) {
       this.data.activeConversationId = merged.id;
       this.data.activeProjectId = merged.projectId;
     }
-    if (merged.projectId) {
-      const proj = this.data.projects.find((p) => p.id === merged.projectId);
-      if (proj) proj.updatedAt = merged.updatedAt;
+    if (project) project.updatedAt = merged.updatedAt;
+    let indexWritten = false;
+    try {
+      if (previous) {
+        // The index only references IDs. Commit an existing conversation last so a
+        // failed index write can never consume an invitation on disk.
+        this.persistIndex();
+        indexWritten = true;
+        this.persistConversationFile(merged);
+        conversations[idx] = merged;
+      } else {
+        this.persistConversationFile(merged);
+        this.data.conversations = [merged, ...conversations];
+        this.persistIndex();
+      }
+    } catch (error) {
+      this.data.conversations = conversations;
+      this.data.activeConversationId = activeConversationId;
+      this.data.activeProjectId = activeProjectId;
+      if (project) project.updatedAt = updatedAt!;
+      if (indexWritten) this.persistIndex();
+      throw error;
     }
-    // O(1): only write the single modified conversation file + tiny index!
-    this.persistConversationFile(merged);
-    this.persistIndex();
     return this.data;
   }
 

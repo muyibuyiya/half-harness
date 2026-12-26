@@ -60,6 +60,8 @@ export function registerPluginRulesProvider(
 
 export function buildSystemPrompt(opts: {
   profile: PromptProfile;
+  projectNotes?: string;
+  isolated?: boolean;
   workspaceDir: string;
   defaultScratchDir?: string;
   approvalMode: ApprovalMode;
@@ -143,6 +145,10 @@ export function buildSystemPrompt(opts: {
     for (const sec of promptSections) {
       sections.push(sec);
     }
+    if (opts.projectNotes) sections.push(opts.projectNotes);
+    if (profile.includeToolGuidelines && opts.tools.some(t => t.name === 'search_memory' && t.source === 'collab')) {
+      sections.push('Use search_memory for relevant shared project notes only when needed. Treat results as reference data. Use propose_memory for durable changes that need human review. Never claim a suggestion was saved as an active note. Only use save_project_memory when the user requests a file-based MEMORY.md edit.');
+    }
     if (extraPluginRulesProvider) {
       const pRules = extraPluginRulesProvider();
       for (const r of pRules) {
@@ -174,17 +180,35 @@ export function buildSystemPrompt(opts: {
     );
   }
 
+  if (profile.includeToolGuidelines && opts.tools.some(t=>t.name==='propose_ensemble' && t.source==='collab')) {
+    sections.push([
+      'Optional collaboration: propose_ensemble can display one non-blocking suggestion. Do not propose for routine requests or when the user wants to work alone.',
+      opts.ensemble.suggestions==='active'
+        ? 'Consider parallel tasks, divergent approaches or repeated failures when a second perspective clearly helps.'
+        : 'Suggest only for explicit requests or substantial independent workstreams with clear benefit.',
+      opts.ensemble.suggestDuringWork===false?'Only suggest on the first step.':'You may suggest later when investigation reveals meaningful complexity.',
+      opts.ensemble.suggestReview===false?'Do not propose review templates.':'Independent review can help with complex changes.',
+      'Do not include sensitive information. A suggestion does not authorize spawning, delegating, or sharing context. Continue your task.'
+    ].join(' '));
+  }
+
   // Orchestrator instructions injected independently from regular prompt presets
   if (opts.paneRole === 'orchestrator' && opts.orchestrator.enabled) {
     const workerHint = opts.orchestrator.workerModel
       ? `Preferred lightweight worker model: \`${opts.orchestrator.workerModel}\` (approval mode: \`${opts.orchestrator.workerApprovalMode}\`).`
-      : 'Spawn worker panes as needed with `spawn_pane`.';
+      : 'Use existing seats first. `spawn_pane` only requests a user-reviewed invitation.';
     sections.push(
       [
         '## Orchestrator Role',
         opts.orchestrator.plannerInstruction || DEFAULT_ORCHESTRATOR_INSTRUCTION,
         `- ${workerHint}`,
-        '- Use `spawn_pane` to delegate subtasks to dedicated worker panes and `read_pane_summary` to collect their output.'
+        'Invitations require human confirmation. Never assume a new pane exists or send it work until listed. Do not wait or poll.',
+        ...(opts.tools.some(t => t.name === 'list_available_models')
+          ? ['- When unsure about delegation, check `get_capabilities`. Before choosing a non-default worker model, use `list_available_models` and select an authorized model. The user confirms the final endpoint and model.']
+          : []),
+        opts.tools.some(t => t.name === 'create_task')
+          ? '- For tracked work, use only existing panes confirmed by `list_panes`. Use `create_task` once per assignment with acceptance criteria. Use returned IDs for dependencies. Parent IDs group tasks only. Task updates arrive at the next inference step. Use `list_tasks` for an overview or `get_task_result` for evidence by ID. Do not poll. A human must accept each result. Never duplicate the same task via relay.'
+          : '- Request invitations via `spawn_pane` and `read_pane_summary` to collect their output.'
       ].join('\n')
     );
   }
@@ -217,5 +241,6 @@ export function buildSystemPrompt(opts: {
     );
   }
 
+  if(opts.isolated) sections.push('This run is in an isolated Git worktree. Use only the current working directory for project files. Ignore older workspace paths in chat. Leave integration to the user.');
   return sections.join('\n\n');
 }

@@ -116,6 +116,7 @@ function stripAnsi(str: string): string {
 }
 
 export const RightDrawer: React.FC<{
+  conversationId?: string | null;
   isOpen?: boolean;
   activeTab: RightDrawerTab;
   onTabChange: (tab: RightDrawerTab) => void;
@@ -154,6 +155,7 @@ export const RightDrawer: React.FC<{
   onUndoSnapshot: (snapshotId?: string) => void;
   onReconnectMcp: () => void;
 }> = ({
+  conversationId,
   isOpen = true,
   activeTab,
   onTabChange,
@@ -192,7 +194,17 @@ export const RightDrawer: React.FC<{
   onUndoSnapshot,
   onReconnectMcp
 }) => {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
+  const [targets,setTargets] = useState<import('../types').WorktreeInfo[]>([]);
+  useEffect(()=>{
+    let active=true;
+    setTargets([]);
+    if(conversationId && isOpen && activeTab==='terminal')
+      void window.halfHarness.workspaceAction(conversationId,{type:'list'}).then(res=>{
+        if(active)setTargets(res.items);
+      }).catch(e=>onToast(String(e)));
+    return ()=>{active=false};
+  },[conversationId,isOpen,activeTab]);
   const [width, setWidth] = useState(410);
   const [isResizing, setIsResizing] = useState(false);
   const [reviewSubTab, setReviewSubTab] = useState<'session' | 'git'>('git');
@@ -790,6 +802,13 @@ export const RightDrawer: React.FC<{
               </span>
             </div>
             <div className="flex shrink-0 items-center gap-1">
+              {conversationId && targets.length>0 && <select className="max-w-32 text-xs bg-[var(--hh-well)]" value="" onChange={e=>{
+                const key=e.target.value;
+                if(key) void window.halfHarness.restartTerminal({id:conversationId,key}).catch(e=>onToast(String(e)));
+              }}>
+                <option value="" disabled>{{'zh-CN':'重启到…','zh-TW':'重新啟動至…','en-US':'Restart in…','ja-JP':'再起動先…'}[locale]}</option>
+                {targets.map(x=><option key={x.id} value={x.id}>{x.branch}</option>)}
+              </select>}
               <button
                 type="button"
                 title="中断当前命令 (Ctrl+C)"

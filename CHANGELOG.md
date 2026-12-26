@@ -2,7 +2,56 @@
 
 [README](./README.md) · [路线图 / Roadmap](./ROADMAP.md) · [Downloads / 下载](https://github.com/muyibuyiya/half-harness/releases)
 
-## Unreleased · 尚未发布
+## [1.2.0](https://github.com/muyibuyiya/half-harness/releases/tag/v1.2.0)
+
+- 修复临时席位压缩和调研请求可能发往未授权模型的问题。模型池授权仅保存在本机。修复保存失败后无法重试、历史建议混入后续对话和单席时临时标识消失的问题。
+- Temporary seats now check model authorization for compression and research. Model approvals stay local. Failed invitations can be retried after a save error, older suggestions exclude later messages, and the last temporary seat keeps its controls.
+
+- 协奏组合支持 JSON 分享。导入时生成只读副本，核对本地模型和提示词后再使用。附四语言截图及开发与审查示例。
+- Share ensemble presets as JSON. Imports open as unsaved copies with read-only seats. Includes a build and review example and localized previews.
+
+- 协奏建议可在当前对话中添加临时席位。新增协奏模型池、逐席发送预览和工作区选择。总控的 `spawn_pane` 改为请求用户确认，默认只留草稿。
+- Add temporary seats in place with an opt-in model pool, per-seat message previews and workspace selection. `spawn_pane` now requires confirmation. Tasks stay in drafts unless immediate sending is selected.
+
+- Added optional in-chat Ensemble suggestions, frequency controls, per-chat mute, and local matching for opted-in presets.
+  新增对话内协奏建议、推荐频率与会话静音设置，可在本地匹配用户授权的协奏组合。
+
+- Added global and project-level Ensemble presets, four editable templates, and checks for missing model and prompt references.
+  新增全局与项目级协奏组合、四套可编辑模板，支持保存、复制、复用和失效引用检查。
+
+- Added on-demand search for shared project notes and a review inbox for Agent suggestions. Existing notes keep their visibility.
+  项目笔记新增按需检索与建议审阅。用户可对照原文、编辑后确认或拒绝，已有笔记保留原共享设置。
+
+- Fixed the context gauge counting cumulative usage. Added task updates for API leads and per-attempt evidence via `get_task_result`.
+  修复底栏将累计用量误作上下文占用的问题。API 总控可在下一步推理时收到任务变化，分屏可按任务 ID 和执行次数查询交付记录。
+
+- Added read-only capability and context inspection for API panes, plus an enabled-model directory for the orchestrator. Queue actions now use icons with hover labels.
+  API 分屏可查询自身权限和上下文估算，总控可查询已启用模型。待发送操作改用带悬停提示的图标。
+
+- Recall queued prompts with attachments or send a selected prompt immediately. Added an Ensemble quick start and kept approvals and queues visible during broadcasts.
+  待发送消息可带附件撤回编辑，或选中一条立即发送。新增协奏入门，统一输入时仍可处理各分屏的队列与审批。
+
+- Moved multi-step API inference into a shared child process. Added adjustable concurrency limits, tray and quit prompts, and manual recovery for interrupted conversations and tasks. See [runtime and recovery](docs/tasks.md).
+  API 多轮推理移入共享子进程，新增并发设置、后台和退出提示，以及会话和任务的手动中断恢复。
+
+- Added searchable project activity and local notes. Turn a delivery into an editable handoff, select which notes accompany project rules, and inspect each pane’s default workspace.
+  新增项目动态与本地笔记。可搜索跨会话交付、整理交接草稿、自选随项目规则发送的笔记，并切换分屏查看上下文估算。
+
+- Shared panes and opt-in Git worktrees now coexist in one conversation. Tasks keep their workspace through verification. Review and apply changes without staging, with a guarded undo checkpoint. See [workspace guidance](docs/tasks.md).
+  分屏可在同一会话中使用共享主目录或独立 Git 工作树。任务与验收沿用所选工作区，人工审核后以未暂存方式应用，并支持受冲突检查保护的撤回。
+
+- Added manual, advisory and strict task verification with scoped Git diffs, npm checks and local reports. Changed workspace snapshots require fresh verification before acceptance.
+  任务支持手动、建议与严格验收，可检查 Git 差异、运行 npm 检查并查看本地报告。工作区变化后需重新验证才能放行。
+
+- Added a [per-conversation task panel](./docs/tasks.md) with priorities, assigned panes, dependencies, manual acceptance and persistent delivery history. Orchestrators can use `create_task` and `list_tasks`.
+  新增会话任务面板，支持按优先级分派、依赖调度、人工验收和交付记录。编排器可创建与查询任务。
+
+- Queued concurrent pane relays, scoped collaboration events by conversation and limited delegated tool permissions.
+  自动接力与人工转发按分屏排队，协作事件按会话分发，委派执行受上级与目标权限约束。
+- Added structured shell outcomes, routed verification commands to the originating project and enabled [plugin hooks](./docs/plugins.md) in the main agent loop.
+  命令记录保留退出码与超时状态，生命周期检查在任务所属项目执行，主执行循环开始调用已启用插件的钩子。
+- Marked interrupted automation runs as errors and preserved the active conversation when background jobs finish.
+  启动后将中断的自动化记录标为失败，后台任务结束时保留当前会话。
 
 - Reworked the four READMEs with localized light and dark screenshots, sample workflows and connection guides.
   四语言 README 增加深浅色界面截图、协作示例与模型接入说明。

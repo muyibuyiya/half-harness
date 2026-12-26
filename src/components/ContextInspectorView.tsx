@@ -1,3 +1,4 @@
+import { ProjectNotes } from './ProjectNotes';
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   BarChart3,
@@ -16,12 +17,30 @@ import {
 import type { ContextInspectionResult, LlmMessage, PaneDescriptor, PaneState } from '../types';
 
 export const ContextInspectorView: React.FC<{
+  projectId: string | null;
+  conversationId: string | null;
+  projectName: string;
+  rulesEnabled: boolean;
+  panes: PaneState[];
+  onInspectPane: (id: string) => void;
   pane: PaneState;
   descriptor: PaneDescriptor;
   onCompactNow: () => void;
   onTrimToolOutputs?: () => void;
   onJumpToMessageIndex?: (paneId: string, msgIndex: number) => void;
-}> = ({ pane, descriptor, onCompactNow, onTrimToolOutputs, onJumpToMessageIndex }) => {
+}> = ({
+  projectId,
+  projectName,
+  conversationId,
+  rulesEnabled,
+  panes,
+  onInspectPane,
+  pane,
+  descriptor,
+  onCompactNow,
+  onTrimToolOutputs,
+  onJumpToMessageIndex
+}) => {
   const [data, setData] = useState<ContextInspectionResult | null>(null);
   const [loading, setLoading] = useState(true);
   const [showPrompt, setShowPrompt] = useState(false);
@@ -29,11 +48,20 @@ export const ContextInspectorView: React.FC<{
   const [copiedPrompt, setCopiedPrompt] = useState(false);
   const [expandedToolGroup, setExpandedToolGroup] = useState<string | null>(null);
 
+  const request = React.useRef(0);
+  const [error, warn] = useState('');
   const inspect = async () => {
+    const current = ++request.current;
     setLoading(true);
+    warn('');
     try {
       const history: LlmMessage[] = pane.messages
-        .filter((m) => m.content.trim().length > 0 || (m.images && m.images.length > 0) || (m.toolCalls && m.toolCalls.length > 0))
+        .filter(
+          (m) =>
+            m.content.trim().length > 0 ||
+            (m.images && m.images.length > 0) ||
+            (m.toolCalls && m.toolCalls.length > 0)
+        )
         .map((m) => ({
           role: m.isCompactionSummary ? 'user' : m.role,
           content: m.content,
@@ -45,16 +73,33 @@ export const ContextInspectorView: React.FC<{
             args: tc.args
           }))
         }));
-      const res = await window.halfHarness.inspectContext(descriptor, history);
-      setData(res);
+      const res = await window.halfHarness.inspectContext(descriptor, history, {
+        projectId,
+        conversationId
+      });
+      if (request.current === current) setData(res);
+    } catch (e) {
+      if (request.current === current) {
+        setData(null);
+        warn(String(e));
+      }
     } finally {
-      setLoading(false);
+      if (request.current === current) setLoading(false);
     }
   };
 
   useEffect(() => {
+    setData(null);
     void inspect();
-  }, [pane.id, pane.messages.length, pane.model, pane.promptProfileId, pane.executionMode]);
+  }, [
+    pane.workspaceId,
+    rulesEnabled,
+    pane.id,
+    pane.messages.length,
+    pane.model,
+    pane.promptProfileId,
+    pane.executionMode
+  ]);
 
   const pct = data
     ? Math.min(100, Math.round((data.totalTokens / Math.max(1, data.contextWindow)) * 1000) / 10)
@@ -93,8 +138,7 @@ export const ContextInspectorView: React.FC<{
     return Math.max(1, ...data.turnGrowth.map((t) => t.cumulativeTokens));
   }, [data?.turnGrowth]);
 
-  const statusColor =
-    pct >= 88 ? 'var(--hh-red)' : pct >= 70 ? 'var(--hh-amber)' : 'var(--hh-accent)';
+  const statusColor = pct >= 88 ? 'var(--hh-red)' : pct >= 70 ? 'var(--hh-amber)' : 'var(--hh-accent)';
 
   return (
     <div className="mx-auto w-full max-w-5xl space-y-5 px-6 py-5">
@@ -105,11 +149,26 @@ export const ContextInspectorView: React.FC<{
             上下文洞察 · 白盒透视
           </h2>
           <p className="mt-0.5 text-[12px]" style={{ color: 'var(--hh-fg-muted)' }}>
-            按模块、工具 Schema、轮次增长与单条消耗，实时透视发往模型的真实上下文占用
+            按当前分屏的默认工作区估算提示词、工具与消息用量。任务覆盖目录和外部 CLI
+            的实际上下文可能不同。
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          {panes.length > 1 && (
+            <select
+              className="rounded-lg bg-[var(--hh-well)] px-2 py-1 text-xs"
+              value={pane.id}
+              onChange={(e) => onInspectPane(e.target.value)}
+              aria-label="Pane"
+            >
+              {panes.map((p) => (
+                <option key={p.id} value={p.id}>
+                  @{p.handle} · {p.model}
+                </option>
+              ))}
+            </select>
+          )}
           <button type="button" onClick={() => void inspect()} className="hh-btn-icon" title="重新计算">
             <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
           </button>
@@ -140,6 +199,17 @@ export const ContextInspectorView: React.FC<{
         </div>
       </div>
 
+      <ProjectNotes
+        project={projectId ?? ''}
+        name={projectName}
+        enabled={rulesEnabled}
+        onChange={() => void inspect()}
+      />
+      {error && (
+        <p role="alert" className="text-red-500 text-xs">
+          {error}
+        </p>
+      )}
       {data && (
         <>
           {/* 1. Stacked Composition Bar Card */}
@@ -156,7 +226,10 @@ export const ContextInspectorView: React.FC<{
                 <Layers className="h-4 w-4" style={{ color: statusColor }} />
                 当前模型：<span className="hh-code-font">{data.model}</span>
               </span>
-              <span className="tabular-nums hh-code-font text-[12px] font-medium" style={{ color: statusColor }}>
+              <span
+                className="tabular-nums hh-code-font text-[12px] font-medium"
+                style={{ color: statusColor }}
+              >
                 ~{data.totalTokens.toLocaleString()} / {data.contextWindow.toLocaleString()} tok ({pct}%)
               </span>
             </div>
@@ -188,11 +261,20 @@ export const ContextInspectorView: React.FC<{
                     className="rounded-xl p-2.5"
                     style={{ backgroundColor: 'var(--hh-well)', border: '1px solid var(--hh-border)' }}
                   >
-                    <div className="flex items-center gap-1.5 text-[11.5px] font-medium" style={{ color: 'var(--hh-fg)' }}>
-                      <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ backgroundColor: sec.color }} />
+                    <div
+                      className="flex items-center gap-1.5 text-[11.5px] font-medium"
+                      style={{ color: 'var(--hh-fg)' }}
+                    >
+                      <span
+                        className="h-2.5 w-2.5 shrink-0 rounded-full"
+                        style={{ backgroundColor: sec.color }}
+                      />
                       <span className="truncate">{sec.label}</span>
                     </div>
-                    <div className="tabular-nums hh-code-font mt-1 text-[12px]" style={{ color: 'var(--hh-fg-muted)' }}>
+                    <div
+                      className="tabular-nums hh-code-font mt-1 text-[12px]"
+                      style={{ color: 'var(--hh-fg-muted)' }}
+                    >
                       ~{sec.tokens.toLocaleString()} tok · {share}%
                     </div>
                   </div>
@@ -209,12 +291,18 @@ export const ContextInspectorView: React.FC<{
                 className="space-y-2.5 rounded-2xl p-4"
                 style={{ backgroundColor: 'var(--hh-card)', border: '1px solid var(--hh-border)' }}
               >
-                <div className="flex items-center justify-between text-[12.5px] font-semibold" style={{ color: 'var(--hh-fg)' }}>
+                <div
+                  className="flex items-center justify-between text-[12.5px] font-semibold"
+                  style={{ color: 'var(--hh-fg)' }}
+                >
                   <span className="flex items-center gap-1.5">
                     <Wrench className="h-3.5 w-3.5" style={{ color: '#f59e0b' }} />
                     工具 Schema 占用明细
                   </span>
-                  <span className="hh-code-font text-[11px] font-normal" style={{ color: 'var(--hh-fg-subtle)' }}>
+                  <span
+                    className="hh-code-font text-[11px] font-normal"
+                    style={{ color: 'var(--hh-fg-subtle)' }}
+                  >
                     {data.toolGroups.reduce((s, g) => s + g.count, 0)} 个工具
                   </span>
                 </div>
@@ -226,25 +314,37 @@ export const ContextInspectorView: React.FC<{
                       <div
                         key={g.group}
                         className="overflow-hidden rounded-xl"
-                        style={{ backgroundColor: 'var(--hh-well)', border: '1px solid var(--hh-border)' }}
+                        style={{
+                          backgroundColor: 'var(--hh-well)',
+                          border: '1px solid var(--hh-border)'
+                        }}
                       >
                         <button
                           type="button"
                           onClick={() => setExpandedToolGroup(open ? null : g.group)}
                           className="flex w-full items-center justify-between px-3 py-2 text-left text-[12px]"
                         >
-                          <span className="flex items-center gap-1.5 font-medium" style={{ color: 'var(--hh-fg)' }}>
+                          <span
+                            className="flex items-center gap-1.5 font-medium"
+                            style={{ color: 'var(--hh-fg)' }}
+                          >
                             {open ? (
                               <ChevronDown className="h-3.5 w-3.5 opacity-60" />
                             ) : (
                               <ChevronRight className="h-3.5 w-3.5 opacity-60" />
                             )}
                             {g.label}
-                            <span className="text-[11px] font-normal" style={{ color: 'var(--hh-fg-subtle)' }}>
+                            <span
+                              className="text-[11px] font-normal"
+                              style={{ color: 'var(--hh-fg-subtle)' }}
+                            >
                               ({g.count})
                             </span>
                           </span>
-                          <span className="hh-code-font tabular-nums text-[11.5px]" style={{ color: 'var(--hh-fg-muted)' }}>
+                          <span
+                            className="hh-code-font tabular-nums text-[11.5px]"
+                            style={{ color: 'var(--hh-fg-muted)' }}
+                          >
                             ~{g.tokens.toLocaleString()} tok
                           </span>
                         </button>
@@ -255,10 +355,16 @@ export const ContextInspectorView: React.FC<{
                           >
                             {g.topTools.map((tl) => (
                               <div key={tl.name} className="flex items-center justify-between">
-                                <span className="hh-code-font truncate" style={{ color: 'var(--hh-fg-secondary)' }}>
+                                <span
+                                  className="hh-code-font truncate"
+                                  style={{ color: 'var(--hh-fg-secondary)' }}
+                                >
                                   {tl.name}
                                 </span>
-                                <span className="hh-code-font tabular-nums shrink-0" style={{ color: 'var(--hh-fg-subtle)' }}>
+                                <span
+                                  className="hh-code-font tabular-nums shrink-0"
+                                  style={{ color: 'var(--hh-fg-subtle)' }}
+                                >
                                   ~{tl.tokens} tok
                                 </span>
                               </div>
@@ -277,12 +383,18 @@ export const ContextInspectorView: React.FC<{
               className="space-y-2.5 rounded-2xl p-4"
               style={{ backgroundColor: 'var(--hh-card)', border: '1px solid var(--hh-border)' }}
             >
-              <div className="flex items-center justify-between text-[12.5px] font-semibold" style={{ color: 'var(--hh-fg)' }}>
+              <div
+                className="flex items-center justify-between text-[12.5px] font-semibold"
+                style={{ color: 'var(--hh-fg)' }}
+              >
                 <span className="flex items-center gap-1.5">
                   <BarChart3 className="h-3.5 w-3.5" style={{ color: '#10b981' }} />
                   按轮次上下文增长曲线
                 </span>
-                <span className="hh-code-font text-[11px] font-normal" style={{ color: 'var(--hh-fg-subtle)' }}>
+                <span
+                  className="hh-code-font text-[11px] font-normal"
+                  style={{ color: 'var(--hh-fg-subtle)' }}
+                >
                   窗口上限 {Math.round(data.contextWindow / 1000)}K
                 </span>
               </div>
@@ -295,24 +407,37 @@ export const ContextInspectorView: React.FC<{
                 <div className="max-h-52 space-y-2 overflow-y-auto pr-1">
                   {data.turnGrowth.map((pt) => {
                     const barPct = Math.min(100, Math.max(4, (pt.cumulativeTokens / maxTurnCum) * 100));
-                    const windowPct = Math.round((pt.cumulativeTokens / Math.max(1, data.contextWindow)) * 100);
+                    const windowPct = Math.round(
+                      (pt.cumulativeTokens / Math.max(1, data.contextWindow)) * 100
+                    );
                     return (
                       <div key={pt.turn} className="space-y-0.5 text-[11.5px]">
                         <div className="flex items-center justify-between">
                           <span className="font-medium" style={{ color: 'var(--hh-fg-secondary)' }}>
                             {pt.label}
                           </span>
-                          <span className="hh-code-font tabular-nums text-[11px]" style={{ color: 'var(--hh-fg-muted)' }}>
-                            +{pt.addedTokens.toLocaleString()} → {pt.cumulativeTokens.toLocaleString()} tok ({windowPct}%)
+                          <span
+                            className="hh-code-font tabular-nums text-[11px]"
+                            style={{ color: 'var(--hh-fg-muted)' }}
+                          >
+                            +{pt.addedTokens.toLocaleString()} → {pt.cumulativeTokens.toLocaleString()}{' '}
+                            tok ({windowPct}%)
                           </span>
                         </div>
-                        <div className="h-2 w-full overflow-hidden rounded-full" style={{ backgroundColor: 'var(--hh-well)' }}>
+                        <div
+                          className="h-2 w-full overflow-hidden rounded-full"
+                          style={{ backgroundColor: 'var(--hh-well)' }}
+                        >
                           <div
                             className="h-full rounded-full"
                             style={{
                               width: `${barPct}%`,
                               backgroundColor:
-                                windowPct >= 85 ? 'var(--hh-red)' : windowPct >= 65 ? 'var(--hh-amber)' : '#10b981'
+                                windowPct >= 85
+                                  ? 'var(--hh-red)'
+                                  : windowPct >= 65
+                                  ? 'var(--hh-amber)'
+                                  : '#10b981'
                             }}
                           />
                         </div>
@@ -330,7 +455,10 @@ export const ContextInspectorView: React.FC<{
               className="space-y-2.5 rounded-2xl p-4"
               style={{ backgroundColor: 'var(--hh-card)', border: '1px solid var(--hh-border)' }}
             >
-              <div className="flex items-center justify-between text-[12.5px] font-semibold" style={{ color: 'var(--hh-fg)' }}>
+              <div
+                className="flex items-center justify-between text-[12.5px] font-semibold"
+                style={{ color: 'var(--hh-fg)' }}
+              >
                 <span className="flex items-center gap-1.5">
                   <Flame className="h-3.5 w-3.5" style={{ color: '#ef4444' }} />
                   上下文占用排行榜（Top {topConsumers.length} 消耗大户）
@@ -345,30 +473,34 @@ export const ContextInspectorView: React.FC<{
                   const share =
                     data.totalTokens > 0 ? Math.round((item.tokens / data.totalTokens) * 1000) / 10 : 0;
                   return (
-                    <div
-                      key={item.index}
-                      className="flex items-center gap-2.5 py-2 text-[12px]"
-                    >
+                    <div key={item.index} className="flex items-center gap-2.5 py-2 text-[12px]">
                       <span
                         className="shrink-0 rounded px-1.5 py-0.5 text-[10.5px] font-medium"
                         style={{
                           backgroundColor:
-                            item.role === 'user'
-                              ? 'rgba(91,141,239,0.14)'
-                              : 'rgba(124,58,237,0.14)',
+                            item.role === 'user' ? 'rgba(91,141,239,0.14)' : 'rgba(124,58,237,0.14)',
                           color: item.role === 'user' ? '#3b82f6' : '#7c3aed'
                         }}
                       >
                         #{item.index + 1} {item.role === 'user' ? '用户' : '助手'}
                       </span>
-                      <span className="min-w-0 flex-1 truncate" style={{ color: 'var(--hh-fg-secondary)' }}>
+                      <span
+                        className="min-w-0 flex-1 truncate"
+                        style={{ color: 'var(--hh-fg-secondary)' }}
+                      >
                         {item.preview || '(无文本)'}
                         {item.imageCount > 0 ? ` [${item.imageCount} 图]` : ''}
                       </span>
-                      <span className="hh-code-font tabular-nums shrink-0 text-[11.5px] font-medium" style={{ color: 'var(--hh-fg)' }}>
+                      <span
+                        className="hh-code-font tabular-nums shrink-0 text-[11.5px] font-medium"
+                        style={{ color: 'var(--hh-fg)' }}
+                      >
                         ~{item.tokens.toLocaleString()} tok
                       </span>
-                      <span className="hh-code-font tabular-nums w-12 shrink-0 text-right text-[11px]" style={{ color: 'var(--hh-fg-subtle)' }}>
+                      <span
+                        className="hh-code-font tabular-nums w-12 shrink-0 text-right text-[11px]"
+                        style={{ color: 'var(--hh-fg-subtle)' }}
+                      >
                         {share}%
                       </span>
                       {onJumpToMessageIndex && (
@@ -400,8 +532,15 @@ export const ContextInspectorView: React.FC<{
                 className="flex items-center gap-2 text-left text-[12.5px] font-medium"
                 style={{ color: 'var(--hh-fg)' }}
               >
-                {showPrompt ? <ChevronDown className="h-4 w-4 opacity-60" /> : <ChevronRight className="h-4 w-4 opacity-60" />}
-                <span>完整组装后的 System Prompt 预览（{data.assembledSystemPrompt.length.toLocaleString()} 字符）</span>
+                {showPrompt ? (
+                  <ChevronDown className="h-4 w-4 opacity-60" />
+                ) : (
+                  <ChevronRight className="h-4 w-4 opacity-60" />
+                )}
+                <span>
+                  完整组装后的 System Prompt 预览（{data.assembledSystemPrompt.length.toLocaleString()}{' '}
+                  字符）
+                </span>
               </button>
 
               <div className="flex items-center gap-2">

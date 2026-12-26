@@ -1,7 +1,10 @@
 export * from '../shared/types';
 
 import type {
-  AgentEvent,
+  AgentEvent, NotesAction, ProjectOverview,
+  AgentTask,
+  TaskAction,
+  VerifyRequest, WorkspaceAction, WorkspaceResult,
   ApiProtocol,
   ApprovalDecision,
   ApprovalRequest,
@@ -41,12 +44,21 @@ import type {
   WorkspaceStoreData
 } from '../shared/types';
 
+export interface QueuedPrompt {
+  id:string;
+  text:string;
+  images?:ImageAttachment[];
+  draft?:{text:string;attachedFiles:import('../shared/types').TextFileAttachment[]};
+}
+export type QueueAction = 'recall'|'send'|'remove';
 export interface PaneState extends SavedPaneRecord {
+  activeRunId?:string;
+  dispatching?:string;
   running: boolean;
   focus: string | null;
   pendingApproval: ApprovalRequest | null;
   hasPausedInbox: boolean;
-  queuedPrompts: { text: string; images?: ImageAttachment[] }[];
+  queuedPrompts: QueuedPrompt[];
   plan?: { title?: string; steps: PlanStepItem[] } | null;
 }
 
@@ -135,7 +147,7 @@ export interface HalfHarnessApi {
   getMcpStatus: () => Promise<McpStatusItem[]>;
   reconnectMcp: () => Promise<McpStatusItem[]>;
   importLocalMcp: () => Promise<McpImportResult>;
-  syncPane: (descriptor: PaneDescriptor, conversationId?: string | null) => Promise<{ ok: boolean }>;
+  syncPane: (descriptor: PaneDescriptor, conversationId?: string | null, initialHistory?: LlmMessage[]) => Promise<{ ok: boolean }>;
   removePane: (paneId: string) => Promise<{ ok: boolean }>;
   runPane: (
     paneId: string,
@@ -143,7 +155,8 @@ export interface HalfHarnessApi {
     history: LlmMessage[],
     relayDepth?: number,
     userMessageId?: string,
-    conversationId?: string | null
+    conversationId?: string | null,
+    interruptRunId?:string
   ) => Promise<{ ok: boolean }>;
   abortPane: (paneId: string) => Promise<{ ok: boolean }>;
   clearPane: (paneId: string) => Promise<{ ok: boolean }>;
@@ -160,9 +173,14 @@ export interface HalfHarnessApi {
     body: string;
     conversationId?: string | null;
   }) => Promise<{ ok: boolean }>;
+  joinTeam: import('../shared/team').JoinAPI;
+  exportPreset: import('../shared/presetFile').ExportPreset;
+  ensemblePresets: import('../shared/ensemblePresets').PresetAPI;
+  projectNotes: (project:string, action:NotesAction)=>Promise<ProjectOverview>;
   inspectContext: (
     descriptor: PaneDescriptor,
-    history: LlmMessage[]
+    history: LlmMessage[],
+    scope?: {projectId:string|null;conversationId:string|null}
   ) => Promise<ContextInspectionResult>;
   exportMarkdown: (opts: {
     defaultName: string;
@@ -173,7 +191,7 @@ export interface HalfHarnessApi {
   writeTerminalRaw: (data: string) => Promise<{ ok: boolean }>;
   resizeTerminal: (cols: number, rows: number) => Promise<{ ok: boolean }>;
   interruptTerminal: () => Promise<{ running: boolean; cwd: string; mode?: 'pty' | 'pipe' }>;
-  restartTerminal: () => Promise<{ running: boolean; cwd: string; mode?: 'pty' | 'pipe' }>;
+  restartTerminal: (target?:{id:string;key:string}) => Promise<{ running: boolean; cwd: string; mode?: 'pty' | 'pipe' }>;
   getTerminalStatus: () => Promise<{ running: boolean; cwd: string; mode?: 'pty' | 'pipe' }>;
   listBackgroundProcesses: () => Promise<BackgroundProcessInfo[]>;
   readBackgroundProcessOutput: (id: string, tailChars?: number) => Promise<{
@@ -277,6 +295,11 @@ export interface HalfHarnessApi {
     content: string;
     autoRun: boolean;
   }) => Promise<{ ok: boolean }>;
+  listTasks: (id: string) => Promise<AgentTask[]>;
+  interruptions:(id:string,remove?:string)=>Promise<import('../shared/types').InterruptedRun[]>;
+  workspaceAction: (id: string, action: WorkspaceAction) => Promise<WorkspaceResult>;
+  verifyTask: (id: string, request: VerifyRequest) => Promise<void>;
+  taskAction: (id: string, action: TaskAction) => Promise<string>;
   getSharedBoard: (conversationId?: string | null) => Promise<string>;
   setSharedBoard: (content: string, conversationId: string | null) => Promise<{ ok: boolean }>;
   listSnapshots: () => Promise<FileSnapshotItem[]>;

@@ -16,6 +16,7 @@ export async function runProviderTurn(opts: {
   model: string;
   reasoningEffort: ReasoningEffort;
   systemPrompt: string;
+  projectNotes?: string;
   messages: LlmMessage[];
   tools: ToolDefinition[];
   workspaceDir?: string;

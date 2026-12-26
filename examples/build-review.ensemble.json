@@ -1,0 +1,29 @@
+{
+  "format": "half-harness/ensemble",
+  "version": 1,
+  "name": "Build + Review",
+  "description": "Implement an offline reading list and verify deduplication after reconnecting.",
+  "unified": false,
+  "seats": [
+    {
+      "handle": "build",
+      "title": "Build",
+      "model": "gpt-5-codex",
+      "role": "standard",
+      "promptProfileId": "engineering",
+      "reasoningEffort": "off",
+      "executionMode": "execute",
+      "isolation": 0
+    },
+    {
+      "handle": "review",
+      "title": "Review",
+      "model": "deepseek-chat",
+      "role": "standard",
+      "promptProfileId": "code-review",
+      "reasoningEffort": "off",
+      "executionMode": "execute",
+      "isolation": 0
+    }
+  ]
+}

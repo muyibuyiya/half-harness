@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
+import { leastAuthority } from './policy';
 import { AgentRunner } from './agent';
 import type { ModelCatalog } from './catalog';
 import type { McpManager } from './mcp';
@@ -126,6 +127,10 @@ function restoreSchedule(task: AutomationTask, now: number): AutomationTask {
 export class AutomationManager {
   private tasks: AutomationTask[] = [];
   private timer: NodeJS.Timeout | null = null;
+  private runners=new Set<AgentRunner>();
+  get busy(){return this.runningIds.size>0}
+  shutdown(){this.stop();for(const runner of this.runners)runner.abort()}
+
   private runningIds = new Set<string>();
 
   constructor(
@@ -148,7 +153,17 @@ export class AutomationManager {
       const parsed = JSON.parse(readFileSync(this.filePath, 'utf8'));
       if (Array.isArray(parsed)) {
         const now = Date.now();
-        this.tasks = parsed.map((t: AutomationTask) => restoreSchedule(t, now));
+        this.tasks = parsed.map((t: AutomationTask) => {
+          const history = Array.isArray(t.runHistory) ? t.runHistory : [];
+          const interrupted = history.some(run => run.status === 'running');
+          const runHistory = history.map(run => run.status === 'running'
+            ? { ...run, status: 'error' as const, finishedAt: now, error: '上次运行中断，未自动重试。请核对已完成的操作。' }
+            : run);
+          // Never replay an interrupted occurrence. Retain future scheduled runs.
+          const nextRunAt = interrupted && (!t.nextRunAt || t.nextRunAt <= now)
+            ? computeNextRunAt(t, now) : t.nextRunAt;
+          return restoreSchedule({ ...t, runHistory, nextRunAt }, now);
+        });
       }
     } catch {
       this.tasks = [];
@@ -205,7 +220,11 @@ export class AutomationManager {
 
     const idx = this.tasks.findIndex((t) => t.id === normalized.id);
     if (idx === -1) this.tasks = [normalized, ...this.tasks];
-    else this.tasks[idx] = normalized;
+    else {
+      // The executing run owns its log even if the UI sends a stale task copy.
+      normalized.runHistory = this.tasks[idx].runHistory;
+      this.tasks[idx] = normalized;
+    }
     this.persist();
     return this.list();
   }
@@ -240,6 +259,12 @@ export class AutomationManager {
       ? storeData.projects.find((p) => p.id === task.projectId)
       : storeData.projects.find((p) => p.id === storeData.activeProjectId);
 
+    if (task.projectId && (!proj?.path || !existsSync(proj.path))) {
+      return { ok: false, error: '自动化任务绑定的项目已不存在，请重新选择项目。' };
+    }
+    const override = proj?.approvalModeOverride;
+    const mode = override && override !== 'inherit'
+      ? leastAuthority(task.approvalMode, override) : task.approvalMode;
     const ep =
       cfg.endpoints.find((e) => e.id === task.endpointId && e.enabled) ??
       cfg.endpoints.find((e) => e.id === cfg.defaultEndpointId && e.enabled) ??
@@ -262,7 +287,15 @@ export class AutomationManager {
     task.runHistory = [runLog, ...task.runHistory].slice(0, 20);
     task.lastRunAt = runLog.startedAt;
     task.nextRunAt = computeNextRunAt(task, runLog.startedAt);
-    this.persist();
+    try {
+      this.persist();
+    } catch (error) {
+      this.runningIds.delete(id);
+      runLog.status = 'error';
+      runLog.finishedAt = Date.now();
+      runLog.error = String(error);
+      return { ok: false, error: runLog.error };
+    }
 
     const now = new Date();
     const stamp = `${String(now.getMonth() + 1).padStart(2, '0')}/${String(now.getDate()).padStart(2, '0')} ${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
@@ -300,7 +333,6 @@ export class AutomationManager {
         getSharedBoard: () => '',
         updateSharedBoard: () => 'Shared board unavailable in headless automation.',
         sendToPane: async () => 'Peer panes unavailable in headless automation.',
-        spawnPane: async () => 'Spawning panes unavailable in headless automation.',
         readPaneSummary: () => 'Unavailable in headless automation.'
       },
       (ev) => {
@@ -316,13 +348,14 @@ export class AutomationManager {
           asstMsg.usage = ev.usage;
           asstMsg.reasoningDurationMs = ev.reasoningDurationMs;
           asstMsg.changedFiles = ev.changedFiles;
-          asstMsg.error = ev.error;
+          asstMsg.error = ev.error ?? (ev.aborted?'自动化执行中断':undefined);
         }
       },
       this.getCatalog,
       this.onUsageRecord
     );
 
+    this.runners.add(runner);
     try {
       await runner.run(
         {
@@ -332,7 +365,14 @@ export class AutomationManager {
           protocol: ep.protocol,
           model,
           reasoningEffort: cfg.defaultReasoningEffort,
-          approvalMode: task.approvalMode === 'ask' ? 'read-only' : task.approvalMode,
+          approvalMode: mode === 'ask' ? 'read-only' : mode,
+          unattended: true,
+          checkStart:()=>{
+            if(!proj)return;
+            const current=this.getStore().getData().projects.find(p=>p.id===proj.id)
+            if(!current || current.path!==proj.path || current.approvalModeOverride!==override ||
+              (task.projectId && !existsSync(current.path)))throw Error('排队期间自动化项目或权限发生变化');
+          },
           executionMode: 'execute',
           promptProfileId: cfg.activePromptProfileId || 'engineering',
           role: 'standard',
@@ -368,12 +408,12 @@ export class AutomationManager {
           }
         ]
       };
-      const updatedStore = store.saveConversation(conv);
+      const updatedStore = store.saveConversation(conv, { keepActive: true });
 
       runLog.finishedAt = Date.now();
       runLog.status = asstMsg.error ? 'error' : 'done';
       runLog.conversationId = convId;
-      runLog.summary = (asstMsg.content || asstMsg.error || '').replace(/\s+/g, ' ').slice(0, 140);
+      runLog.summary = (asstMsg.error || asstMsg.content || '').replace(/\s+/g, ' ').slice(0, 140);
       runLog.error = asstMsg.error;
       this.persist();
 
@@ -384,7 +424,7 @@ export class AutomationManager {
         store: updatedStore
       });
       this.notifyDesktop(
-        `Half Harness · 自动化「${task.name}」已完成`,
+        `Half Harness · 自动化「${task.name}」${asstMsg.error ? '执行失败' : '已完成'}`,
         runLog.summary || '点击查看执行结果会话'
       );
 
@@ -394,9 +434,14 @@ export class AutomationManager {
       runLog.finishedAt = Date.now();
       runLog.status = 'error';
       runLog.error = msg;
-      this.persist();
+      try {
+        this.persist();
+      } catch (saveError) {
+        return { ok: false, error: msg + ' / ' + String(saveError) };
+      }
       return { ok: false, error: msg };
     } finally {
+      this.runners.delete(runner);
       this.runningIds.delete(id);
     }
   }

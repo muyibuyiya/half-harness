@@ -1,0 +1,84 @@
+import { runProviderTurn } from './core/providers';
+import { MAX_STEPS, type Payload, type Request, type Reply } from './core/runtimeProtocol';
+import type { LlmMessage } from './core/types';
+
+// Only model inference runs here. Tool calls are proposals until the host
+// evaluates its current policy and returns one result per call.
+type Loop = { controller: AbortController; step: number; resume?: (results: LlmMessage[], systemPrompt?: string) => void };
+const loops = new Map<string, Loop>();
+process.on('disconnect', () => process.exit(0));
+process.on('message', (req: Request) => {
+  const active = loops.get(req.runId);
+  if (req.kind === 'cancel') {
+    active?.controller.abort();
+    active?.resume?.([]);
+    return;
+  }
+  if (req.kind === 'results') {
+    if (active?.resume && active.step + 1 === req.step) active.resume(req.messages, req.systemPrompt);
+    return;
+  }
+  if (active || req.step !== 0) return;
+  void run(req);
+});
+async function run(req: Extract<Request, { kind: 'start' }>) {
+  const { runtimeId, runId, input } = req;
+  const loop: Loop = { controller: new AbortController(), step: 0 };
+  loops.set(runId, loop);
+  const { signal } = loop.controller;
+  let sequence = 0;
+  function send(payload: Payload) {
+    if (!signal.aborted && process.connected)
+      process.send?.({
+        ...payload,
+        runtimeId,
+        runId,
+        step: loop.step,
+        sequence: ++sequence
+      } satisfies Reply);
+  }
+  try {
+    if (input.endpoint.protocol === 'local-cli') throw Error('Native CLI requires the host');
+    for (; loop.step < MAX_STEPS && !signal.aborted; loop.step++) {
+      const turn = await runProviderTurn({
+        ...input,
+        signal,
+        onTextDelta: (delta) => send({ kind: 'text', delta }),
+        onReasoningDelta: (delta) => send({ kind: 'reasoning', delta }),
+        onRetry: (notice) => send({ kind: 'retry', notice })
+      });
+      if (signal.aborted) return;
+      if (!turn.toolCalls.length || loop.step === MAX_STEPS - 1) {
+        send({ kind: 'turn', turn });
+        return;
+      }
+      input.messages.push({
+        role: 'assistant',
+        content: turn.text,
+        reasoningContent: turn.reasoningContent,
+        toolCalls: turn.toolCalls
+      });
+      const results = await new Promise<LlmMessage[]>((resolve) => {
+        loop.resume = (value, prompt) => {
+          if (prompt !== undefined) input.systemPrompt = prompt;
+          loop.resume = undefined;
+          resolve(value);
+        };
+        send({ kind: 'turn', turn });
+      });
+      if (signal.aborted) return;
+      if (
+        results.length !== turn.toolCalls.length ||
+        results.some((m, i) => m.role !== 'tool' || m.toolCallId !== turn.toolCalls[i].id)
+      ) {
+        loop.step++;
+        throw Error('Tool result mismatch');
+      }
+      input.messages.push(...results);
+    }
+  } catch (e) {
+    send({ kind: 'failure', error: e instanceof Error ? e.message : String(e) });
+  } finally {
+    loops.delete(runId);
+  }
+}

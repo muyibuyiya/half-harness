@@ -19,7 +19,6 @@ import {
   FolderX,
   Gauge,
   Layers,
-  ListPlus,
   Monitor,
   Paperclip,
   Plug,
@@ -45,7 +44,6 @@ import type {
   ExecutionMode,
   HarnessConfig,
   ImageAttachment,
-  LlmMessage,
   PaneState,
   ProjectRecord,
   ReasoningEffort,
@@ -96,12 +94,16 @@ export const EMPTY_COMPOSER_DRAFT: ComposerDraft = {
   attachedFiles: []
 };
 
+import {allowedModel} from '../../shared/team';
+import { paneHistory } from '../utils/promptQueue';
+
 export const FloatingComposer: React.FC<{
   pane: PaneState;
   peers: PaneState[];
   config: HarnessConfig;
   projects?: ProjectRecord[];
   boundProjectId?: string | null;
+  conversationId: string | null;
   draft: ComposerDraft;
   workspaceFiles: string[];
   customCommands: CustomCommandEntry[];
@@ -116,8 +118,7 @@ export const FloatingComposer: React.FC<{
   onIgnoreDenyRule?: (rule: string, requestId: string) => void;
   onUpdatePane: (patch: Partial<PaneState>) => void;
   onSend: (text: string, images?: ImageAttachment[]) => void;
-  onQueuePrompt: (text: string, images?: ImageAttachment[]) => void;
-  onClearQueueItem: (idx: number) => void;
+  onQueuePrompt: (text:string,images?:ImageAttachment[],draft?:import('../types').QueuedPrompt['draft'],immediate?:boolean)=>void;
   onAbort: () => void;
   onDecideApproval: (requestId: string, decision: ApprovalDecision) => void;
   onOpenApiSettings: () => void;
@@ -130,6 +131,7 @@ export const FloatingComposer: React.FC<{
   config,
   projects = [],
   boundProjectId = null,
+  conversationId,
   draft,
   workspaceFiles,
   customCommands,
@@ -145,7 +147,6 @@ export const FloatingComposer: React.FC<{
   onUpdatePane,
   onSend,
   onQueuePrompt,
-  onClearQueueItem,
   onAbort,
   onDecideApproval,
   onOpenApiSettings,
@@ -199,36 +200,45 @@ export const FloatingComposer: React.FC<{
     return () => window.removeEventListener('mousedown', onDown);
   }, [openMetricPopover]);
 
+  const inspecting = openMetricPopover === 'context';
   useEffect(() => {
-    if (openMetricPopover !== 'context') return;
-    const history: LlmMessage[] = pane.messages
-      .filter((m) => m.content.trim().length > 0 || (m.images && m.images.length > 0))
-      .map((m) => ({
-        role: m.isCompactionSummary ? 'user' : m.role,
-        content: m.content,
-        images: m.images
-      }));
-    void window.halfHarness
-      .inspectContext(
-        {
-          id: pane.id,
-          handle: pane.handle,
-          title: pane.title,
-          endpointId: pane.endpointId,
-          protocol: pane.protocol,
-          model: pane.model,
-          reasoningEffort: pane.reasoningEffort,
-          approvalMode: pane.approvalMode,
-          executionMode: pane.executionMode ?? 'execute',
-          promptProfileId: pane.promptProfileId,
-          role: pane.role,
-          running: pane.running
-        },
-        history
-      )
-      .then(setContextSnap)
-      .catch(() => undefined);
-  }, [openMetricPopover, pane.messages.length, pane.model, pane.promptProfileId]);
+    setContextSnap(null);
+  }, [conversationId, boundProjectId, pane.id, pane.workspaceId, pane.model, pane.endpointId]);
+
+  useEffect(() => {
+    if (compact || config.layoutDensity !== 'engineering') return;
+    let cancelled = false;
+    const timer = window.setTimeout(async () => {
+      try {
+        const snapshot = await window.halfHarness.inspectContext(
+          {
+            id: pane.id, handle: pane.handle, title: pane.title, workspaceId: pane.workspaceId,
+            endpointId: pane.endpointId, protocol: pane.protocol, model: pane.model,
+            reasoningEffort: pane.reasoningEffort, approvalMode: pane.approvalMode,
+            executionMode: pane.executionMode ?? 'execute', promptProfileId: pane.promptProfileId,
+            role: pane.role, running: pane.running
+          },
+          paneHistory(pane),
+          { projectId: boundProjectId, conversationId }
+        );
+        if (!cancelled) setContextSnap(snapshot ?? null);
+      } catch {
+        if (!cancelled) setContextSnap(null);
+      }
+    }, pane.running ? 500 : inspecting ? 0 : 180);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [conversationId, boundProjectId, pane.id, pane.handle, pane.workspaceId, pane.messages, pane.running,
+    pane.endpointId, pane.protocol, pane.model, pane.reasoningEffort, pane.approvalMode, pane.executionMode,
+    pane.promptProfileId, pane.role, sharedBoard, projectMemory, config, compact, inspecting]);
+
+  const ctxWin = contextSnap?.contextWindow;
+  const totalEst = contextSnap?.totalTokens;
+  const usedPct = ctxWin && totalEst != null
+    ? Math.min(100, Math.round((totalEst / ctxWin) * 1000) / 10)
+    : null;
 
   useEffect(() => {
     if (!contextMenuOpen) return;
@@ -334,7 +344,7 @@ export const FloatingComposer: React.FC<{
     for (const ep of config.endpoints) {
       if (!ep.enabled) continue;
       for (const m of ep.models) {
-        if (!m.enabled) continue;
+        if (!m.enabled || (pane.temporary && !allowedModel(config,ep.id,m.id))) continue;
         opts.push({
           value: `${ep.id}::${m.id}`,
           label: m.id,
@@ -344,7 +354,7 @@ export const FloatingComposer: React.FC<{
       }
     }
     return opts;
-  }, [config.endpoints]);
+  }, [config.endpoints,config.ensemble.workerPool,pane.temporary]);
 
   const currentEndpoint = useMemo(
     () => config.endpoints.find((e) => e.id === pane.endpointId),
@@ -363,19 +373,14 @@ export const FloatingComposer: React.FC<{
     return inferReasoningProfile(pane.model, currentEndpoint?.protocol ?? pane.protocol);
   }, [activeModelMeta, currentEndpoint, pane.model, pane.protocol]);
 
-  const activeContextWindow =
-    activeModelMeta?.contextWindow && activeModelMeta.contextWindow > 0
-      ? activeModelMeta.contextWindow
-      : 200_000;
-
   const approvalOptions: PopoverOption[] = useMemo(
     () => [
       { value: 'ask', label: t('comp.ask'), description: t('comp.askDesc') },
       { value: 'auto', label: t('comp.auto'), description: t('comp.autoDesc') },
       { value: 'unrestricted', label: t('comp.unrestricted'), description: t('comp.unrestrictedDesc') },
       { value: 'read-only', label: t('comp.readOnly'), description: t('comp.readOnlyDesc') }
-    ],
-    [t]
+    ].filter(x=>!pane.temporary||x.value===pane.approvalMode||x.value==='read-only'),
+    [t,pane.temporary,pane.approvalMode]
   );
 
   const effortOptions = useMemo(
@@ -458,12 +463,8 @@ export const FloatingComposer: React.FC<{
       setText('');
     }
     if (pane.running && !finalVal.startsWith('/')) {
-      if (config.queueBehavior === 'steer') {
-        onAbort();
-        setTimeout(() => onSend(finalVal, attachedImgs.length ? attachedImgs : undefined), 80);
-      } else {
-        onQueuePrompt(finalVal, attachedImgs.length ? attachedImgs : undefined);
-      }
+      onQueuePrompt(finalVal,attachedImgs.length?attachedImgs:undefined,
+        {text:rawVal,attachedFiles:attachedDocs},config.queueBehavior==='steer');
     } else {
       onSend(finalVal, attachedImgs.length ? attachedImgs : undefined);
     }
@@ -501,11 +502,10 @@ export const FloatingComposer: React.FC<{
         }
       }
     }
-    const approxContext = totalIn + totalOut;
+    const cumulativeTokens = totalIn + totalOut;
     const uncachedIn = Math.max(0, totalIn - cachedIn);
     const cacheHitPct = totalIn > 0 ? Math.round((cachedIn / totalIn) * 100) : 0;
     const avgTtftMs = ttftCount > 0 ? Math.round(ttftSumMs / ttftCount) : 0;
-    const pct = Math.min(100, Math.round((approxContext / activeContextWindow) * 1000) / 10);
     return {
       turns,
       steps,
@@ -518,12 +518,10 @@ export const FloatingComposer: React.FC<{
       cacheHitPct,
       totalDurationMs,
       avgTtftMs,
-      approxContext,
-      lastTps,
-      pct,
-      contextWindow: activeContextWindow
+      cumulativeTokens,
+      lastTps
     };
-  }, [pane.messages, activeContextWindow]);
+  }, [pane.messages]);
 
   if (pane.pendingApproval) {
     const req: ApprovalRequest = pane.pendingApproval;
@@ -619,32 +617,10 @@ export const FloatingComposer: React.FC<{
 
   const ringRadius = 5.5;
   const ringCirc = 2 * Math.PI * ringRadius;
-  const ringOffset = ringCirc * (1 - telemetry.pct / 100);
+  const ringOffset = ringCirc * (1 - (usedPct ?? 0) / 100);
 
   return (
     <div className={`relative mx-auto w-full ${compact ? '' : 'max-w-[768px]'}`}>
-      {pane.queuedPrompts.length > 0 && (
-        <div
-          className="mb-1.5 flex flex-wrap items-center gap-1.5 rounded-xl px-3 py-1.5 text-[11.5px]"
-          style={{ backgroundColor: 'var(--hh-well)', border: '1px solid var(--hh-border)' }}
-        >
-          <ListPlus className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--hh-accent)' }} />
-          <span style={{ color: 'var(--hh-fg-muted)' }}>队列中 ({pane.queuedPrompts.length}):</span>
-          {pane.queuedPrompts.map((q, idx) => (
-            <span
-              key={idx}
-              className="inline-flex max-w-[220px] items-center gap-1 rounded-full px-2 py-0.5"
-              style={{ backgroundColor: 'var(--hh-card)', border: '1px solid var(--hh-border)' }}
-            >
-              <span className="truncate">{q.text || "图片"}{q.images?.length ? " 📎" + q.images.length : ""}</span>
-              <button type="button" onClick={() => onClearQueueItem(idx)} className="opacity-60 hover:opacity-100">
-                <X className="h-3 w-3" />
-              </button>
-            </span>
-          ))}
-        </div>
-      )}
-
       {slashMatches.length > 0 && (
         <div className="hh-popover-surface absolute bottom-full left-0 right-0 z-30 mb-2 overflow-hidden rounded-2xl p-1.5">
           <div
@@ -1497,7 +1473,7 @@ export const FloatingComposer: React.FC<{
                   type="button"
                   disabled={!text.trim() && images.length === 0 && attachedFiles.length === 0}
                   onClick={() => handleSubmit()}
-                  title={pane.running ? '加入待发送队列' : '发送'}
+                  title={pane.running ? config.queueBehavior==='steer'?'中断当前轮次并发送':'加入待发送队列' : '发送'}
                   className="hh-btn-primary h-8 w-8 shrink-0"
                 >
                   <ArrowUp className="h-4 w-4" />
@@ -1599,9 +1575,9 @@ export const FloatingComposer: React.FC<{
             >
               <Database className="h-3 w-3 opacity-75" />
               <span>
-                {telemetry.approxContext >= 1000
-                  ? `${(telemetry.approxContext / 1000).toFixed(1)}K tok`
-                  : `${telemetry.approxContext} tok`}
+                {t('comp.cumulative')} {telemetry.cumulativeTokens >= 1000
+                  ? `${(telemetry.cumulativeTokens / 1000).toFixed(1)}K tok`
+                  : `${telemetry.cumulativeTokens} tok`}
                 {telemetry.cacheHitPct > 0 ? ` · 缓存命中 ${telemetry.cacheHitPct}%` : ''}
               </span>
             </button>
@@ -1617,7 +1593,7 @@ export const FloatingComposer: React.FC<{
                     {t('comp.tokenUsage')}
                   </span>
                   <span className="font-semibold" style={{ color: 'var(--hh-fg)' }}>
-                    {telemetry.approxContext.toLocaleString()} tok
+                    {telemetry.cumulativeTokens.toLocaleString()} tok
                   </span>
                 </div>
                 <div className="mt-2.5 space-y-2">
@@ -1695,17 +1671,15 @@ export const FloatingComposer: React.FC<{
                 />
               </svg>
               <span>
-                {telemetry.pct}%
-                {activeModelMeta?.contextWindow ? ` / ${formatContextWindow(telemetry.contextWindow)}` : ''}
+                {usedPct == null ? '—' : `${usedPct}%`}
+                {ctxWin && activeModelMeta?.contextWindow ? ` / ${formatContextWindow(ctxWin)}` : ''}
               </span>
             </button>
 
             {openMetricPopover === 'context' && (
               <div className="hh-popover-surface absolute bottom-full right-0 z-40 mb-2 w-[272px] rounded-2xl p-3.5 text-[12px]">
                 {(() => {
-                  const ctxWin = contextSnap?.contextWindow || telemetry.contextWindow;
-                  const totalEst = contextSnap?.totalTokens ?? telemetry.approxContext;
-                  const usedPct = Math.min(100, Math.round((totalEst / Math.max(1, ctxWin)) * 1000) / 10);
+                  if (!ctxWin || totalEst == null) return <span>{t('comp.contextUsed')} —</span>;
                   const fmtK = (n: number) =>
                     n >= 1000 ? `~${(n / 1000).toFixed(1)}K` : `~${n}`;
                   return (

@@ -1,4 +1,5 @@
 import os from 'node:os';
+import { validWorkerPool } from '../../shared/team';
 import type {
   ConversationRecord,
   HarnessConfig,
@@ -126,7 +127,7 @@ export interface PortableConfigBundle {
     HarnessConfig['orchestrator'],
     'enabled' | 'workerApprovalMode' | 'plannerInstruction'
   >;
-  ensemble: HarnessConfig['ensemble'];
+  ensemble: Omit<HarnessConfig['ensemble'], 'workerPool'>;
   browser: Pick<HarnessConfig['browser'], 'linkOpenMode' | 'allowUrlPatterns' | 'denyUrlPatterns'>;
   mcpServers: Array<{
     id: string;
@@ -144,6 +145,7 @@ export interface PortableConfigBundle {
  * and sanitized MCP definitions (never exports API keys or secret headers).
  */
 export function buildPortableConfigExport(cfg: HarnessConfig): PortableConfigBundle {
+  const { workerPool: _localOnly, ...ensemble } = cfg.ensemble;
   return {
     schema: 'half-harness-config-export-v1',
     exportedAt: new Date().toISOString(),
@@ -169,7 +171,7 @@ export function buildPortableConfigExport(cfg: HarnessConfig): PortableConfigBun
       workerApprovalMode: cfg.orchestrator.workerApprovalMode,
       plannerInstruction: cfg.orchestrator.plannerInstruction
     },
-    ensemble: cfg.ensemble,
+    ensemble,
     browser: {
       linkOpenMode: cfg.browser.linkOpenMode,
       allowUrlPatterns: cfg.browser.allowUrlPatterns,
@@ -204,6 +206,11 @@ export function mergeImportedConfig(
     return { ok: false, error: '不是有效的 Half Harness 配置导出文件。' };
   }
 
+  // Older bundles may contain grants. Validate their shape but never import them.
+  const imported = obj.ensemble as HarnessConfig['ensemble'] | undefined;
+  if (imported?.workerPool !== undefined && !validWorkerPool(imported.workerPool))
+    return { ok: false, error: '协奏模型池格式无效。' };
+  const { workerPool: _ignored, ...preferences } = imported ?? {};
   const importedProfiles = Array.isArray(obj.promptProfiles) ? obj.promptProfiles : [];
   const mergedProfiles = [...current.promptProfiles];
   for (const p of importedProfiles) {
@@ -261,7 +268,7 @@ export function mergeImportedConfig(
       plannerInstruction:
         obj.orchestrator?.plannerInstruction ?? current.orchestrator.plannerInstruction
     },
-    ensemble: { ...current.ensemble, ...(obj.ensemble ?? {}) },
+    ensemble: { ...current.ensemble, ...preferences },
     browser: {
       ...current.browser,
       linkOpenMode: obj.browser?.linkOpenMode ?? current.browser.linkOpenMode,

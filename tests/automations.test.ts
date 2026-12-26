@@ -101,3 +101,21 @@ it('repairs old saved times at startup and rejects invalid edits without mutatin
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+it('marks an interrupted occurrence as failed without automatically replaying it',async({onTestFinished})=>{
+  const root=mkdtempSync(path.join(os.tmpdir(),'hh-recover-'));
+  onTestFinished(()=>rmSync(root,{recursive:true,force:true}));
+  const file=path.join(root,'jobs.json');
+  const now=Date.now();
+  const entry=schedule({id:'job',cronExpression:'* * * * *',nextRunAt:now-60000,
+    projectId:'missing',runHistory:[{id:'old',startedAt:now-62000,status:'running'}]});
+  writeFileSync(file,JSON.stringify([entry]));
+  const manager=new AutomationManager(file,()=>({} as HarnessConfig),
+    ()=>({getData:()=>({projects:[]})} as never),{} as never,{} as never,
+    ()=>undefined,vi.fn(),vi.fn(),vi.fn());
+  const job=manager.list()[0];
+  expect(job.runHistory[0]).toMatchObject({status:'error',error:expect.stringContaining('中断')});
+  expect(job.nextRunAt).toBeGreaterThan(now);
+  expect(await manager.runNow('job')).toMatchObject({ok:false,error:expect.stringContaining('项目')});
+  expect(job.runHistory).toHaveLength(1);
+});

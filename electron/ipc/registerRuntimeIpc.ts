@@ -8,6 +8,7 @@ import type { UsageStore } from '../core/usageStore';
 
 export interface RuntimeIpcDeps {
   getConfig: () => HarnessConfig;
+  terminalDirectory: (id:string,key:string)=>string;
   getMainWindow: () => BrowserWindow | null;
   terminalManager: TerminalManager;
   processManager: BackgroundProcessManager;
@@ -57,9 +58,9 @@ export function registerRuntimeIpc(deps: RuntimeIpcDeps): void {
     return terminalManager.getStatus();
   });
 
-  ipcMain.handle('terminal:restart', () => {
+  ipcMain.handle('terminal:restart', (_event,target?:{id:string;key:string}) => {
     const cfg = getConfig();
-    const dir = cfg.workspaceDir || cfg.defaultScratchDir;
+    const dir = target ? deps.terminalDirectory(target.id,target.key) : cfg.workspaceDir || cfg.defaultScratchDir;
     if (dir) mkdirSync(dir, { recursive: true });
     terminalManager.start(dir);
     return terminalManager.getStatus();

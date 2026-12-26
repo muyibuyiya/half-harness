@@ -17,6 +17,9 @@ if (!existsSync(path.join(ELECTRON_DIST, 'electron.exe'))) {
 if (!existsSync(path.join(ROOT, 'dist', 'index.html'))) {
   throw new Error('dist/index.html missing. Run `npm run build` first.');
 }
+if (!existsSync(path.join(ROOT, 'dist-electron', 'runtime.cjs'))) {
+  throw new Error('dist-electron/runtime.cjs missing. Run npm run build first.');
+}
 if (!existsSync(path.join(ROOT, 'dist-electron', 'main.cjs'))) {
   throw new Error('dist-electron/main.cjs missing. Run `npm run build` first.');
 }

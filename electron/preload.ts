@@ -1,6 +1,9 @@
 import { contextBridge, ipcRenderer } from 'electron';
 import type {
-  AgentEvent,
+  AgentEvent, NotesAction, ProjectOverview,
+  AgentTask,
+  TaskAction,
+  VerifyRequest, WorkspaceAction, WorkspaceResult,
   ApiProtocol,
   ApprovalDecision,
   AutomationStatus,
@@ -112,7 +115,7 @@ export interface HalfHarnessApi {
   getMcpStatus: () => Promise<McpStatusItem[]>;
   reconnectMcp: () => Promise<McpStatusItem[]>;
   importLocalMcp: () => Promise<McpImportResult>;
-  syncPane: (descriptor: PaneDescriptor, conversationId?: string | null) => Promise<{ ok: boolean }>;
+  syncPane: (descriptor: PaneDescriptor, conversationId?: string | null, initialHistory?: LlmMessage[]) => Promise<{ ok: boolean }>;
   removePane: (paneId: string) => Promise<{ ok: boolean }>;
   runPane: (
     paneId: string,
@@ -120,7 +123,8 @@ export interface HalfHarnessApi {
     history: LlmMessage[],
     relayDepth?: number,
     userMessageId?: string,
-    conversationId?: string | null
+    conversationId?: string | null,
+    interruptRunId?:string
   ) => Promise<{ ok: boolean }>;
   abortPane: (paneId: string) => Promise<{ ok: boolean }>;
   clearPane: (paneId: string) => Promise<{ ok: boolean }>;
@@ -137,9 +141,14 @@ export interface HalfHarnessApi {
     body: string;
     conversationId?: string | null;
   }) => Promise<{ ok: boolean }>;
+  joinTeam: import('../shared/team').JoinAPI;
+  exportPreset: import('../shared/presetFile').ExportPreset;
+  ensemblePresets: import('../shared/ensemblePresets').PresetAPI;
+  projectNotes: (project:string, action:NotesAction)=>Promise<ProjectOverview>;
   inspectContext: (
     descriptor: PaneDescriptor,
-    history: LlmMessage[]
+    history: LlmMessage[],
+    scope?: {projectId:string|null;conversationId:string|null}
   ) => Promise<ContextInspectionResult>;
   exportMarkdown: (opts: {
     defaultName: string;
@@ -150,7 +159,7 @@ export interface HalfHarnessApi {
   writeTerminalRaw: (data: string) => Promise<{ ok: boolean }>;
   resizeTerminal: (cols: number, rows: number) => Promise<{ ok: boolean }>;
   interruptTerminal: () => Promise<{ running: boolean; cwd: string; mode?: 'pty' | 'pipe' }>;
-  restartTerminal: () => Promise<{ running: boolean; cwd: string; mode?: 'pty' | 'pipe' }>;
+  restartTerminal: (target?:{id:string;key:string}) => Promise<{ running: boolean; cwd: string; mode?: 'pty' | 'pipe' }>;
   getTerminalStatus: () => Promise<{ running: boolean; cwd: string; mode?: 'pty' | 'pipe' }>;
   listBackgroundProcesses: () => Promise<BackgroundProcessInfo[]>;
   readBackgroundProcessOutput: (id: string, tailChars?: number) => Promise<{
@@ -254,6 +263,11 @@ export interface HalfHarnessApi {
     content: string;
     autoRun: boolean;
   }) => Promise<{ ok: boolean }>;
+  listTasks: (id: string) => Promise<AgentTask[]>;
+  interruptions:(id:string,remove?:string)=>Promise<import('./core/types').InterruptedRun[]>;
+  workspaceAction: (id: string, action: WorkspaceAction) => Promise<WorkspaceResult>;
+  verifyTask: (id: string, request: VerifyRequest) => Promise<void>;
+  taskAction: (id: string, action: TaskAction) => Promise<string>;
   getSharedBoard: (conversationId?: string | null) => Promise<string>;
   setSharedBoard: (content: string, conversationId: string | null) => Promise<{ ok: boolean }>;
   listSnapshots: () => Promise<FileSnapshotItem[]>;
@@ -325,11 +339,11 @@ const api: HalfHarnessApi = {
   getMcpStatus: () => ipcRenderer.invoke('mcp:status'),
   reconnectMcp: () => ipcRenderer.invoke('mcp:reconnect'),
   importLocalMcp: () => ipcRenderer.invoke('mcp:importLocal'),
-  syncPane: (descriptor, conversationId) =>
-    ipcRenderer.invoke('pane:sync', descriptor, conversationId),
+  syncPane: (descriptor, conversationId, initialHistory) =>
+    ipcRenderer.invoke('pane:sync', descriptor, conversationId, initialHistory),
   removePane: (paneId) => ipcRenderer.invoke('pane:remove', paneId),
-  runPane: (paneId, descriptor, history, relayDepth, userMessageId, conversationId) =>
-    ipcRenderer.invoke('pane:run', paneId, descriptor, history, relayDepth, userMessageId, conversationId),
+  runPane: (paneId, descriptor, history, relayDepth, userMessageId, conversationId, interruptRunId) =>
+    ipcRenderer.invoke('pane:run', paneId, descriptor, history, relayDepth, userMessageId, conversationId, interruptRunId),
   abortPane: (paneId) => ipcRenderer.invoke('pane:abort', paneId),
   clearPane: (paneId) => ipcRenderer.invoke('pane:clear', paneId),
   compactPane: (paneId, descriptor, history) =>
@@ -338,14 +352,18 @@ const api: HalfHarnessApi = {
   saveProjectMemory: (content) => ipcRenderer.invoke('project:saveMemory', content),
   appendProjectMemory: (snippet) => ipcRenderer.invoke('project:appendMemory', snippet),
   showNotification: (opts) => ipcRenderer.invoke('notify:show', opts),
-  inspectContext: (descriptor, history) => ipcRenderer.invoke('context:inspect', descriptor, history),
+  joinTeam: request=>ipcRenderer.invoke('ensemble:join',request),
+  exportPreset: preset => ipcRenderer.invoke('ensemble:export', preset),
+  ensemblePresets: (project,action)=>ipcRenderer.invoke('ensemble:presets',project,action),
+  projectNotes: (project, action) => ipcRenderer.invoke('context:notes',project,action),
+  inspectContext: (descriptor, history, scope) => ipcRenderer.invoke('context:inspect', descriptor, history, scope),
   exportMarkdown: (opts) => ipcRenderer.invoke('dialog:exportMarkdown', opts),
   ensureTerminal: () => ipcRenderer.invoke('terminal:ensure'),
   writeTerminal: (command) => ipcRenderer.invoke('terminal:write', command),
   writeTerminalRaw: (data) => ipcRenderer.invoke('terminal:writeRaw', data),
   resizeTerminal: (cols, rows) => ipcRenderer.invoke('terminal:resize', cols, rows),
   interruptTerminal: () => ipcRenderer.invoke('terminal:interrupt'),
-  restartTerminal: () => ipcRenderer.invoke('terminal:restart'),
+  restartTerminal: target => ipcRenderer.invoke('terminal:restart',target),
   getTerminalStatus: () => ipcRenderer.invoke('terminal:status'),
   listBackgroundProcesses: () => ipcRenderer.invoke('process:list'),
   readBackgroundProcessOutput: (id, tailChars) =>
@@ -383,6 +401,11 @@ const api: HalfHarnessApi = {
   resolveApproval: (paneId, requestId, decision) =>
     ipcRenderer.invoke('pane:approve', paneId, requestId, decision),
   forwardToPane: (opts) => ipcRenderer.invoke('pane:forward', opts),
+  listTasks: id => ipcRenderer.invoke('tasks:list', id),
+  interruptions:(id,remove)=>ipcRenderer.invoke('runtime:interruptions',id,remove),
+  workspaceAction: (id, action) => ipcRenderer.invoke('workspace:action', id, action),
+  verifyTask: (id, request) => ipcRenderer.invoke('tasks:verify', id, request),
+  taskAction: (id, action) => ipcRenderer.invoke('tasks:act', id, action),
   getSharedBoard: (id) => ipcRenderer.invoke('board:get', id),
   setSharedBoard: (content, id) => ipcRenderer.invoke('board:set', content, id),
   listSnapshots: () => ipcRenderer.invoke('snapshots:list'),

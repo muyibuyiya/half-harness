@@ -109,6 +109,13 @@ function formatConversationPrompt(messages: LlmMessage[], resumingSession = fals
   return `Earlier conversation context:\n${ctxLines.join('\n\n')}\n\nCurrent request:\n${last.content}`;
 }
 
+// Native CLIs build their own system instructions. Pass only explicitly
+// selected reference notes alongside the request, including on session resume.
+export function cliRequest(messages:LlmMessage[],resume:boolean,notes?:string) {
+  const request=formatConversationPrompt(messages,resume);
+  return notes && request.trim() ? notes+'\n\nCurrent request:\n'+request : request;
+}
+
 function extractTextFromJsonEvent(
   obj: Record<string, unknown>,
   kind: LocalCliKind
@@ -235,6 +242,7 @@ export async function runLocalCliTurn(opts: {
   model: string;
   reasoningEffort: ReasoningEffort;
   systemPrompt: string;
+  projectNotes?: string;
   messages: LlmMessage[];
   workspaceDir?: string;
   resumeSessionId?: string;
@@ -271,7 +279,7 @@ export async function runLocalCliTurn(opts: {
     !['dsh-headless', 'codex-cli', 'claude-code-cli', 'default'].includes(model.toLowerCase());
 
   const runOnce = (activeResumeId?: string): Promise<LlmTurnResult> => {
-    const promptText = formatConversationPrompt(messages, Boolean(activeResumeId));
+    const promptText = cliRequest(messages, Boolean(activeResumeId), opts.projectNotes);
     if (!promptText.trim()) {
       return Promise.resolve({ text: '', toolCalls: [] });
     }

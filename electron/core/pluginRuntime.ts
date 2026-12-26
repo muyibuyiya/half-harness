@@ -100,13 +100,11 @@ export function readPluginManifestProgrammableParts(dirPath: string): {
   const hooks: PluginHookSpec[] = Array.isArray(manifest.hooks)
     ? manifest.hooks
         .filter((x): x is Record<string, unknown> => Boolean(x && typeof x === 'object'))
+        .filter((x): x is Record<string, unknown> & Pick<PluginHookSpec, 'event'> =>
+          x.event === 'beforeTool' || x.event === 'afterTool' || x.event === 'afterTurn'
+        )
         .map((x): PluginHookSpec => ({
-          event:
-            x.event === 'beforeTool'
-              ? 'beforeTool'
-              : x.event === 'afterTurn'
-                ? 'afterTurn'
-                : 'afterTool',
+          event: x.event,
           entry: String(x.entry ?? '').trim()
         }))
         .filter((h) => Boolean(h.entry))
@@ -203,7 +201,7 @@ export class PluginRuntime {
           event: hSpec.event,
           handler: async (payload) => {
             const mod = loadFreshCjsModule(entryFull);
-            if (!mod) return;
+            if (!mod) throw new Error('Cannot load hook: ' + hSpec.entry);
             const fn =
               typeof mod === 'function'
                 ? (mod as (p: Record<string, unknown>) => unknown)
@@ -212,10 +210,15 @@ export class PluginRuntime {
                   : typeof mod.default === 'function'
                     ? (mod.default as (p: Record<string, unknown>) => unknown)
                     : null;
-            if (!fn) return;
+            if (!fn) throw new Error('Invalid hook export: ' + hSpec.entry);
             const res = await fn(payload);
             if (res && typeof res === 'object') {
-              return res as { block?: boolean; reason?: string; note?: string };
+              const result = res as Record<string, unknown>;
+              return {
+                block: result.block === true,
+                reason: typeof result.reason === 'string' ? result.reason : undefined,
+                note: typeof result.note === 'string' ? result.note : undefined
+              };
             }
           }
         });

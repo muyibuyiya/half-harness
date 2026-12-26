@@ -110,13 +110,22 @@ export class ToolRegistry {
     for (const h of this.hooks) {
       if (h.event !== event) continue;
       try {
-        const res = await h.handler(payload);
+        // Bound async waits. In-process synchronous code still requires a trusted plugin.
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        const deadline = new Promise<never>((_, reject) => {
+          timer = setTimeout(() => reject(new Error('Hook timed out')), 5000);
+        });
+        const res = await Promise.race([
+          Promise.resolve().then(() => h.handler(structuredClone(payload))), deadline
+        ]).finally(() => clearTimeout(timer));
         if (res?.note) notes.push(res.note);
-        if (res?.block) {
+        if (event === 'beforeTool' && res?.block) {
           return { blocked: true, reason: res.reason ?? `Blocked by plugin hook ${h.id}`, notes };
         }
       } catch (err) {
-        notes.push(`[Hook ${h.id} error: ${err instanceof Error ? err.message : String(err)}]`);
+        const reason = `[Hook ${h.id} error: ${err instanceof Error ? err.message : String(err)}]`;
+        notes.push(reason);
+        if (event === 'beforeTool') return { blocked: true, reason, notes };
       }
     }
     return { blocked: false, notes };

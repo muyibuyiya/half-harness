@@ -43,6 +43,9 @@ import type {
   ThemeMode
 } from '../types';
 import { APP_VERSION } from '../../shared/version';
+import { RuntimeSettings } from './RuntimeControls';
+import {WorkerPool} from './TeamDialog';
+import {SuggestionSettings} from './EnsembleSuggestion';
 import { useI18n } from '../i18n';
 import { protocolShortLabel } from '../utils/reasoning';
 import { playNotificationChime } from '../utils/sound';
@@ -319,7 +322,7 @@ export const SettingsModal: React.FC<{
           { id: 'usage' as SettingsTab, label: t('set.usage'), icon: BarChart3, keywords: '用量 历史 token 费用 统计 csv usage' },
           { id: 'prompts' as SettingsTab, label: t('set.prompts'), icon: SlidersHorizontal, keywords: '内置提示词 方案 标准工程 代码审查 prompts' },
           { id: 'skills' as SettingsTab, label: t('set.skills'), icon: BookOpen, keywords: 'skills commands 技能包 自定义指令 斜杠' },
-          { id: 'orchestrator' as SettingsTab, label: t('set.orchestrator'), icon: Crown, keywords: '编排 规划模型 执行模型 轻量 orchestrator' },
+          { id: 'orchestrator' as SettingsTab, label: t('set.orchestrator'), icon: Crown, keywords: '编排 规划模型 执行模型 轻量 协奏建议 智能推荐 suggestions orchestrator' },
           { id: 'ensemble' as SettingsTab, label: t('set.ensemble'), icon: ArrowRightLeft, keywords: '多模型协同 分屏 总线 熔断 白板 ensemble' },
           { id: 'permissions' as SettingsTab, label: t('set.permissions'), icon: Shield, keywords: '审批 只读 自动 hooks 白名单 黑名单 permissions' },
           { id: 'browser' as SettingsTab, label: t('set.browser'), icon: Globe, keywords: '浏览器 链接 下载 cookie 规则 browser url' }
@@ -781,6 +784,7 @@ export const SettingsModal: React.FC<{
                           onChange={(v) => void onUpdateConfig({ minimizeToTray: v })}
                         />
                       </div>
+                      <RuntimeSettings Toggle={ToggleSwitch} config={config} update={onUpdateConfig}/>
 
                       <div
                         className="flex flex-wrap items-center justify-between gap-3 px-4 py-3.5"
@@ -1801,6 +1805,8 @@ export const SettingsModal: React.FC<{
                       {t('set.orchestratorDesc')}
                     </p>
                   </div>
+                  <WorkerPool config={config} update={workerPool=>void onUpdateConfig({ensemble:{...config.ensemble,workerPool}})}/>
+                  <SuggestionSettings value={config.ensemble} update={ensemble=>void onUpdateConfig({ensemble})}/>
 
                   <div
                     className="rounded-2xl"
