@@ -40,7 +40,7 @@ describe('AppUpdater utilities', () => {
 
     try {
       const events: string[] = [];
-      const updater = new AppUpdater('1.1.1', (ev) => events.push(ev.stage));
+      const updater = new AppUpdater('1.1.1', (ev) => events.push(ev.stage), 'win32', 'x64');
       const res = await updater.downloadUpdate({
         downloadUrl: `https://github.com/muyibuyiya/half-harness/releases/download/v1.1.2/${assetName}`,
         assetName,
@@ -77,7 +77,7 @@ describe('AppUpdater utilities', () => {
 
     try {
       const stages: string[] = [];
-      const updater = new AppUpdater('1.1.3', (ev) => stages.push(ev.stage));
+      const updater = new AppUpdater('1.1.3', (ev) => stages.push(ev.stage), 'win32', 'x64');
 
       // Step 1: Discover 1.1.4 (already cached on disk -> becomes ready)
       vi.stubGlobal(
@@ -151,7 +151,7 @@ describe('installer identity and freshness', () => {
     const file = path.join(os.tmpdir(), 'HalfHarnessUpdates', name);
     cleanup.push(file);
     const stages: string[] = [];
-    const updater = new AppUpdater('1.1.4', e => stages.push(e.stage));
+    const updater = new AppUpdater('1.1.4', e => stages.push(e.stage), 'win32', 'x64');
     const release = (text: string) => Response.json({
       tag_name: 'v2.0.0', body: text ? 'SHA-256: ' + crypto.createHash('sha256').update(text).digest('hex') : '',
       assets: [{ name, size: 4, browser_download_url: url }]

@@ -443,22 +443,35 @@ export class SnapshotStore {
       }
     }
 
+    let canonicalWorkspaceDir: string | undefined;
+    if (workspaceDir) {
+      try {
+        canonicalWorkspaceDir = realpathSync.native(workspaceDir);
+      } catch {
+        canonicalWorkspaceDir = path.resolve(workspaceDir);
+      }
+    }
+
     const relPath = workspaceDir
       ? path.relative(workspaceDir, fullPath).replace(/\\/g, '/')
       : fullPath;
+    const canonicalFullPath =
+      canonicalWorkspaceDir && !path.isAbsolute(relPath) && !relPath.startsWith('..')
+        ? path.resolve(canonicalWorkspaceDir, relPath)
+        : path.resolve(fullPath);
 
     // A write can target a nested project or a second workspace. Protect any
     // overlapping checkpoint even when its own capture predates this write.
     const owner = this.checkpoints.find(c => c.turnMessageId === turnMessageId);
     for (const checkpoint of this.checkpoints) {
-      if (!inside(checkpoint.workspaceDir, fullPath) || checkpoint === owner) continue;
+      if (!inside(checkpoint.workspaceDir, canonicalFullPath) || checkpoint === owner) continue;
       if (!owner || owner.conversationId !== checkpoint.conversationId ||
           owner.paneHandle !== checkpoint.paneHandle) checkpoint.blocked = CONFLICT;
     }
     const item: StoredSnapshot = {
       id: `snap-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-      filePath: fullPath,
-      workspaceDir: workspaceDir ? path.resolve(workspaceDir) : undefined,
+      filePath: canonicalFullPath,
+      workspaceDir: canonicalWorkspaceDir,
       blocked: owner?.blocked,
       relPath,
       existedBefore,
