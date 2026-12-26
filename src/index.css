@@ -68,6 +68,21 @@
 /* ==========================================================================
    Theme 2: Onyx Dark (Refined Deep Charcoal)
    ========================================================================== */
+[data-theme="dark"],
+[data-theme="frosted"][data-glass-tint="obsidian"],
+[data-theme="liquid"][data-glass-tint="obsidian"] {
+  --hh-logo-ink: #fff;
+  --hh-logo-tile: #283044;
+}
+
+[data-theme="frosted"], [data-theme="liquid"] {
+  --hh-logo-accent: var(--hh-brand-color, #245bd3);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .hh-brand path, .hh-brand rect { transition: fill 200ms ease; }
+}
+
 [data-theme="dark"] {
   color-scheme: dark;
   --hh-shell: #111114;

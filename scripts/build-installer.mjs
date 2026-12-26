@@ -42,10 +42,18 @@ rmSync(OUT_SETUP_EXE, { force: true });
 
 console.log('1/4 Compiling Per-Monitor DPI v2 WPF Vector Setup stub...');
 const srcFile = path.join(ROOT, 'installer', 'HalfHarnessSetup', 'Program.cs');
+const brand = JSON.parse(readFileSync(path.join(ROOT, 'assets', 'brand.json'), 'utf8'));
 const genVersionFile = path.join(BUILD_TMP, 'AppVersion.g.cs');
 writeFileSync(
   genVersionFile,
-  `namespace HalfHarnessSetup { internal static class GeneratedVersion { public const string Value = "${DISPLAY_VERSION}"; } }\n`,
+  `namespace HalfHarnessSetup {
+    internal static class GeneratedVersion { public const string Value = "${DISPLAY_VERSION}"; }
+    internal static class Brand {
+      public const string Left = "${brand.mark[0]}", Right = "${brand.mark[1]}";
+      public const string MicroLeft = "${brand.micro[0]}", MicroRight = "${brand.micro[1]}";
+      public const string Ink = "${brand.ink}", Blue = "${brand.blue}", Mist = "${brand.mist}";
+    }
+  }\n`,
   'utf8'
 );
 const manifestFile = path.join(ROOT, 'installer', 'HalfHarnessSetup', 'app.manifest');

@@ -294,7 +294,8 @@ function applySystemBehaviors(cfg: HarnessConfig): void {
   if (cfg.minimizeToTray) {
     if (!tray) {
       try {
-        const iconPath = resolveAppIconPath();
+        const smallIcon = path.join(__dirname, '../dist/icon.png');
+        const iconPath = existsSync(smallIcon) ? smallIcon : resolveAppIconPath();
         const icon = iconPath ? nativeImage.createFromPath(iconPath) : nativeImage.createEmpty();
         tray = new Tray(icon);
         tray.setToolTip('Half Harness');

@@ -27,22 +27,6 @@ namespace HalfHarnessSetup
         public const string DirMenuKey = @"Software\Classes\Directory\shell\HalfHarness";
         public const string DirBgMenuKey = @"Software\Classes\Directory\Background\shell\HalfHarness";
 
-        public const string ArchHPathData =
-            "M 21.8 11.2 " +
-            "C 22.3 20.5, 25.0 27.0, 32.0 27.0 " +
-            "C 39.0 27.0, 41.7 20.5, 42.2 11.2 " +
-            "C 42.4 8.8, 44.5 7.8, 46.5 8.8 " +
-            "C 48.2 9.6, 48.7 11.8, 48.1 15.2 " +
-            "C 46.5 24.5, 47.2 37.5, 53.6 50.6 " +
-            "C 54.5 52.4, 53.2 54.6, 51.0 54.4 " +
-            "C 48.5 54.1, 46.3 51.8, 44.2 47.4 " +
-            "C 40.9 40.4, 37.0 34.4, 32.0 34.4 " +
-            "C 27.0 34.4, 23.1 40.4, 19.8 47.4 " +
-            "C 17.7 51.8, 15.5 54.1, 13.0 54.4 " +
-            "C 10.8 54.6, 9.5 52.4, 10.4 50.6 " +
-            "C 16.8 37.5, 17.5 24.5, 15.9 15.2 " +
-            "C 15.3 11.8, 15.8 9.6, 17.5 8.8 " +
-            "C 19.5 7.8, 21.6 8.8, 21.8 11.2 Z";
     }
 
     internal sealed class Palette
@@ -63,9 +47,6 @@ namespace HalfHarnessSetup
         public Brush GreenBg;
         public Brush Red;
         public Brush RedBg;
-        public Brush BadgeTop;
-        public Brush BadgeBottom;
-        public Brush BadgeLogo;
 
         public static Palette FromWindowsTheme()
         {
@@ -103,9 +84,6 @@ namespace HalfHarnessSetup
                     GreenBg = Hex("#123228"),
                     Red = Hex("#F87171"),
                     RedBg = Hex("#3B1D22"),
-                    BadgeTop = Hex("#262833"),
-                    BadgeBottom = Hex("#1B1C24"),
-                    BadgeLogo = Hex("#F4F4F6")
                 };
             }
 
@@ -127,13 +105,10 @@ namespace HalfHarnessSetup
                 GreenBg = Hex("#E7F7EE"),
                 Red = Hex("#DC2626"),
                 RedBg = Hex("#FDECEC"),
-                BadgeTop = Hex("#FFFFFF"),
-                BadgeBottom = Hex("#EDF1F7"),
-                BadgeLogo = Hex("#16181E")
             };
         }
 
-        private static SolidColorBrush Hex(string hex)
+        internal static SolidColorBrush Hex(string hex)
         {
             var b = (SolidColorBrush)new BrushConverter().ConvertFromString(hex);
             b.Freeze();
@@ -537,46 +512,32 @@ namespace HalfHarnessSetup
 
         private UIElement BuildMiniLogo(double size)
         {
-            var vb = new Viewbox { Width = size, Height = size };
+            var small = size <= 24;
+            var reverse = small && _p.IsDark;
             var canvas = new Canvas { Width = 64, Height = 64 };
             canvas.Children.Add(new System.Windows.Shapes.Path
             {
-                Data = Geometry.Parse(AppMeta.ArchHPathData),
-                Fill = _p.Fg
+                Data = Geometry.Parse(small ? Brand.MicroLeft : Brand.Left),
+                Fill = reverse ? _p.Fg : Palette.Hex(Brand.Ink)
             });
-            vb.Child = canvas;
-            return vb;
+            canvas.Children.Add(new System.Windows.Shapes.Path
+            {
+                Data = Geometry.Parse(small ? Brand.MicroRight : Brand.Right),
+                Fill = reverse ? _p.Fg : Palette.Hex(Brand.Blue)
+            });
+            return new Viewbox { Width = size, Height = size, Child = canvas };
         }
 
         private UIElement BuildBadgeLogo(double size)
         {
-            var grad = new LinearGradientBrush
-            {
-                StartPoint = new Point(0.1, 0),
-                EndPoint = new Point(0.9, 1)
-            };
-            grad.GradientStops.Add(new GradientStop(((SolidColorBrush)_p.BadgeTop).Color, 0));
-            grad.GradientStops.Add(new GradientStop(((SolidColorBrush)_p.BadgeBottom).Color, 1));
-
-            var border = new Border
+            return new Border
             {
                 Width = size,
                 Height = size,
-                CornerRadius = new CornerRadius(size * 0.27),
-                Background = grad,
-                BorderBrush = _p.Border,
-                BorderThickness = new Thickness(1)
+                CornerRadius = new CornerRadius(size * 0.242),
+                Background = Palette.Hex(Brand.Mist),
+                Child = BuildMiniLogo(size * 0.72)
             };
-            var vb = new Viewbox { Width = size * 0.72, Height = size * 0.72 };
-            var canvas = new Canvas { Width = 64, Height = 64 };
-            canvas.Children.Add(new System.Windows.Shapes.Path
-            {
-                Data = Geometry.Parse(AppMeta.ArchHPathData),
-                Fill = _p.BadgeLogo
-            });
-            vb.Child = canvas;
-            border.Child = vb;
-            return border;
         }
 
         private ControlTemplate MakeRoundedButtonTemplate(CornerRadius radius, Brush hoverBg)

@@ -122,10 +122,7 @@ export const TopTitleBar: React.FC<{
           }`}
         >
           <div className="flex items-center gap-2" title={`Half Harness v${APP_VERSION}`}>
-            <BrandLogo size={18} className="shrink-0" />
-            <span className="text-[13px] font-semibold tracking-tight" style={{ color: 'var(--hh-fg)' }}>
-              Half Harness
-            </span>
+            <BrandLogo variant="lockup" size={16} className="shrink-0" />
           </div>
 
           <div className="no-drag flex items-center gap-0.5">

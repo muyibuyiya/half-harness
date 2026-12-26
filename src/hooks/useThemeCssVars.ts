@@ -1,3 +1,4 @@
+import { brandAccent } from '../brandColor';
 import { useEffect } from 'react';
 import type { HarnessConfig } from '../types';
 
@@ -52,6 +53,12 @@ export function useThemeCssVars(config: HarnessConfig | null): void {
     } else {
       root.style.removeProperty('--hh-accent');
       root.style.removeProperty('--hh-accent-soft');
+    }
+    if (config.theme === 'liquid' || config.theme === 'frosted') {
+      const accent = getComputedStyle(root).getPropertyValue('--hh-accent').trim();
+      root.style.setProperty('--hh-brand-color', brandAccent(accent, config.glassTint === 'obsidian'));
+    } else {
+      root.style.removeProperty('--hh-brand-color');
     }
   }, [
     config?.theme,
