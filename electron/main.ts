@@ -319,6 +319,7 @@ function defaultConfig(): HarnessConfig {
     defaultScratchDir: path.join(os.homedir(), '.halfharness', 'scratch'),
     onboardingCompleted: false,
     autoCheckUpdates: true,
+    hideUnboundProjectBanner: false,
     activePromptProfileId: 'engineering',
     promptProfiles: structuredClone(DEFAULT_PROMPT_PROFILES),
     endpoints: [],

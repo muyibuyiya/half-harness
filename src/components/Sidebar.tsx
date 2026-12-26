@@ -72,6 +72,7 @@ export const Sidebar: React.FC<{
   onOpenProjectFolder: (path: string) => void;
   onDeleteProject: (id: string) => void;
   onOpenSettings: (tab?: SettingsTab) => void;
+  onOpenUpdateModal: () => void;
   onOpenAutomations: () => void;
   onOpenPlugins: () => void;
   onOpenSplitCollab: () => void;
@@ -102,6 +103,7 @@ export const Sidebar: React.FC<{
   onOpenProjectFolder,
   onDeleteProject,
   onOpenSettings,
+  onOpenUpdateModal,
   onOpenAutomations,
   onOpenPlugins,
   onOpenSplitCollab,
@@ -389,7 +391,7 @@ export const Sidebar: React.FC<{
       <div className="space-y-1 px-2.5 pb-2 pt-0.5">
         <button
           type="button"
-          onClick={() => onNewConversation(activeProjectId)}
+          onClick={() => onNewConversation(undefined)}
           className="hh-btn-secondary w-full justify-start px-3.5 py-2 text-[12.5px]"
         >
           <Plus className="h-4 w-4" style={{ color: 'var(--hh-fg-muted)' }} />
@@ -804,13 +806,13 @@ export const Sidebar: React.FC<{
             return (
               <button
                 type="button"
-                onClick={() => onOpenSettings('general')}
+                onClick={onOpenUpdateModal}
                 title={
                   isReady
-                    ? `新版本 v${availableUpdateVersion ?? ''} 已下载就绪，点击前往重启更新`
+                    ? `新版本 v${availableUpdateVersion ?? ''} 已下载就绪，点击立即重启并更新`
                     : isDownloading
-                      ? `正在后台下载更新… ${updateProgress?.percent ?? 0}%`
-                      : `发现新版本 v${availableUpdateVersion}，点击查看更新详情`
+                      ? `正在后台下载更新… ${updateProgress?.percent ?? 0}%（点击查看进度）`
+                      : `发现新版本 v${availableUpdateVersion}，点击查看更新并下载`
                 }
                 className="inline-flex min-w-0 items-center gap-1 rounded-full px-2 py-0.5 text-[10.5px] font-semibold transition hover:opacity-90"
                 style={

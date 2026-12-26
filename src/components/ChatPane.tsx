@@ -161,6 +161,7 @@ export const ChatPane: React.FC<{
   onOpenMcpDrawer: () => void;
   onOpenMcpSettings: () => void;
   onOpenLink: (url: string) => void;
+  onDismissUnboundBanner?: () => void;
   onInspectTrace?: (paneId: string, messageId: string, toolCallId?: string) => void;
   onOpenWorkspaceFile?: (relPath: string) => void;
 }> = ({
@@ -212,6 +213,7 @@ export const ChatPane: React.FC<{
   onOpenMcpDrawer,
   onOpenMcpSettings,
   onOpenLink,
+  onDismissUnboundBanner,
   onInspectTrace,
   onOpenWorkspaceFile
 }) => {
@@ -222,7 +224,6 @@ export const ChatPane: React.FC<{
   const scrollRafRef = useRef<number | null>(null);
   const [activeTurnId, setActiveTurnId] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
-  const [scratchNoticeDismissed, setScratchNoticeDismissed] = useState(false);
 
   const syncActiveTurnFromScroll = () => {
     const container = scrollContainerRef.current;
@@ -384,8 +385,11 @@ export const ChatPane: React.FC<{
         </div>
       )}
 
-      {/* Subtle Unassigned Scratch Sandbox Banner (only shown after chat starts without a bound project) */}
-      {!isSplitMode && pane.messages.length > 0 && !config.workspaceDir && !scratchNoticeDismissed && (
+      {/* Subtle Unassigned Scratch Sandbox Banner (dismissed permanently once closed) */}
+      {!isSplitMode &&
+        pane.messages.length > 0 &&
+        !config.workspaceDir &&
+        !config.hideUnboundProjectBanner && (
         <div
           className="flex items-center justify-between gap-2 px-5 py-1.5 text-[11.5px]"
           style={{
@@ -416,8 +420,8 @@ export const ChatPane: React.FC<{
             </button>
             <button
               type="button"
-              onClick={() => setScratchNoticeDismissed(true)}
-              title="本次会话隐藏提示"
+              onClick={() => onDismissUnboundBanner?.()}
+              title="不再显示此提示"
               className="hh-btn-icon !h-5 !w-5"
             >
               <X className="h-3 w-3" />
@@ -582,11 +586,10 @@ export const ChatPane: React.FC<{
                         },
                         {
                           id: 'revert-user',
-                          label: '撤回此轮消息…',
+                          label: pane.running ? '中止并撤回此轮消息…' : '撤回此轮消息…',
                           icon: <RotateCcw className="h-3.5 w-3.5" />,
                           danger: true,
                           dividerBefore: true,
-                          disabled: pane.running,
                           onClick: () => onRequestRevert(pane.id, msg)
                         }
                       ])
@@ -631,34 +634,36 @@ export const ChatPane: React.FC<{
                       )}
                     </div>
 
-                    {/* Hover Revert & Copy controls (Antigravity message revert UX!) */}
-                    {!pane.running && (
-                      <div className="mt-1 flex items-center gap-1 opacity-0 transition-opacity duration-150 group-hover:opacity-100">
-                        <button
-                          type="button"
-                          onClick={() => copyMessage(msg.id, msg.content)}
-                          title="复制"
-                          className="rounded-md p-1 transition"
-                          style={{ color: 'var(--hh-fg-muted)' }}
-                          onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = 'var(--hh-muted)')}
-                          onMouseLeave={(e) => (e.currentTarget.style.backgroundColor = 'transparent')}
-                        >
-                          {copiedId === msg.id ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => onRequestRevert(pane.id, msg)}
-                          title="撤回此轮消息（可选回滚文件改动）"
-                          className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] transition"
-                          style={{ color: 'var(--hh-fg-muted)' }}
-                          onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = 'var(--hh-muted)')}
-                          onMouseLeave={(e) => (e.currentTarget.style.backgroundColor = 'transparent')}
-                        >
-                          <RotateCcw className="h-3 w-3" />
-                          <span>撤回</span>
-                        </button>
-                      </div>
-                    )}
+                    {/* Hover Revert & Copy controls (also available immediately while generating) */}
+                    <div className="mt-1 flex items-center gap-1 opacity-0 transition-opacity duration-150 group-hover:opacity-100">
+                      <button
+                        type="button"
+                        onClick={() => copyMessage(msg.id, msg.content)}
+                        title="复制"
+                        className="rounded-md p-1 transition"
+                        style={{ color: 'var(--hh-fg-muted)' }}
+                        onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = 'var(--hh-muted)')}
+                        onMouseLeave={(e) => (e.currentTarget.style.backgroundColor = 'transparent')}
+                      >
+                        {copiedId === msg.id ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onRequestRevert(pane.id, msg)}
+                        title={
+                          pane.running
+                            ? '中止当前回复并撤回此轮消息'
+                            : '撤回此轮消息（可选回滚文件改动）'
+                        }
+                        className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] transition"
+                        style={{ color: 'var(--hh-fg-muted)' }}
+                        onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = 'var(--hh-muted)')}
+                        onMouseLeave={(e) => (e.currentTarget.style.backgroundColor = 'transparent')}
+                      >
+                        <RotateCcw className="h-3 w-3" />
+                        <span>撤回</span>
+                      </button>
+                    </div>
                   </div>
                 );
               }

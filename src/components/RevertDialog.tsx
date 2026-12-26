@@ -11,9 +11,10 @@ export const RevertDialog: React.FC<{
   messagePreview: string;
   preview: TurnRevertPreview | null;
   loadingPreview: boolean;
+  wasRunning?: boolean;
   onConfirm: (rollbackFiles: boolean) => void;
   onCancel: () => void;
-}> = ({ messagePreview, preview, loadingPreview, onConfirm, onCancel }) => {
+}> = ({ messagePreview, preview, loadingPreview, wasRunning, onConfirm, onCancel }) => {
   const [rollbackFiles, setRollbackFiles] = useState(true);
   const files = preview?.files ?? [];
   const disabled = rollbackFiles && (loadingPreview || !preview?.revision || !!preview.blockedReason);
@@ -53,7 +54,9 @@ export const RevertDialog: React.FC<{
                 确认撤销
               </h3>
               <p className="text-[11.5px]" style={{ color: 'var(--hh-fg-muted)' }}>
-                将删除此条消息及之后的回复，并把原内容回填到输入框
+                {wasRunning
+                  ? '已中止当前回复，确认后将删除此轮消息并把原内容回填到输入框'
+                  : '将删除此条消息及之后的回复，并把原内容回填到输入框'}
               </p>
             </div>
           </div>

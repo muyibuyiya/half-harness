@@ -413,6 +413,7 @@ export interface HarnessConfig {
   defaultScratchDir: string;
   onboardingCompleted: boolean;
   autoCheckUpdates?: boolean;
+  hideUnboundProjectBanner?: boolean;
   customModelPricing?: Record<string, CustomModelPrice>;
   usageCurrency?: 'USD' | 'CNY';
   activePromptProfileId: string;

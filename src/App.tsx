@@ -1,9 +1,11 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Columns2, Layers, Plus, Sparkles } from 'lucide-react';
 import { ChatPane } from './components/ChatPane';
 import { CommandPalette } from './components/CommandPalette';
 import { CreateProjectModal } from './components/CreateProjectModal';
+import { EnsembleLaunchModal } from './components/EnsembleLaunchModal';
+import { GlobalTooltip } from './components/GlobalTooltip';
 import { TaskPanel } from './components/TaskPanel';
+import { UpdatePromptModal } from './components/UpdatePromptModal';
 import type {SuggestionAction} from './components/EnsembleSuggestion';
 import {TeamDialog,teamText,type TeamPreview} from './components/TeamDialog';
 import {invitationText,type JoinRequest} from '../shared/team';
@@ -224,9 +226,11 @@ export const App: React.FC = () => {
   });
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [manualOnboardingOpen, setManualOnboardingOpen] = useState(false);
-  const [revertTarget, setRevertTarget] = useState<{ paneId: string; message: ChatMessage } | null>(
-    null
-  );
+  const [revertTarget, setRevertTarget] = useState<{
+    paneId: string;
+    message: ChatMessage;
+    wasRunning?: boolean;
+  } | null>(null);
   const [revertPreview, setRevertPreview] = useState<TurnRevertPreview | null>(null);
   const [revertPreviewLoading, setRevertPreviewLoading] = useState(false);
   const [paneDrafts, setPaneDrafts] = useState<Record<string, { text: string; nonce: number }>>({});
@@ -292,6 +296,8 @@ export const App: React.FC = () => {
   const [focusedEnsemblePaneId, setFocusedEnsemblePaneId] = useState<string | null>(null);
   const [updateCheckResult, setUpdateCheckResult] = useState<UpdateCheckResult | null>(null);
   const [updateProgress, setUpdateProgress] = useState<UpdateProgressEvent | null>(null);
+  const [updateModalOpen, setUpdateModalOpen] = useState(false);
+  const [ensembleLaunchOpen, setEnsembleLaunchOpen] = useState(false);
 
   useEffect(() => {
     void window.halfHarness
@@ -713,13 +719,25 @@ export const App: React.FC = () => {
           existingLeadDraft.attachedFiles.length > 0)
     );
 
+    const isAutoDatedProject = (projectId: string | null | undefined): boolean => {
+      if (!projectId) return false;
+      const proj = st.projects.find((p) => p.id === projectId);
+      if (!proj || !/^\d{4}-\d{2}-\d{2}(-\d+)?$/.test(proj.name)) return false;
+      const normProj = proj.path.replace(/[\\/]+/g, '/').toLowerCase();
+      const normRoot = (cfg.defaultProjectsDir || '').replace(/[\\/]+/g, '/').replace(/\/$/, '').toLowerCase();
+      return Boolean(normRoot) && normProj.startsWith(`${normRoot}/`);
+    };
+
+    const rawFallbackProjectId =
+      projectIdOverride !== undefined ? projectIdOverride : st.activeProjectId;
+
     const targetProjectId = opts?.explicitProject
       ? projectIdOverride ?? null
       : hasUnsentDraft && draftPanesRef.current
         ? draftProjectIdRef.current
-        : projectIdOverride !== undefined
-          ? projectIdOverride
-          : st.activeProjectId;
+        : isAutoDatedProject(rawFallbackProjectId)
+          ? null
+          : rawFallbackProjectId;
 
     // Preserve current conversation's running panes in background instead of aborting them!
     if (activeConvIdRef.current && panesRef.current.length > 0) {
@@ -1639,9 +1657,59 @@ export const App: React.FC = () => {
   };
 
   const openEnsembleView = () => {
-    setCenterView('ensemble');
-    if (panes.length >= 2) {
+    if (panesRef.current.length >= 2) {
+      setCenterView('ensemble');
       setSidebarOpen(false);
+    } else {
+      setEnsembleLaunchOpen(true);
+    }
+  };
+
+  const handleQuickDownloadUpdate = async () => {
+    if (!updateCheckResult?.downloadUrl || !updateCheckResult.assetName) return;
+    setUpdateModalOpen(false);
+    const targetVersion = updateCheckResult.latestVersion ?? '';
+    setUpdateProgress({
+      stage: 'downloading',
+      downloadedBytes: 0,
+      totalBytes: updateCheckResult.assetSize ?? 0,
+      percent: 0,
+      assetName: updateCheckResult.assetName,
+      version: targetVersion
+    });
+    showToast(`正在后台下载 v${targetVersion}，可在左下角查看进度`);
+    const res = await window.halfHarness.downloadUpdate({
+      downloadUrl: updateCheckResult.downloadUrl,
+      assetName: updateCheckResult.assetName,
+      expectedSha256: updateCheckResult.expectedSha256
+    });
+    if (!res.ok) {
+      const state = await window.halfHarness.getUpdateState().catch(() => null);
+      if (state?.progress) {
+        setUpdateProgress(state.progress.stage === 'idle' ? null : state.progress);
+      }
+      if (state?.result) setUpdateCheckResult(state.result);
+      if (res.error && !/取消/.test(res.error)) {
+        showToast(res.error);
+      }
+    }
+  };
+
+  const handleQuickCancelUpdate = async () => {
+    await window.halfHarness.cancelUpdateDownload();
+    setUpdateProgress(null);
+    setUpdateModalOpen(false);
+    showToast('已取消更新下载');
+  };
+
+  const handleQuickInstallUpdate = async () => {
+    if (!updateProgress?.filePath) return;
+    const res = await window.halfHarness.installUpdate(updateProgress.filePath);
+    if (!res.ok && res.error) {
+      showToast(res.error);
+    } else {
+      setUpdateModalOpen(false);
+      if (res.message) showToast(res.message);
     }
   };
 
@@ -1684,6 +1752,22 @@ export const App: React.FC = () => {
     }));
   };
 
+  const handleRequestRevert = (paneId: string, message: ChatMessage) => {
+    const targetPane = panesRef.current.find((p) => p.id === paneId);
+    const wasRunning = Boolean(targetPane?.running);
+    if (wasRunning) {
+      void window.halfHarness.abortPane(paneId);
+      const stopped = panesRef.current.map((p) =>
+        p.id === paneId
+          ? { ...p, running: false, activeRunId: undefined, focus: null, pendingApproval: null }
+          : p
+      );
+      panesRef.current = stopped;
+      setPanes(stopped);
+    }
+    setRevertTarget({ paneId, message, wasRunning });
+  };
+
   const handleConfirmRevert = async (rollbackFiles: boolean) => {
     if (!revertTarget) return;
     const { paneId, message } = revertTarget;
@@ -1691,6 +1775,10 @@ export const App: React.FC = () => {
     if (!targetPane) {
       setRevertTarget(null);
       return;
+    }
+
+    if (targetPane.running) {
+      await window.halfHarness.abortPane(paneId);
     }
 
     const idx = targetPane.messages.findIndex((m) => m.id === message.id);
@@ -1720,8 +1808,18 @@ export const App: React.FC = () => {
     }
 
     const nextPanes = panesRef.current.map((p) =>
-      p.id === paneId ? { ...p, messages: keptMessages } : p
+      p.id === paneId
+        ? {
+            ...p,
+            running: false,
+            activeRunId: undefined,
+            focus: null,
+            pendingApproval: null,
+            messages: keptMessages
+          }
+        : p
     );
+    panesRef.current = nextPanes;
     setPanes(nextPanes);
     void persistCurrentConversation(nextPanes);
     pushDraftToPane(paneId, message.content);
@@ -1837,6 +1935,24 @@ export const App: React.FC = () => {
     let conversationId = activeConvIdRef.current;
     // Lazy conversation materialization: only enters sidebar on first sent message!
     if (conversationId === null) {
+      // Auto-create an isolated dated folder in defaultProjectsDir when no project was manually selected
+      let boundProjectId = draftProjectIdRef.current;
+      if (boundProjectId === null) {
+        try {
+          const created = await window.halfHarness.createProjectInRoot();
+          boundProjectId = created.project.id;
+          setStore(created.store);
+          storeRef.current = created.store;
+          setConfig(created.config);
+          configRef.current = created.config;
+          setDraftProjectId(boundProjectId);
+          draftProjectIdRef.current = boundProjectId;
+          void refreshWorkspaceMeta();
+        } catch {
+          // Keep unbound if root folder cannot be created
+        }
+      }
+
       const newConvId = `conv-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
       conversationId = newConvId;
       const derivedTitle =
@@ -1847,7 +1963,7 @@ export const App: React.FC = () => {
             : '新对话';
       const newConv: ConversationRecord = {
         id: newConvId,
-        projectId: draftProjectIdRef.current,
+        projectId: boundProjectId,
         title: derivedTitle,
         createdAt: Date.now(),
         updatedAt: Date.now(),
@@ -1952,17 +2068,28 @@ export const App: React.FC = () => {
     const turnIds = targetPane.messages.slice(idx).map((m) => m.id);
     let cancelled = false;
     setRevertPreviewLoading(true);
-    void window.halfHarness
-      .previewTurnRevert(turnIds)
-      .then((res) => {
-        if (!cancelled) setRevertPreview(res);
-      })
-      .catch(() => {
-        if (!cancelled) setRevertPreview({ hasCheckpoint: false, files: [], blockedReason: '无法获取文件预览，请重试。' });
-      })
-      .finally(() => {
+    void (async () => {
+      try {
+        const maxAttempts = revertTarget.wasRunning ? 14 : 1;
+        let lastRes: TurnRevertPreview | null = null;
+        for (let attempt = 0; attempt < maxAttempts; attempt++) {
+          if (cancelled) return;
+          const res = await window.halfHarness.previewTurnRevert(turnIds);
+          lastRes = res;
+          if (!res.blockedReason || !res.blockedReason.includes('正在执行任务') || attempt === maxAttempts - 1) {
+            break;
+          }
+          await new Promise((r) => window.setTimeout(r, 120));
+        }
+        if (!cancelled && lastRes) setRevertPreview(lastRes);
+      } catch {
+        if (!cancelled) {
+          setRevertPreview({ hasCheckpoint: false, files: [], blockedReason: '无法获取文件预览，请重试。' });
+        }
+      } finally {
         if (!cancelled) setRevertPreviewLoading(false);
-      });
+      }
+    })();
     return () => {
       cancelled = true;
     };
@@ -2124,7 +2251,7 @@ export const App: React.FC = () => {
             ? updateCheckResult.latestVersion
             : null
         }
-        onOpenUpdateSettings={() => setSettingsModal({ open: true, tab: 'general' })}
+        onOpenUpdateSettings={() => setUpdateModalOpen(true)}
         onGoBack={() => void navigateHistory(-1)}
         onGoForward={() => void navigateHistory(1)}
         onToggleSidebar={() => setSidebarOpen((v) => !v)}
@@ -2177,7 +2304,7 @@ export const App: React.FC = () => {
             updateProgress={updateProgress}
             onNewConversation={(projId) =>
               void startNewConversation(projId, undefined, {
-                explicitProject: projId !== undefined && projId !== store.activeProjectId
+                explicitProject: projId !== undefined
               })
             }
             onSelectConversation={(conv) => void loadConversationIntoView(conv, config)}
@@ -2226,6 +2353,7 @@ export const App: React.FC = () => {
               })
             }
             onOpenSettings={(tab) => setSettingsModal({ open: true, tab: tab ?? 'general' })}
+            onOpenUpdateModal={() => setUpdateModalOpen(true)}
             onOpenAutomations={() => setCenterView('automations')}
             onOpenPlugins={() => setCenterView('plugins')}
             onOpenSplitCollab={openEnsembleView}
@@ -2316,7 +2444,7 @@ export const App: React.FC = () => {
                   })
                 }
                 onResumePausedInbox={(id) => void handleResumePausedInbox(id)}
-                onRequestRevert={(paneId, message) => setRevertTarget({ paneId, message })}
+                onRequestRevert={handleRequestRevert}
                 onQuoteToComposer={pushDraftToPane}
                 onReviewFile={handleReviewFile}
                 onUndo={() => void handleUndo()}
@@ -2329,6 +2457,7 @@ export const App: React.FC = () => {
                 }}
                 onOpenMcpSettings={() => setSettingsModal({ open: true, tab: 'mcp' })}
                 onOpenLink={handleOpenLink}
+                onDismissUnboundBanner={() => void updatePartialConfig({ hideUnboundProjectBanner: true })}
                 onInspectTrace={handleInspectTrace}
                 onOpenWorkspaceFile={handleOpenWorkspaceFile}
               />
@@ -2444,103 +2573,6 @@ export const App: React.FC = () => {
               )}
             </React.Suspense>
 
-            {config && store && centerView === 'ensemble' && panes.length < 2 && (
-              <div className="hh-sheet-surface flex min-h-0 flex-1 flex-col items-center justify-center overflow-y-auto rounded-[14px] px-8 py-10">
-                <div className="w-full max-w-[740px] space-y-6">
-                  <div className="text-center">
-                    <div
-                      className="mx-auto mb-3.5 inline-flex h-12 w-12 items-center justify-center rounded-2xl"
-                      style={{ backgroundColor: 'var(--hh-accent-soft)', color: 'var(--hh-accent)' }}
-                    >
-                      <Columns2 className="h-6 w-6" />
-                    </div>
-                    <h2 className="text-[20px] font-semibold tracking-tight" style={{ color: 'var(--hh-fg)' }}>
-                      开启协奏工作区（Ensemble）
-                    </h2>
-                    <p className="mx-auto mt-1.5 max-w-[520px] text-[13px] leading-6" style={{ color: 'var(--hh-fg-muted)' }}>
-                      协奏支持 2–4 个独立模型席位同屏协作、共享白板、交叉审查与聚焦单窗切换。请选择启动方式（不会修改你当前的单窗对话，除非主动选择扩展）：
-                    </p>
-                  </div>
-
-                  <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        addSplitPane({
-                          handle: 'reviewer',
-                          approvalMode: 'read-only',
-                          promptProfileId: 'code-review'
-                        });
-                        setSidebarOpen(false);
-                      }}
-                      className="hh-sheet-surface group flex flex-col items-start rounded-2xl p-4 text-left transition hover:-translate-y-0.5"
-                    >
-                      <div
-                        className="mb-3 inline-flex h-9 w-9 items-center justify-center rounded-xl"
-                        style={{ backgroundColor: 'var(--hh-accent-soft)', color: 'var(--hh-accent)' }}
-                      >
-                        <Plus className="h-4 w-4" />
-                      </div>
-                      <div className="text-[13.5px] font-semibold" style={{ color: 'var(--hh-fg)' }}>
-                        扩展当前对话
-                      </div>
-                      <p className="mt-1 text-[12px] leading-5" style={{ color: 'var(--hh-fg-muted)' }}>
-                        保留当前聊天记录，立即在右侧添加一个只读审查席位进入分屏协作。
-                      </p>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={startFreshEnsembleConversation}
-                      className="hh-sheet-surface group flex flex-col items-start rounded-2xl p-4 text-left transition hover:-translate-y-0.5"
-                    >
-                      <div
-                        className="mb-3 inline-flex h-9 w-9 items-center justify-center rounded-xl"
-                        style={{ backgroundColor: 'var(--hh-green-bg)', color: 'var(--hh-green)' }}
-                      >
-                        <Sparkles className="h-4 w-4" />
-                      </div>
-                      <div className="text-[13.5px] font-semibold" style={{ color: 'var(--hh-fg)' }}>
-                        新建空白协奏
-                      </div>
-                      <p className="mt-1 text-[12px] leading-5" style={{ color: 'var(--hh-fg-muted)' }}>
-                        不影响现有单窗对话，直接开启一个干净的 2 席协奏会话。
-                      </p>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => openPresets(true)}
-                      className="hh-sheet-surface group flex flex-col items-start rounded-2xl p-4 text-left transition hover:-translate-y-0.5"
-                    >
-                      <div
-                        className="mb-3 inline-flex h-9 w-9 items-center justify-center rounded-xl"
-                        style={{ backgroundColor: 'var(--hh-amber-bg)', color: 'var(--hh-amber)' }}
-                      >
-                        <Layers className="h-4 w-4" />
-                      </div>
-                      <div className="text-[13.5px] font-semibold" style={{ color: 'var(--hh-fg)' }}>
-                        从组合与模板启动
-                      </div>
-                      <p className="mt-1 text-[12px] leading-5" style={{ color: 'var(--hh-fg-muted)' }}>
-                        一键选用双模型对比、开发与审查、总控小队模板或导入 JSON 组合。
-                      </p>
-                    </button>
-                  </div>
-
-                  <div className="flex justify-center">
-                    <button
-                      type="button"
-                      onClick={() => setCenterView('chat')}
-                      className="hh-btn-secondary px-4 py-1.5 text-[12px]"
-                    >
-                      返回当前对话
-                    </button>
-                  </div>
-                </div>
-              </div>
-            )}
-
             {config && store && centerView === 'ensemble' && panes.length >= 2 && (
               <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
                 <EnsembleHeaderBar
@@ -2649,7 +2681,7 @@ export const App: React.FC = () => {
                       })
                     }
                     onResumePausedInbox={(id) => void handleResumePausedInbox(id)}
-                    onRequestRevert={(paneId, message) => setRevertTarget({ paneId, message })}
+                    onRequestRevert={handleRequestRevert}
                     onQuoteToComposer={pushDraftToPane}
                     onReviewFile={handleReviewFile}
                     onUndo={() => void handleUndo()}
@@ -2662,6 +2694,7 @@ export const App: React.FC = () => {
                     }}
                     onOpenMcpSettings={() => setSettingsModal({ open: true, tab: 'mcp' })}
                     onOpenLink={handleOpenLink}
+                    onDismissUnboundBanner={() => void updatePartialConfig({ hideUnboundProjectBanner: true })}
                     onInspectTrace={handleInspectTrace}
                     onOpenWorkspaceFile={handleOpenWorkspaceFile}
                   />
@@ -2880,10 +2913,54 @@ export const App: React.FC = () => {
           messagePreview={revertTarget.message.content}
           preview={revertPreview}
           loadingPreview={revertPreviewLoading}
+          wasRunning={revertTarget.wasRunning}
           onConfirm={(rollbackFiles) => void handleConfirmRevert(rollbackFiles)}
           onCancel={() => setRevertTarget(null)}
         />
       )}
+
+      {updateModalOpen && (
+        <UpdatePromptModal
+          result={updateCheckResult}
+          progress={updateProgress}
+          runningCount={runningCount}
+          onDownload={() => void handleQuickDownloadUpdate()}
+          onCancelDownload={() => void handleQuickCancelUpdate()}
+          onInstall={() => void handleQuickInstallUpdate()}
+          onOpenReleasePage={(url) => void window.halfHarness.openExternalUrl(url)}
+          onOpenUpdateSettings={() => {
+            setUpdateModalOpen(false);
+            setSettingsModal({ open: true, tab: 'general' });
+          }}
+          onClose={() => setUpdateModalOpen(false)}
+        />
+      )}
+
+      {ensembleLaunchOpen && (
+        <EnsembleLaunchModal
+          onExpandCurrent={() => {
+            setEnsembleLaunchOpen(false);
+            addSplitPane({
+              handle: 'reviewer',
+              approvalMode: 'read-only',
+              promptProfileId: 'code-review'
+            });
+            setCenterView('ensemble');
+            setSidebarOpen(false);
+          }}
+          onStartFresh={() => {
+            setEnsembleLaunchOpen(false);
+            void startFreshEnsembleConversation();
+          }}
+          onOpenPresets={() => {
+            setEnsembleLaunchOpen(false);
+            openPresets(true);
+          }}
+          onClose={() => setEnsembleLaunchOpen(false)}
+        />
+      )}
+
+      <GlobalTooltip />
 
       {config && createProjectModal.open && (
         <CreateProjectModal
