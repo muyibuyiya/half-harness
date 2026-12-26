@@ -1,157 +1,185 @@
 <div align="center">
-  <h1>Half Harness</h1>
-  <p><strong>面向 Windows 的现代本地多模型 AI 编程与知识工作台</strong></p>
-  <p>
-    <a href="./README.md">English</a> ·
-    <strong>简体中文</strong> ·
-    <a href="./README.zh-TW.md">繁體中文</a> ·
-    <a href="./README.ja-JP.md">日本語</a>
-  </p>
-  <p>
-    <a href="https://halfharness.cn">官方网站</a> ·
-    <a href="https://halfharness.cn/download/latest">下载最新版安装包</a> ·
-    <a href="./LICENSE">Apache-2.0 开源协议</a>
-  </p>
+
+<img src="./assets/icon.png" width="82" alt="Half Harness">
+<h1>Half Harness</h1>
+<p><strong>Many Models. One Workspace.</strong><br>在 Windows 上，让多个模型在同一个项目里分工写代码、查资料、做评审。</p>
+
+<p><a href="./README.md">English</a> · <strong>简体中文</strong> · <a href="./README.zh-TW.md">繁體中文</a> · <a href="./README.ja-JP.md">日本語</a></p>
+
+<a href="https://github.com/muyibuyiya/half-harness/releases/latest"><img alt="最新版本" src="https://img.shields.io/github/v/release/muyibuyiya/half-harness?label=Release&color=2563eb&style=flat-square"></a>
+<img alt="Windows 10 / 11 x64" src="https://img.shields.io/badge/Windows-10%20%2F%2011%20x64-334155?style=flat-square">
+<a href="./LICENSE"><img alt="Apache License 2.0" src="https://img.shields.io/badge/License-Apache%202.0-047857?style=flat-square"></a>
+
+<p><a href="https://halfharness.cn/download/latest"><strong>↓ 下载 Windows 安装包</strong></a>　·　<a href="https://halfharness.cn">官网</a>　·　<a href="https://github.com/muyibuyiya/half-harness/releases/latest">版本说明</a>　·　<a href="https://github.com/muyibuyiya/half-harness/issues">反馈问题</a></p>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="./docs/assets/ensemble-zh-dark.png">
+  <img src="./docs/assets/ensemble-zh-light.png" width="100%" alt="三个分屏分别规划离线收藏、实现合并逻辑、评审重复收藏">
+</picture>
+
+<sub>Half Harness 1.1.5 实机界面 · Lumen 示例项目 · 对话、执行记录和用量均为演示数据</sub>
+
+<p><a href="#start">快速开始</a> · <a href="#team">多模型协作</a> · <a href="#models">模型接入</a> · <a href="#faq">常见问题</a> · <a href="#dev">源码构建</a></p>
+<p><a href="./CHANGELOG.md">更新日志</a> · <a href="./docs/plugins.md">插件开发</a> · <a href="./CONTRIBUTING.md">贡献指南</a> · <a href="./ROADMAP.md">路线图</a></p>
 </div>
 
----
+<a id="start"></a>
 
-## 项目简介
+## 第一次使用，先让模型读懂项目
 
-**Half Harness** 是一款基于 Electron + React + TypeScript 构建的开源本地 AI 智能体工作台，兼顾软件工程开发与知识文档处理场景。它融合了精致克制的桌面视觉体验与工程级底层能力：原生多协议模型支持、编排器与协奏多屏协作、持久化文件检查点回滚、真 ConPTY 终端、`ripgrep` 大仓极速搜索、多格式办公文档解析，以及可热加载的编程式插件 SDK。
+**Half Harness 不提供模型，也不收取模型调用费。**
 
----
+1. [下载安装包](https://halfharness.cn/download/latest)，在 Windows 10 或 11（x64）上安装。也可以从 [GitHub Releases](https://github.com/muyibuyiya/half-harness/releases/latest) 获取安装包和 `SHA256SUMS.txt`。
+2. 打开 **设置 → 模型与 API**。添加自己的 API 端点与密钥，或者连接已在本机配置好的 CLI，再选择模型。
+3. 打开项目文件夹，选择**仅只读**。试着发出这条请求，看看模型能否找到正确的代码和测试。
 
-## 核心特性
+> 请沿着一次用户操作，从界面追踪到数据保存的位置。列出经过的文件、关键函数和现有测试，先不要改代码。
 
-### 全协议多模型引擎与自动能力识别
-- **多协议一等公民**：原生支持 OpenAI Responses API（`/v1/responses`）、OpenAI 兼容 Chat Completions（含 DeepSeek 思考链多轮透传）、Anthropic Messages API（自动注入 **Prompt Caching 缓存断点**），以及**本地 CLI 桥接**（`dsh` / `codex` / `claude`，支持原生会话 ID 持久化续接）。
-- **思考强度与上下文自动匹配**：添加提供商后自动探测可用模型，并结合公开模型目录自动匹配思考档位（`关闭 / 极低 / 低 / 中 / 高 / 超高 / 最大`）与上下文窗口。
-- **高可靠执行引擎**：HTTP 429 / 5xx 指数退避自动重试、60 步长任务循环与相同调用死循环熔断保护（Loop Guard）、多会话后台并发运行与独立工作区绑定，以及实时 TTFT / TPS / 缓存命中率遥测浮窗。
+核对文件路径后，切换到**询问审批**再让它实现改动。
 
-### Orchestrator 编排器与 Ensemble 协奏协作
-- **Orchestrator 编排器**：主力规划模型拆解复杂任务并自动委派给轻量执行模型，支持独立配置执行子分屏权限。
-- **Ensemble 协奏分屏**：在单次会话中同屏开启多个不同模型，通过共享黑板与接力总线（`send_to_pane`）协同评审或分工。
-- **无头隔离调研子代理**：内置只读 `research_subagent`，在独立临时上下文中深度检索大仓库代码与资料，避免撑爆主对话上下文。
+<a id="team"></a>
 
-### 工程级工具管线、安全策略与检查点回滚
-- **只读工具并发屏障**：模型单轮同时发起多个只读工具调用时自动 `Promise.all` 并发提速，写文件与命令调用在屏障处按序审批。
-- **内置 `ripgrep`**：毫秒级大仓代码搜索（`grep_files`）与自动遵循 `.gitignore` 的 `@文件` 引用补全。
-- **原子化多点编辑（`edit_file`）**：支持 `edits` 数组批量精确替换，全部预校验通过后一次性落盘，任一片段失败即整体回滚。
-- **统一策略引擎 `PolicyEngine`**：
-  - 四档审批模式（`仅只读` / `询问审批` / `自动执行` / `完全放行`）+ 只读 **规划模式（Plan Mode）**。
-  - 链式命令拆分校验（识别 `;`、`&&`、`||`、`|` 与子命令替换），封堵白名单前缀绕过，同时避免对 `Format-List` 等 PowerShell 命令误报。
-  - 文件系统沙箱边界保护：自动识别并提示工作区外写入、系统目录保护与敏感凭证路径（如 `~/.ssh`）。
-- **持久化工作区检查点与撤回**：
-  - 每轮对话执行前自动生成工作区检查点：Git 仓库使用独立临时 `GIT_INDEX_FILE` 影子树（**绝不污染 `git log` 或 `git stash`**）；非 Git 目录使用基于 SHA-1 内容寻址的增量快照。
-  - 重启应用不丢失，完整覆盖 `write_file`、`edit_file`、`run_command` 与本地 CLI 造成的文件修改/新增/删除，撤回前可实时预览受影响文件列表。
-- **真交互式 PTY 终端与后台进程管理**：内置 `@lydell/node-pty`（Windows ConPTY）+ `xterm.js` 真彩色交互终端；提供 `start_background_process` / `read_process_output` / `stop_background_process` 工具并在右侧抽屉实时展示与一键停止后台服务。
-- **内置 Chromium 浏览器与多格式文档解析**：右侧抽屉内置浏览器与智能体页面操作工具；内置纯 JS 文档解析器，支持直接读取或附件上传 **PDF、DOCX、XLSX/XLS/ODS、CSV/TSV**。
+## 一个需求，三种分工
 
-### 跨端插件兼容与 Creator Mode 插件共创
-- **兼容主流 Harness 生态**：一键发现并挂载 Antigravity、Claude Code、Codex、Cursor 或本地目录的 Skills、Commands、Rules 与 MCP 服务。
-- **可编程插件 SDK**：支持在 `plugin.json` 中注册自定义 Node 工具（`tools/*.cjs`）、生命周期钩子（`beforeTool` / `afterTool` / `afterTurn`）以及沙箱隔离的 HTML/CSS/JS 自定义 UI 面板（自动注入主题 CSS 变量与 `window.halfHarnessPlugin` 桥接 SDK）。
-- **Creator Mode 共创模式**：安装市场内置的「Creator Mode · 插件共创套件」后，直接用自然语言描述你想要的小工具或侧边栏面板，AI 会自动编写代码并热挂载到右侧「扩展」标签页中。
+以首图的离线阅读列表为例。用户离线时收藏了一篇文章，重新联网两次，列表里应该有几条？把“只保留一条，且保留最新编辑”写进共享黑板，三个分屏就能围绕同一个验收条件工作。
 
-### 安全隐私与原生 Windows 体验
-- **系统级 API 密钥加密**：通过 Windows DPAPI（Electron `safeStorage`）加密落盘，告别明文密钥。
-- **分文件存储与图片去重**：每个会话独立 JSON 存储，截图附件按 SHA-1 去重外置，长对话流畅无卡顿。
-- **脱敏诊断与配置备份**：一键导出隐去全部密钥的诊断报告，以及不含密钥的可分享配置/提示词方案包。
-- **4 套主题 × 4 种语言**：浅色 / 深色 / 毛玻璃 / 液态玻璃；简体中文 / 繁體中文 / English / 日本語；内置 MiSans 可变字体调节与自定义快捷键。
-- **高分矢量 Windows 安装器**：定制 Per-Monitor DPI v2 WPF 单文件 `Setup.exe`，自动跟随系统深浅色、支持「右键文件夹用 Half Harness 打开」与干净卸载。
+| 协作方式 | 谁来分工 | 适合做什么 |
+| --- | --- | --- |
+| **Ensemble** | 你选择各分屏的模型，可统一群发，也可单独提问 | 让 `@lead` 定规则、`@build` 写代码、`@review` 找反例 |
+| **Orchestrator** | 主控模型拆解任务并委派给执行分屏 | 把实现和测试交给工作模型，单独设置它的权限 |
+| **Research subagent** | 主模型调用只读调研子代理 | 在独立上下文中检索代码，带回结论和依据 |
 
----
+想把评审意见交给实现者？直接转发给对应分屏，或由模型通过 `send_to_pane` 接力。共享黑板按会话隔离。
 
-## 快速开始
+## 从执行轨迹看到上下文占用
 
-### 方式一：直接下载 Windows 安装包（推荐）
-直接点击 [halfharness.cn/download/latest](https://halfharness.cn/download/latest) 或前往 [Releases 页面](https://github.com/muyibuyiya/half-harness/releases/latest) 下载最新版 **`Half-Harness-<version>-Setup.exe`**，双击即可完成高分安装（应用内置自动更新，后续版本可一键静默升级）。
+| 执行轨迹 · Trajectory | 上下文分析 · Context |
+| :--- | :--- |
+| [![用户、模型和工具三条泳道中的调用顺序](./docs/assets/trace-zh.png)](./docs/assets/trace-zh.png) | [![上下文组成、工具定义和逐轮增长](./docs/assets/context-zh.png)](./docs/assets/context-zh.png) |
+| 查看每一步读了哪些文件、调用了什么工具，再跳回原消息核对结果。 | 检查系统提示词、工具定义和历史消息各占多少空间，再决定是否压缩。 |
 
-### 方式二：从源码运行与构建
+### 撤回前，先看清会影响哪些文件
 
-#### 环境要求
-- Windows 10 / 11（x64）
-- Node.js 20+（推荐 Node.js 22+）
-- Git（可选，用于 Git 评审与 Git 影子树检查点）
+撤回一轮对话时，可以只撤回消息，也可以预览文件清单后一起还原。若其他会话的改动混在同一目录里，或预览后文件发生变化，程序会停止自动还原。
 
-#### 开发与测试
+<details>
+<summary>查看撤回预览与备份范围</summary>
+
+![撤回对话时预览一个修改文件和一个新增文件](./docs/assets/undo-zh.png)
+
+Git 项目使用独立临时索引，范围限定在打开的工作区。非 Git 项目记录扫描到的文件元数据，最多备份 1,500 个文件的内容，每个不超过 2 MiB。忽略目录和符号链接不在备份范围内。未备份文件发生变化、旧检查点缺少范围信息等情况可能阻止还原。重要文件请另行备份。
+
+</details>
+
+<a id="models"></a>
+
+## 接入你已有的模型和工具
+
+| 接入方式 | 连接目标 | 使用提示 |
+| --- | --- | --- |
+| OpenAI Responses | `/v1/responses` | 使用 Responses 接口的模型 |
+| Chat Completions | DeepSeek 或其他 OpenAI 兼容端点 | 也能连接提供兼容接口的本地推理服务 |
+| Anthropic Messages | `/v1/messages` | 支持 Anthropic 提示词缓存 |
+| 本地 CLI | `codex` · `claude` · `dsh` | 使用本机已有的登录与配置，支持原生会话续接 |
+
+工具调用、图片输入和思考强度取决于具体模型与端点。接入后可先用只读任务验证工具调用。
+
+## 除了写代码，还可以做什么？
+
+- **核对资料** · 将 PDF、DOCX、XLSX/XLS/ODS、CSV/TSV 作为附件，让模型对照需求文档和测试表，列出没有覆盖的条目。
+- **运行与检查** · 在同一窗口用 `ripgrep` 检索项目、用 ConPTY 终端运行测试，在内置浏览器查看页面并审阅 Git 差异。
+- **安排例行工作** · 按工作日、间隔或 Cron 调度任务。用量页按项目和模型汇总 Token，可按自定义单价估算用量金额。
+- **扩展工作台** · 连接 MCP 服务，导入 Skills、Commands 与 Rules。安装 Creator Mode 后，可以用自然语言描述并生成自定义工具或侧栏面板。
+
+<details>
+<summary>外观 · 同一段代码在四种主题下的效果</summary>
+
+![浅色、深色、毛玻璃与液态玻璃主题](./docs/assets/themes.png)
+
+支持简体中文、繁體中文、English 和日本語，可调整字体、字号与快捷键。
+
+</details>
+
+<details>
+<summary>常用斜杠命令</summary>
+
+| 命令 | 作用 |
+| --- | --- |
+| `/plan` | 切换只读规划模式 |
+| `/mode read-only` · `/mode ask` | 切换到仅只读或询问审批 |
+| `/orchestrator` | 切换当前分屏的主控角色 |
+| `/compact` | 将较早的对话压缩为摘要 |
+| `/undo` | 撤销文件修改。若要按对话轮次撤回，请使用消息上的撤回按钮 |
+| `/clear` | 清空当前分屏的对话 |
+| `/settings` · `/mcp` | 打开设置或重新连接 MCP 服务 |
+
+</details>
+
+<details>
+<summary>技术细节 · 执行引擎、插件与 Windows 集成</summary>
+
+- 智能体对 HTTP 429 和 5xx 响应使用指数退避重试。符合条件的只读工具可并发执行，每轮最多 60 步，连续重复调用相同工具和参数时触发保护。
+- `edit_file` 在写入前逐一校验全部替换项。切换会话后，排队的消息仍由原分屏继续处理。
+- 可以发现 Antigravity、Claude Code、Codex 和 Cursor 的本地扩展。通过 `plugin.json` 注册 Node.js 工具和使用 `window.halfHarnessPlugin` 的 HTML 面板。
+- Windows 安装器可添加文件夹右键菜单。应用内更新在启动安装器前复核 SHA-256。
+
+</details>
+
+<a id="faq"></a>
+
+## 常见问题与数据隐私
+
+**需要自己准备模型吗？**
+
+需要。你可以使用自己的 API、兼容的本地推理服务或已配置的 CLI。第三方服务如有费用，由你与服务商直接结算。用量页显示的金额仅供估算。
+
+**可以完全在本机运行吗？**
+
+可以接入本地推理服务。是否离线取决于模型、CLI、MCP 和插件的配置。选择远程服务时，提示词、文件内容和工具结果可能发送给该服务。
+
+**会话与密钥保存在哪里？**
+
+默认目录为 `%AppData%\Half Harness\`。`conversations/` 保存会话，`attachments/` 保存附件，`checkpoints/` 保存检查点。密钥写入 `config-v3.json` 时优先使用 Windows DPAPI。若系统加密不可用或失败，可能以明文保存，请勿分享原始配置文件。
+
+**怎样限制模型能做的事？**
+
+内置工具有仅只读、询问审批、自动执行、完全放行四档。建议从只读开始。外部 CLI 和插件可以运行自己的代码，请单独检查它们的权限和来源。
+
+<a id="dev"></a>
+
+## 从源码运行
+
+开发环境推荐 Windows x64、Node.js 24 和 Git。普通安装不需要 Node.js。
+
 ```powershell
 git clone https://github.com/muyibuyiya/half-harness.git
-cd half-harness
-npm install
-
-# 运行 Vitest 自动化单元测试
-npm run test
-
-# 运行 TypeScript 类型检查
-npm run typecheck
-
-# 启动开发模式
-npm run dev
+Set-Location half-harness
+npm.cmd ci
+npm.cmd run dev
 ```
 
-#### 构建便携版与单文件安装程序
+<details>
+<summary>测试、打包与源码导航</summary>
+
 ```powershell
-# 打包独立便携版目录：release/Half-Harness-<version>/
-npm run package
-
-# 打包便携版 + 高分矢量单文件安装包：release/Half-Harness-<version>-Setup.exe
-npm run package:installer
+npm.cmd test
+npm.cmd run typecheck
+npm.cmd run build
+npm.cmd run package
+npm.cmd run package:installer
 ```
 
----
+`package` 生成便携目录，`package:installer` 另生成 WPF 安装包。产物在 `release/`，构建安装器需要 .NET Framework 4.8 的 C# 编译器。
 
-## 目录结构
+- [`src/`](./src) · [`shared/types.ts`](./shared/types.ts) — React 界面与共享类型
+- [`agent.ts`](./electron/core/agent.ts) · [`sessionManager.ts`](./electron/core/sessionManager.ts) — 智能体执行循环、后台会话与分屏调度
+- [`providers/`](./electron/core/providers) · [`tools.ts`](./electron/core/tools.ts) · [`policy.ts`](./electron/core/policy.ts) — 模型适配、工具调用与审批策略
+- [`snapshots.ts`](./electron/core/snapshots.ts) · [`pluginRuntime.ts`](./electron/core/pluginRuntime.ts) — 工作区检查点与插件运行时
 
-```text
-half-harness/
-├── shared/                     # 前后端共享的唯一 TypeScript 类型真相源
-├── electron/
-│   ├── main.ts                 # Electron 主进程入口与生命周期
-│   ├── preload.ts              # 类型安全的 contextBridge API
-│   ├── ipc/                    # 按领域拆分的 IPC 路由模块
-│   └── core/
-│       ├── agent.ts            # 智能体主循环、只读并发屏障与循环熔断
-│       ├── policy.ts           # 统一策略引擎（FS 沙箱 + 链式命令拆分校验）
-│       ├── tools.ts            # 内置工具集（ripgrep、原子多点编辑、文档、浏览器）
-│       ├── toolRegistry.ts     # 可扩展插件工具与生命周期钩子注册表
-│       ├── plugins.ts          # 跨端插件扫描与市场管理
-│       ├── pluginRuntime.ts    # 可编程插件热加载引擎与共创脚手架
-│       ├── snapshots.ts        # 持久化 Git 影子树与增量文件检查点
-│       ├── store.ts            # 会话分文件存储与 SHA-1 附件去重
-│       ├── secretStore.ts      # 系统级 DPAPI 密钥加解密封装
-│       ├── terminal.ts         # ConPTY（@lydell/node-pty）真终端管理
-│       ├── processManager.ts   # 后台常驻进程管理器
-│       ├── documents.ts        # PDF / DOCX / XLSX / CSV 多格式解析器
-│       ├── diagnostics.ts      # 脱敏诊断包与便携配置导入导出
-│       └── providers/          # OpenAI Responses/Chat、Anthropic 缓存、本地 CLI、重试
-├── src/                        # React 19 + Tailwind CSS v4 渲染端界面
-│   ├── components/             # 对话工作台、xterm.js 终端、沙箱插件面板等组件
-│   ├── i18n/                   # 四语言词典（zh-CN / zh-TW / en-US / ja-JP）
-│   └── assets/                 # 模型品牌 SVG 图标
-├── installer/HalfHarnessSetup/ # Per-Monitor DPI v2 WPF 矢量安装/卸载程序源码
-├── scripts/                    # esbuild、便携打包与单文件安装器打包脚本
-└── tests/                      # Vitest 自动化单元测试套件
-```
+</details>
 
 ---
 
-## 配置与数据存储
+第三方资源 · [MiSans](./public/fonts/MiSans-VF.ttf) 字体归小米所有，适用 MiSans 字体许可协议。[模型品牌图标](./src/assets/brand-icons) 来自 `@lobehub/icons`。
 
-无需手动配置 `.env` 文件，所有设置与加密密钥均可在应用界面中完成，并保存在 `%AppData%\Half Harness\`：
-- `config-v3.json`：应用配置与经 DPAPI 加密的 API Key（`enc:v1:...`）
-- `sessions-index.json` + `conversations/` + `attachments/`：分文件对话记录与去重图片附件
-- `checkpoints/`：持久化文件回滚检查点
-
----
-
-## 第三方资源声明
-
-- **MiSans 字体**（`public/fonts/MiSans-VF.ttf`）：版权归小米科技有限责任公司所有，依据 MiSans 字体知识产权许可协议免费商用与随项目分发。
-- **模型品牌图标**（`src/assets/brand-icons/`）：来源于 `@lobehub/icons`。
-
----
-
-## 开源协议
-
-本项目基于 [Apache License 2.0](./LICENSE) 开源。Copyright © 2026 sunset (`muyibuyiya`)。
+[Apache License 2.0](./LICENSE) · Copyright © 2026 sunset ([muyibuyiya](https://github.com/muyibuyiya))

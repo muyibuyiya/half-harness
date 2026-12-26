@@ -1,0 +1,28 @@
+name: Feature request / 功能建议
+description: Describe a workflow you want to improve / 描述希望改进的使用流程
+title: "[Feature] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Check the [roadmap](https://github.com/muyibuyiya/half-harness/blob/main/ROADMAP.md) and existing issues first.
+        请先查看路线图和已有建议。请勿提交密钥、私有代码或个人数据。
+  - type: textarea
+    id: scenario
+    attributes:
+      label: What are you trying to do? / 你想完成什么任务？
+      description: Describe the current steps and where you get stuck. / 描述当前步骤与遇到的困难。
+    validations:
+      required: true
+  - type: textarea
+    id: outcome
+    attributes:
+      label: What would success look like? / 怎样算解决了问题？
+      description: Give one example with inputs and expected results. / 举例说明输入与期望结果。
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Workarounds and constraints / 现有替代方案与限制
+      description: Mention offline use, approval requirements or model compatibility if relevant. / 可补充离线使用、审批要求或模型兼容性。

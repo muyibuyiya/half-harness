@@ -1,92 +1,185 @@
 <div align="center">
-  <h1>Half Harness</h1>
-  <p><strong>Windows 向けのモダンなローカル・マルチモデル AI コーディング＆ナレッジワークベンチ</strong></p>
-  <p>
-    <a href="./README.md">English</a> ·
-    <a href="./README.zh-CN.md">简体中文</a> ·
-    <a href="./README.zh-TW.md">繁體中文</a> ·
-    <strong>日本語</strong>
-  </p>
-  <p>
-    <a href="https://halfharness.cn">公式サイト</a> ·
-    <a href="https://halfharness.cn/download/latest">最新インストーラーをダウンロード</a> ·
-    <a href="./LICENSE">Apache-2.0 ライセンス</a>
-  </p>
+
+<img src="./assets/icon.png" width="82" alt="Half Harness">
+<h1>Half Harness</h1>
+<p><strong>Many Models. One Workspace.</strong><br>複数のモデルで、ひとつのプロジェクトを設計・実装・レビューできる Windows アプリ。</p>
+
+<p><a href="./README.md">English</a> · <a href="./README.zh-CN.md">简体中文</a> · <a href="./README.zh-TW.md">繁體中文</a> · <strong>日本語</strong></p>
+
+<a href="https://github.com/muyibuyiya/half-harness/releases/latest"><img alt="最新リリース" src="https://img.shields.io/github/v/release/muyibuyiya/half-harness?label=Release&color=2563eb&style=flat-square"></a>
+<img alt="Windows 10 / 11 x64" src="https://img.shields.io/badge/Windows-10%20%2F%2011%20x64-334155?style=flat-square">
+<a href="./LICENSE"><img alt="Apache License 2.0" src="https://img.shields.io/badge/License-Apache%202.0-047857?style=flat-square"></a>
+
+<p><a href="https://halfharness.cn/download/latest"><strong>↓ Windows 版をダウンロード</strong></a>　·　<a href="https://halfharness.cn">公式サイト</a>　·　<a href="https://github.com/muyibuyiya/half-harness/releases/latest">リリースノート</a>　·　<a href="https://github.com/muyibuyiya/half-harness/issues">問題を報告</a></p>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="./docs/assets/ensemble-jp-dark.png">
+  <img src="./docs/assets/ensemble-jp-light.png" width="100%" alt="オフライン保存の設計、実装、レビューを並行して進める 3 つのペイン">
+</picture>
+
+<sub>Half Harness 1.1.5 の実際の画面です。架空のプロジェクト Lumen の会話、実行履歴、使用量はデモ用のデータです。</sub>
+
+<p><a href="#start">はじめに</a> · <a href="#team">モデルの連携</a> · <a href="#models">接続方法</a> · <a href="#faq">よくある質問</a> · <a href="#dev">ビルド</a></p>
+<p><a href="./CHANGELOG.md">変更履歴</a> · <a href="./docs/plugins.md">プラグイン開発</a> · <a href="./CONTRIBUTING.md">貢献ガイド</a> · <a href="./ROADMAP.md">ロードマップ</a></p>
 </div>
 
----
+<a id="start"></a>
 
-## 概要
+## まずはコードの流れを質問してみましょう
 
-**Half Harness** は Electron + React + TypeScript で構築されたオープンソースのローカル AI エージェント・ワークベンチです。洗練されたデスクトップ UI に加え、マルチプロトコル API ファーストクラス対応、オーケストレーター／アンサンブル分割ペイン協働、永続ファイルチェックポイント復元、ConPTY ターミナル、`ripgrep` 高速コード検索、ドキュメント解析、そしてホットリロード可能なプログラマブル・プラグイン SDK を備えています。
+**Half Harness はモデルを提供しておらず、モデルの呼び出しに対する課金も行いません。**
 
----
+1. Windows 10 / 11（x64）用の[インストーラー](https://halfharness.cn/download/latest)を実行します。[GitHub Releases](https://github.com/muyibuyiya/half-harness/releases/latest) ではインストーラーと `SHA256SUMS.txt` を入手できます。
+2. **設定 → モデル & API** で、利用する API のエンドポイントとキーを入力するか、設定済みの CLI を接続し、モデルを選びます。
+3. プロジェクトのフォルダーを開き、**読み取り専用**にします。コードを見て答え合わせができる質問から始めましょう。
 
-## 主な機能
+> 画面での操作をひとつ選び、データが保存されるまでの処理を追ってください。関連するファイル、主要な関数、既存のテストを挙げてください。コードはまだ変更しないでください。
 
-### マルチプロトコル・エンジンと能力自動判別
-- **ネイティブ対応プロトコル**：OpenAI Responses API (`/v1/responses`)、OpenAI 互換 Chat Completions（DeepSeek 思考チェーン保持対応）、Anthropic Messages API（**Prompt Caching ブレークポイント自動注入**）、ローカル CLI ブリッジ（`dsh` / `codex` / `claude`、ネイティブセッション永続化対応）。
-- **思考レベルとコンテキスト容量の自動マッチング**：モデル一覧を自動取得し、推論強度（`オフ / 極低 / 低 / 中 / 高 / 超高 / 最大`）とコンテキスト上限を自動設定。
-- **高い信頼性**：HTTP 429 / 5xx の指数バックオフ自動リトライ、60 ステップ対応＆無限ループ検出（Loop Guard）、複数会話のバックグラウンド並列実行、TTFT / TPS / キャッシュヒット率のリアルタイム計測。
+ファイルの場所を確認したら、変更のたびに承認を求めるモードに切り替えて実装を依頼できます。
 
-### Orchestrator ＆ Ensemble マルチモデル協働
-- **Orchestrator（編排器）**：主力プランナーモデルがタスクを分解し、軽量ワーカーペインへ自動委譲。
-- **Ensemble（協奏）**：1 画面に複数モデルを並べて起動し、共有ボードとメッセージバス（`send_to_pane`）で協働。
-- **分離リサーチ・サブエージェント**：読み取り専用のヘッドレス `research_subagent` が独立コンテキストで大規模コードベースを調査。
+<a id="team"></a>
 
-### エンジニアリング向けツール・セキュリティ・チェックポイント
-- **読み取り並列実行バリア**：連続する読み取り専用ツールを `Promise.all` で並列実行し、書き込みやコマンドは安全に直列制御。
-- **同梱 `ripgrep`**：`.gitignore` 対応の超高速コード検索と `@ファイル` 参照。
-- **アトミック複数編集（`edit_file`）**：複数箇所の変更を事前検証し、失敗時は一切の部分書き込みを残さずロールバック。
-- **統合 `PolicyEngine`**：4 段階権限（`読み取り専用` / `承認確認` / `自動実行` / `完全許可`）＋ **Plan Mode**、連鎖シェルコマンド分割検証、ワークスペース外書き込み／機密パス（`~/.ssh` 等）保護。
-- **永続チェックポイント復元**：各ターン前に Git 独立シャドウツリー（`git log` / `git stash` を汚さない）または SHA-1 差分スナップショットを保存。アプリ再起動後も変更ファイルをプレビュー付きで正確に復元可能。
-- **真の PTY ターミナル＆バックグラウンドプロセス管理**：Windows ConPTY（`@lydell/node-pty`）+ `xterm.js` と、エージェント起動サーバーのログ閲覧・ワンクリック停止パネル。
-- **内蔵 Chromium ブラウザ＆ドキュメント解析**：**PDF / DOCX / XLSX / XLS / ODS / CSV / TSV** を純粋 JS で直接読み取り・添付可能。
+## ひとつの機能を 3 つの視点から検討する
 
-### クロスハーネス・プラグイン互換 ＆ Creator Mode
-- Antigravity / Claude Code / Codex / Cursor やローカルフォルダの Skills・Commands・Rules・MCP サーバーをそのままマウント可能。
-- プログラマブル・プラグイン SDK によりカスタム Node ツール・ライフサイクルフック・サンドボックス UI パネルを追加でき、**Creator Mode** で自然言語からリアルタイムにプラグインを作成・ホットマウントできます。
+冒頭の例では、オフラインで保存した記事を扱います。再接続を 2 回繰り返すと、記事は何件になるでしょうか。「記事 ID ごとに 1 件だけ残し、最新の編集を優先する」と共有ボードに書けば、全員が同じ条件で動作を確認できます。
 
-### セキュリティ・Windows ネイティブ体験
-- Windows DPAPI（`Electron safeStorage`）による API キー暗号化保存、会話ごとのファイル分割＋SHA-1 画像重複排除。
-- 機密情報を自動マスクする診断レポート出力と、安全な設定エクスポート／インポート。
-- 4 テーマ（ライト / ダーク / フロストガラス / リキッドガラス）× 4 言語対応、システム配色に追従する Per-Monitor DPI v2 ベクター WPF 単一ファイルインストーラー付属。
+| 連携方法 | 役割の決め方 | 使用例 |
+| --- | --- | --- |
+| **Ensemble** | ペインごとにモデルを選び、一斉にも個別にも指示を送れます | `@lead` が仕様を決め、`@build` が実装し、`@review` が例外を探します |
+| **Orchestrator** | 主担当のモデルがタスクを分けて各ペインに割り当てます | 実装とテストを委任し、担当ごとに権限を設定します |
+| **Research subagent** | 主担当が読み取り専用の調査エージェントを呼び出します | 独立したコンテキストでリポジトリを検索し、根拠と結論を返します |
 
----
+レビュー結果は実装担当のペインに転送できます。モデル同士で作業を引き継ぐには `send_to_pane` を使います。共有ボードは会話ごとに独立しています。
 
-## クイックスタート
+## 実行履歴とコンテキストの内訳を確認する
 
-### 方法 1：Windows インストーラーをダウンロード（推奨）
-[halfharness.cn/download/latest](https://halfharness.cn/download/latest) または [Releases](https://github.com/muyibuyiya/half-harness/releases/latest) から最新の **`Half-Harness-<version>-Setup.exe`** をダウンロードして実行してください。
+| 実行の軌跡 · Trajectory | コンテキスト分析 · Context |
+| :--- | :--- |
+| [![ユーザー、モデル、ツールの動きを示す 3 本のレーン](./docs/assets/trace-en.png)](./docs/assets/trace-en.png) | [![コンテキストの内訳、ツール定義、ターンごとのトークン数](./docs/assets/context-en.png)](./docs/assets/context-en.png) |
+| 呼び出したツールや対象ファイルを調べ、元のメッセージに戻って結果を確認できます。 | システムプロンプト、ツール定義、履歴の占有率を見てから、圧縮するかどうかを判断できます。 |
 
-### 方法 2：ソースからビルド・起動
+### 取り消す前に、対象のファイルを確認
+
+会話だけを巻き戻すか、変更一覧を確認してファイルも復元するかを選べます。別の会話の変更が混在する場合や、プレビュー後にファイルが変わった場合は、自動復元を中止します。
+
+<details>
+<summary>復元プレビューとバックアップの範囲</summary>
+
+![変更されたファイルと新規ファイルを各 1 件表示した復元画面](./docs/assets/undo-en.png)
+
+Git では開いている作業フォルダーを対象に一時インデックスを使います。Git 以外では検出したファイルの情報を記録し、各 2 MiB 以下のファイルを最大 1,500 件までバックアップします。除外ディレクトリとシンボリックリンクは対象外です。未保存のファイルに変更がある場合や古いチェックポイントに範囲情報がない場合は、復元できないことがあります。重要なデータは別途バックアップしてください。
+
+</details>
+
+<a id="models"></a>
+
+## お使いのモデルやツールを接続する
+
+| 接続方法 | 接続先 | 補足 |
+| --- | --- | --- |
+| OpenAI Responses | `/v1/responses` | Responses API を提供するモデル向け |
+| Chat Completions | DeepSeek などの OpenAI 互換エンドポイント | 互換 API を備えたローカル推論サーバーにも接続可能 |
+| Anthropic Messages | `/v1/messages` | Anthropic のプロンプトキャッシュに対応 |
+| ローカル CLI | `codex` · `claude` · `dsh` | 既存のログイン情報と設定を利用し、CLI のセッションを再開できます |
+
+ツール呼び出し、画像入力、推論強度の設定はモデルと接続先によって異なります。まずは読み取り専用のタスクでツールの動作を確認してください。
+
+## コードを書く以外の使い方
+
+- **仕様とテストを照合する** · PDF や DOCX の仕様書とテスト一覧を添付して、未検証の要件を探せます。表形式のファイルは XLSX、XLS、ODS、CSV、TSV に対応しています。
+- **実行して確認する** · `ripgrep` で検索し、ConPTY ターミナルでテストを実行。内蔵ブラウザーで画面を確認し、同じウィンドウで Git の差分をレビューできます。
+- **定期作業を予約する** · 平日、一定間隔、Cron でタスクを実行できます。使用量はプロジェクト別・モデル別に集計し、任意の単価で概算額を表示できます。
+- **機能を拡張する** · MCP サーバーを接続し、Skills、Commands、Rules を取り込めます。Creator Mode を導入すると、独自ツール、サイドパネルを自然言語で指定して生成できます。
+
+<details>
+<summary>外観 · 同じコードを 4 つのテーマで比較</summary>
+
+![ライト、ダーク、すりガラス、リキッドガラスの各テーマ](./docs/assets/themes.png)
+
+日本語、English、简体中文、繁體中文に対応。フォント、文字サイズ、ショートカットも変更できます。
+
+</details>
+
+<details>
+<summary>スラッシュコマンド一覧</summary>
+
+| コマンド | 操作 |
+| --- | --- |
+| `/plan` | 読み取り専用の計画モードを切り替える |
+| `/mode read-only` · `/mode ask` | 読み取り専用または承認を求めるモードに切り替える |
+| `/orchestrator` | 現在のペインを主担当にする、または解除する |
+| `/compact` | 過去の会話を要約する |
+| `/undo` | ファイル変更を元に戻す。ターン全体を取り消すにはメッセージ上の取り消し操作を使う |
+| `/clear` | 現在のペインの会話を消去する |
+| `/settings` · `/mcp` | 設定を開く、または MCP サーバーに再接続する |
+
+</details>
+
+<details>
+<summary>技術情報 · 実行エンジン、プラグイン、Windows との連携</summary>
+
+- HTTP 429 や 5xx の応答には待ち時間を段階的に延ばして再試行します。条件を満たす読み取り専用ツールは並行実行できます。1 ターンは最大 60 ステップで、同一の呼び出しが続くとループ防止機能が働きます。
+- `edit_file` はすべての置換箇所を検証してから書き込みます。会話を切り替えても、待機中のメッセージは元のペインで処理されます。
+- Antigravity、Claude Code、Codex、Cursor のローカル拡張を検出できます。`plugin.json` で Node.js ツール、`window.halfHarnessPlugin` を使った HTML パネルを登録できます。
+- Windows のフォルダーの右クリックメニューに起動項目を追加できます。アプリ内更新ではインストーラーの起動前に SHA-256 を再確認します。
+
+</details>
+
+<a id="faq"></a>
+
+## よくある質問とプライバシー
+
+**モデルは自分で用意する必要がありますか？**
+
+はい。ご自身の API、互換性のあるローカル推論サーバー、設定済みの CLI のいずれかを接続してください。外部サービスの利用料が発生する場合は、契約先に直接お支払いください。使用量画面の金額は概算です。
+
+**すべてローカルで実行できますか？**
+
+ローカル推論サーバーを利用できます。オフラインで動作するかは、モデル、CLI、MCP、プラグインの設定次第です。リモートサービスにはプロンプト、ファイルの内容、ツールの結果が送信されることがあります。
+
+**会話や API キーはどこに保存されますか？**
+
+既定の保存先は `%AppData%\Half Harness\` です。会話は `conversations/`、添付ファイルは `attachments/`、チェックポイントは `checkpoints/` に保存されます。`config-v3.json` のキーは Windows DPAPI での暗号化を優先します。暗号化が使えない場合や失敗した場合は平文で保存される可能性があるため、設定ファイルをそのまま共有しないでください。
+
+**エージェントの操作を制限できますか？**
+
+内蔵ツールには読み取り専用、承認制、自動実行、制限なしの 4 段階があります。まずは読み取り専用をお勧めします。外部 CLI やプラグインは独自のコードを実行できるため、配布元と権限を別途確認してください。
+
+<a id="dev"></a>
+
+## ソースからビルドする
+
+開発には Windows x64、Node.js 24、Git を推奨します。インストーラーを使用する場合、Node.js を別途用意する必要はありません。
+
 ```powershell
 git clone https://github.com/muyibuyiya/half-harness.git
-cd half-harness
-npm install
-
-# Vitest ユニットテスト実行
-npm run test
-
-# TypeScript 型チェック
-npm run typecheck
-
-# 開発モード起動
-npm run dev
-
-# ポータブル版＋単一ファイル HiDPI インストーラーをビルド
-npm run package:installer
+Set-Location half-harness
+npm.cmd ci
+npm.cmd run dev
 ```
 
+<details>
+<summary>テスト、パッケージ作成、主要なソースファイル</summary>
+
+```powershell
+npm.cmd test
+npm.cmd run typecheck
+npm.cmd run build
+npm.cmd run package
+npm.cmd run package:installer
+```
+
+`package` でポータブル版を作成します。`package:installer` では .NET Framework 4.8 の C# コンパイラを使って WPF インストーラーも作成します。出力先は `release/` です。
+
+- [`src/`](./src) · [`shared/types.ts`](./shared/types.ts) — React の画面と共有型
+- [`agent.ts`](./electron/core/agent.ts) · [`sessionManager.ts`](./electron/core/sessionManager.ts) — エージェントの実行ループ、バックグラウンドセッション、ペイン管理
+- [`providers/`](./electron/core/providers) · [`tools.ts`](./electron/core/tools.ts) · [`policy.ts`](./electron/core/policy.ts) — モデル接続、ツール、承認ポリシー
+- [`snapshots.ts`](./electron/core/snapshots.ts) · [`pluginRuntime.ts`](./electron/core/pluginRuntime.ts) — ワークスペースのチェックポイントとプラグイン実行環境
+
+</details>
+
 ---
 
-## サードパーティ表記
+第三者の素材 · [MiSans](./public/fonts/MiSans-VF.ttf) の著作権は Xiaomi に帰属し、MiSans フォントライセンスが適用されます。[モデルのアイコン](./src/assets/brand-icons) は `@lobehub/icons` に由来します。
 
-- **MiSans フォント**（`public/fonts/MiSans-VF.ttf`）：Copyright © Xiaomi Inc. MiSans フォントライセンスに基づき商用・再配布可能です。
-- **モデルブランドアイコン**（`src/assets/brand-icons/`）：`@lobehub/icons` より収録。
-
----
-
-## ライセンス
-
-[Apache License 2.0](./LICENSE) の下で公開されています。Copyright © 2026 sunset (`muyibuyiya`).
+[Apache License 2.0](./LICENSE) · Copyright © 2026 sunset ([muyibuyiya](https://github.com/muyibuyiya))

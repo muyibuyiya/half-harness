@@ -1,0 +1,29 @@
+<style>
+  body { font: 14px/1.5 system-ui; color: var(--hh-fg, inherit); }
+  textarea, button { font: inherit; color: inherit; border: 1px solid; border-radius: 6px; padding: 8px; background: transparent; }
+  textarea { width: 100%; box-sizing: border-box; margin: 8px 0; }
+  button { cursor: pointer; }
+  output { display: block; margin-top: 12px; }
+</style>
+<label for="input">Text to measure</label>
+<textarea id="input" rows="5">Hello
+世界</textarea>
+<button type="button" id="count">Count locally</button>
+<output id="result" aria-live="polite"></output>
+<script>
+  const button = document.getElementById('count');
+  const result = document.getElementById('result');
+  button.onclick = async () => {
+    button.disabled = true;
+    try {
+      const text = document.getElementById('input').value;
+      const raw = await window.halfHarnessPlugin.callTool('hh_text_stats', { text });
+      const { points, lines } = JSON.parse(raw);
+      result.textContent = points + ' code points · ' + lines + ' non-empty lines';
+    } catch (error) {
+      result.textContent = String(error);
+    } finally {
+      button.disabled = false;
+    }
+  };
+</script>

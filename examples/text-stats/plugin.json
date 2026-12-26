@@ -1,0 +1,22 @@
+{
+  "name": "Text Stats",
+  "description": "Count Unicode code points and non-empty lines locally.",
+  "version": "1.0.0",
+  "tools": [
+    {
+      "name": "hh_text_stats",
+      "description": "Count Unicode code points (including line breaks) and non-empty lines in a string.",
+      "risk": "read",
+      "inputSchema": {
+        "type": "object",
+        "properties": { "text": { "type": "string", "maxLength": 100000 } },
+        "required": ["text"],
+        "additionalProperties": false
+      },
+      "entry": "stats.cjs"
+    }
+  ],
+  "panels": [
+    { "id": "stats", "title": "Text Stats", "entry": "panel.html" }
+  ]
+}
