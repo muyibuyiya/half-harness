@@ -220,4 +220,86 @@ describe('installer identity and freshness', () => {
     expect(updater.getState().progress).toBeNull();
     expect((await updater.downloadUpdate(unverified)).ok).toBe(false);
   });
+
+  it('falls back to halfharness.cn/api/latest on GitHub HTTP 403 rate limit and filters non-GitHub download URLs', async () => {
+    const hash = 'd'.repeat(64);
+    const updater = new AppUpdater('1.2.0', () => undefined, 'win32', 'x64');
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        new Response('rate limit exceeded', {
+          status: 403,
+          statusText: 'rate limit exceeded',
+          headers: { 'x-ratelimit-remaining': '0' }
+        })
+      )
+      .mockResolvedValueOnce(
+        Response.json({
+          ok: true,
+          tag_name: 'v1.2.1',
+          body: `\`Half-Harness-1.2.1-Setup.exe\`: \`${hash}\``,
+          html_url: 'https://github.com/muyibuyiya/half-harness/releases/tag/v1.2.1',
+          assets: [
+            {
+              name: 'Evil-Setup.exe',
+              size: 100,
+              browser_download_url: 'https://evil.example.com/Setup.exe'
+            },
+            {
+              name: 'Half-Harness-1.2.1-Setup.exe',
+              size: 144831045,
+              browser_download_url: 'https://github.com/muyibuyiya/half-harness/releases/download/v1.2.1/Half-Harness-1.2.1-Setup.exe',
+              digest: `sha256:${hash}`
+            }
+          ]
+        })
+      );
+    vi.stubGlobal('fetch', fetchMock);
+
+    const res = await updater.checkForUpdates();
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(res.status).toBe('available');
+    expect(res.latestVersion).toBe('1.2.1');
+    expect(res.assetName).toBe('Half-Harness-1.2.1-Setup.exe');
+    expect(res.expectedSha256).toBe(hash);
+  });
+
+  it('reuses cached release metadata on HTTP 304 Not Modified via ETag and reports clear rate-limit error if both sources fail', async () => {
+    const hash = 'e'.repeat(64);
+    const updater = new AppUpdater('1.2.1', () => undefined, 'win32', 'x64');
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            tag_name: 'v1.2.1',
+            body: `SHA-256: \`${hash}\``,
+            assets: []
+          }),
+          { status: 200, headers: { etag: 'W/"rel-121"' } }
+        )
+      )
+      .mockResolvedValueOnce(new Response(null, { status: 304 }))
+      .mockResolvedValueOnce(
+        new Response('rate limit exceeded', {
+          status: 403,
+          headers: { 'x-ratelimit-remaining': '0' }
+        })
+      )
+      .mockResolvedValueOnce(new Response('bad gateway', { status: 502 }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    const first = await updater.checkForUpdates();
+    expect(first.status).toBe('up-to-date');
+
+    const second = await updater.checkForUpdates();
+    expect(second.status).toBe('up-to-date');
+    expect((fetchMock.mock.calls[1][1] as RequestInit).headers).toMatchObject({
+      'If-None-Match': 'W/"rel-121"'
+    });
+
+    const third = await updater.checkForUpdates();
+    expect(third.status).toBe('error');
+    expect(third.error).toContain('限流上限');
+  });
 });

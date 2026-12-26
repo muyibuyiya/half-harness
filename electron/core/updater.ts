@@ -20,6 +20,11 @@ function computeFileSha256(filePath: string): Promise<string> {
 export const GITHUB_RELEASE_API =
   'https://api.github.com/repos/muyibuyiya/half-harness/releases/latest';
 
+export const FALLBACK_RELEASE_API = 'https://halfharness.cn/api/latest';
+
+const ALLOWED_DOWNLOAD_URL_RE =
+  /^https:\/\/(github\.com|objects\.githubusercontent\.com|release-assets\.githubusercontent\.com)\//i;
+
 /**
  * Compare two SemVer strings (e.g. "1.1.0" vs "v1.0.0" or "1.1.0-rc.1").
  * Returns > 0 if a > b, < 0 if a < b, 0 if equal.
@@ -88,6 +93,8 @@ export class AppUpdater {
   private lastCheckResult: UpdateCheckResult | null = null;
   private lastProgress: UpdateProgressEvent | null = null;
   private activeDownloadAsset: string | null = null;
+  private lastEtag: string | null = null;
+  private lastRawRelease: GitHubReleaseResponse | null = null;
 
   constructor(
     private currentVersion: string,
@@ -163,25 +170,110 @@ export class AppUpdater {
     this.emitProgress({ stage: 'idle', downloadedBytes: 0, totalBytes: 0, percent: 0 });
   }
 
-  private async fetchRelease(): Promise<UpdateCheckResult> {
+  private async fetchFallbackRelease(): Promise<GitHubReleaseResponse | null> {
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 14_000);
+    const timer = setTimeout(() => controller.abort(), 10_000);
     try {
-      const res = await fetch(GITHUB_RELEASE_API, {
+      const res = await fetch(FALLBACK_RELEASE_API, {
         signal: controller.signal,
         headers: {
-          Accept: 'application/vnd.github+json',
+          Accept: 'application/json',
           'User-Agent': `Half-Harness/${this.currentVersion}`
         }
       });
-      if (!res.ok) {
-        return {
-          status: 'error',
-          currentVersion: this.currentVersion,
-          error: `检查更新失败 (HTTP ${res.status})`
-        };
+      if (!res?.ok) return null;
+      const raw = (await res.json()) as GitHubReleaseResponse & {
+        ok?: boolean;
+        releaseUrl?: string;
+        publishedAt?: string;
+        assetName?: string;
+        assetSize?: number;
+        downloadUrl?: string;
+      };
+      if (!raw || raw.ok === false || !raw.tag_name) return null;
+      const rawAssets = Array.isArray(raw.assets)
+        ? raw.assets
+        : raw.assetName && raw.downloadUrl
+          ? [{ name: raw.assetName, size: raw.assetSize ?? 0, browser_download_url: raw.downloadUrl }]
+          : [];
+      const safeAssets = rawAssets.filter(
+        (a) => a && typeof a.name === 'string' && typeof a.browser_download_url === 'string' && ALLOWED_DOWNLOAD_URL_RE.test(a.browser_download_url)
+      );
+      return {
+        tag_name: raw.tag_name,
+        name: raw.name || raw.tag_name,
+        body: typeof raw.body === 'string' ? raw.body : '',
+        published_at: raw.published_at || raw.publishedAt,
+        html_url: raw.html_url || raw.releaseUrl,
+        assets: safeAssets
+      };
+    } catch {
+      return null;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  private async fetchRelease(): Promise<UpdateCheckResult> {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 12_000);
+    let data: GitHubReleaseResponse | null = null;
+    let primaryError: string | null = null;
+    let primaryRateLimited = false;
+
+    try {
+      const headers: Record<string, string> = {
+        Accept: 'application/vnd.github+json',
+        'User-Agent': `Half-Harness/${this.currentVersion}`
+      };
+      if (this.lastEtag && this.lastRawRelease) {
+        headers['If-None-Match'] = this.lastEtag;
       }
-      const data = (await res.json()) as GitHubReleaseResponse;
+      const res = await fetch(GITHUB_RELEASE_API, {
+        signal: controller.signal,
+        headers
+      });
+      if (res.status === 304 && this.lastRawRelease) {
+        data = this.lastRawRelease;
+      } else if (res.ok) {
+        data = (await res.json()) as GitHubReleaseResponse;
+        const etag = res.headers?.get?.('etag');
+        if (etag) {
+          this.lastEtag = etag;
+          this.lastRawRelease = data;
+        } else {
+          this.lastEtag = null;
+          this.lastRawRelease = null;
+        }
+      } else {
+        const remaining = res.headers?.get?.('x-ratelimit-remaining');
+        primaryRateLimited =
+          res.status === 429 ||
+          (res.status === 403 && (remaining === '0' || /rate\s*limit/i.test(res.statusText || '')));
+        primaryError = `检查更新失败 (HTTP ${res.status})`;
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      primaryError = msg.includes('abort') ? '连接 GitHub Releases 超时，请检查网络或代理设置' : msg;
+    } finally {
+      clearTimeout(timer);
+    }
+
+    if (!data) {
+      data = await this.fetchFallbackRelease();
+    }
+
+    if (!data) {
+      return {
+        status: 'error',
+        currentVersion: this.currentVersion,
+        error: primaryRateLimited
+          ? 'GitHub API 当前出口 IP 已达匿名限流上限 (HTTP 403)，且备用镜像暂不可达，请稍后重试或切换代理节点'
+          : (primaryError ?? '检查更新失败')
+      };
+    }
+
+    try {
       const latestRaw = (data.tag_name || data.name || '').trim().replace(/^v/i, '');
       if (!latestRaw) {
         return {
@@ -239,10 +331,8 @@ export class AppUpdater {
       return {
         status: 'error',
         currentVersion: this.currentVersion,
-        error: msg.includes('abort') ? '连接 GitHub Releases 超时，请检查网络或代理设置' : msg
+        error: msg
       };
-    } finally {
-      clearTimeout(timer);
     }
   }
 
@@ -259,7 +349,7 @@ export class AppUpdater {
     assetName: string;
     expectedSha256?: string;
   }): Promise<{ ok: boolean; filePath?: string; sha256?: string; error?: string }> {
-    if (!/^https:\/\/(github\.com|objects\.githubusercontent\.com|release-assets\.githubusercontent\.com)\//i.test(opts.downloadUrl)) {
+    if (!ALLOWED_DOWNLOAD_URL_RE.test(opts.downloadUrl)) {
       return { ok: false, error: '安全拦截：仅允许从官方 GitHub Releases 域名下载安装包' };
     }
 
