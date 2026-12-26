@@ -1,21 +1,18 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { AutomationsView } from './components/AutomationsView';
 import { ChatPane } from './components/ChatPane';
 import { CommandPalette } from './components/CommandPalette';
-import { ContextInspectorView } from './components/ContextInspectorView';
 import { CreateProjectModal } from './components/CreateProjectModal';
 import { EnsembleHeaderBar, EnsembleUnifiedFooter } from './components/EnsembleHeaderBar';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { EMPTY_COMPOSER_DRAFT, type ComposerDraft } from './components/FloatingComposer';
 import { ImageLightboxModal } from './components/ImageLightboxModal';
 import { OnboardingModal } from './components/OnboardingModal';
-import { PluginsView } from './components/PluginsView';
 import { RevertDialog } from './components/RevertDialog';
 import { RightDrawer, type RightDrawerTab, type TerminalChunk } from './components/RightDrawer';
-import { SettingsModal, type SettingsTab } from './components/SettingsModal';
+import type { SettingsTab } from './components/SettingsModal';
 import { Sidebar } from './components/Sidebar';
 import { TopTitleBar, type CenterViewMode } from './components/TopTitleBar';
-import { TrajectoryView, type TrajectoryFocusTarget } from './components/TrajectoryView';
+import type { TrajectoryFocusTarget } from './components/TrajectoryView';
 import type {
   AgentEvent,
   ArtifactItem,
@@ -39,14 +36,22 @@ import type {
   SavedPaneRecord,
   SkillsSnapshot,
   ThemeMode,
+  TurnRevertPreview,
   UpdateCheckResult,
   UpdateProgressEvent,
   WorkspaceStoreData
 } from './types';
 import { I18nProvider } from './i18n';
 import { clampEffortForProfile, inferReasoningProfile } from './utils/reasoning';
+import { paneHistory, takeQueuedPrompt, returnQueuedPrompt } from './utils/promptQueue';
 import { matchesShortcut } from './utils/shortcuts';
 import { playNotificationChime } from './utils/sound';
+
+const AutomationsView = React.lazy(() => import('./components/AutomationsView').then(m => ({ default: m.AutomationsView })));
+const ContextInspectorView = React.lazy(() => import('./components/ContextInspectorView').then(m => ({ default: m.ContextInspectorView })));
+const PluginsView = React.lazy(() => import('./components/PluginsView').then(m => ({ default: m.PluginsView })));
+const SettingsModal = React.lazy(() => import('./components/SettingsModal').then(m => ({ default: m.SettingsModal })));
+const TrajectoryView = React.lazy(() => import('./components/TrajectoryView').then(m => ({ default: m.TrajectoryView })));
 
 type CenterView = CenterViewMode;
 
@@ -209,10 +214,7 @@ export const App: React.FC = () => {
   const [revertTarget, setRevertTarget] = useState<{ paneId: string; message: ChatMessage } | null>(
     null
   );
-  const [revertPreview, setRevertPreview] = useState<{
-    hasCheckpoint: boolean;
-    files: Array<{ relPath: string; status: 'modified' | 'added' | 'deleted' }>;
-  } | null>(null);
+  const [revertPreview, setRevertPreview] = useState<TurnRevertPreview | null>(null);
   const [revertPreviewLoading, setRevertPreviewLoading] = useState(false);
   const [paneDrafts, setPaneDrafts] = useState<Record<string, { text: string; nonce: number }>>({});
   const [composerDrafts, setComposerDrafts] = useState<Record<string, ComposerDraft>>({});
@@ -554,6 +556,16 @@ export const App: React.FC = () => {
     return next;
   };
 
+  const queuePrompt = (id: string, text: string, images?: ImageAttachment[]) =>
+    updateConvPanes(activeConvIdRef.current, (prev) => prev.map((p) =>
+      p.id === id ? { ...p, queuedPrompts: [...p.queuedPrompts, { text, images }] } : p
+    ));
+
+  const clearQueueItem = (id: string, index: number) =>
+    updateConvPanes(activeConvIdRef.current, (prev) => prev.map((p) =>
+      p.id === id ? { ...p, queuedPrompts: p.queuedPrompts.filter((_, i) => i !== index) } : p
+    ));
+
   const loadConversationIntoView = async (
     conv: ConversationRecord,
     cfg: HarnessConfig,
@@ -599,7 +611,7 @@ export const App: React.FC = () => {
     panesRef.current = hydrated;
     setPanes(hydrated);
     setSharedBoard(conv.sharedBoard || '');
-    await window.halfHarness.setSharedBoard(conv.sharedBoard || '');
+    await window.halfHarness.setSharedBoard(conv.sharedBoard || '', conv.id);
     for (const p of hydrated) {
       await window.halfHarness.syncPane(toDescriptor(p), conv.id);
     }
@@ -682,7 +694,7 @@ export const App: React.FC = () => {
     storeRef.current = updatedStore;
     const updatedCfg = await window.halfHarness.getConfig();
     setConfig(updatedCfg);
-    await window.halfHarness.setSharedBoard('');
+    await window.halfHarness.setSharedBoard('', null);
     for (const p of nextPanes) {
       await window.halfHarness.syncPane(toDescriptor(p), null);
     }
@@ -1048,8 +1060,16 @@ export const App: React.FC = () => {
           break;
 
         case 'board_updated':
-          setSharedBoard(ev.content);
-          void persistCurrentConversation(panesRef.current, ev.content);
+          if ((ev.conversationId ?? null) === activeConvIdRef.current) {
+            sharedBoardRef.current = ev.content;
+            setSharedBoard(ev.content);
+            void persistCurrentConversation(panesRef.current, ev.content);
+          } else if (ev.conversationId) {
+            const background = livePanesByConvRef.current.get(ev.conversationId);
+            if (background) void persistConversationById(ev.conversationId, background, {
+              boardOverride: ev.content, keepActive: true
+            });
+          }
           break;
 
         case 'snapshots_updated':
@@ -1101,21 +1121,16 @@ export const App: React.FC = () => {
         case 'run_end': {
           const targetCid = ev.conversationId ?? activeConvIdRef.current;
           const isBackground = Boolean(targetCid && targetCid !== activeConvIdRef.current);
-          let queuedNext: string | null = null;
-          updateConvPanes(
+          const finished = updateConvPanes(
             targetCid,
             (prev) =>
               prev.map((p) => {
                 if (p.id !== ev.paneId) return p;
-                if (!ev.error && !ev.aborted && !isBackground && p.queuedPrompts.length > 0) {
-                  queuedNext = p.queuedPrompts[0];
-                }
                 return {
                   ...p,
                   running: false,
                   focus: null,
                   pendingApproval: null,
-                  queuedPrompts: queuedNext ? p.queuedPrompts.slice(1) : p.queuedPrompts,
                   messages: p.messages.map((m) =>
                     m.id === ev.messageId
                       ? {
@@ -1135,9 +1150,22 @@ export const App: React.FC = () => {
             { persist: true }
           );
 
-          if (queuedNext) {
-            const promptToRun = queuedNext;
-            setTimeout(() => void handleSend(ev.paneId, promptToRun), 50);
+          const pane = finished.find((p) => p.id === ev.paneId);
+          const next = pane && targetCid ? takeQueuedPrompt(pane, ev) : pane;
+          if (targetCid && next && next !== pane) {
+            // Dispatch from the originating conversation, even when its tab is hidden.
+            const message = next.messages.at(-1)!;
+            updateConvPanes(targetCid, (prev) => prev.map((p) => p === pane ? next : p), { persist: true });
+            void window.halfHarness.runPane(
+              next.id, toDescriptor(next), paneHistory(next), 0, message.id, targetCid
+            ).then((res) => {
+              if (!res.ok) throw new Error('未能启动排队任务');
+            }).catch((err) => {
+              updateConvPanes(targetCid, (prev) => prev.map((p) =>
+                p.id === next.id ? returnQueuedPrompt(p, message) : p
+              ), { persist: true });
+              showToast('排队消息发送失败：' + String(err));
+            });
           } else if (!ev.aborted) {
             if (configRef.current?.notifications.soundEnabled) {
               playNotificationChime(
@@ -1574,8 +1602,15 @@ export const App: React.FC = () => {
 
     if (rollbackFiles) {
       const turnIds = removedMessages.map((m) => m.id);
-      const res = await window.halfHarness.undoByTurns(turnIds);
+      if (revertPreviewLoading || !revertPreview?.revision || revertPreview.blockedReason) return;
+      const res = await window.halfHarness.undoByTurns(turnIds, revertPreview.revision).catch((err) => ({
+        ok: false, message: '文件还原失败：' + String(err)
+      }));
       showToast(res.message);
+      if (!res.ok) {
+        setRevertTarget(null);
+        return;
+      }
       void window.halfHarness.getGitStatus().then(setGitStatus).catch(() => undefined);
       void window.halfHarness.listWorkspaceFiles().then(setWorkspaceFiles).catch(() => undefined);
     } else {
@@ -1694,9 +1729,11 @@ export const App: React.FC = () => {
     );
     setPanes(nextPanes);
 
+    let conversationId = activeConvIdRef.current;
     // Lazy conversation materialization: only enters sidebar on first sent message!
-    if (activeConvIdRef.current === null) {
+    if (conversationId === null) {
       const newConvId = `conv-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+      conversationId = newConvId;
       const derivedTitle =
         raw.trim().length > 0
           ? raw.trim().replace(/\s+/g, ' ').slice(0, 36)
@@ -1732,20 +1769,16 @@ export const App: React.FC = () => {
       setStore(updatedStore);
       storeRef.current = updatedStore;
       livePanesByConvRef.current.set(newConvId, nextPanes);
-      await window.halfHarness.setActive(newConv.projectId, newConvId);
+      await window.halfHarness.setSharedBoard(newConv.sharedBoard || '', newConvId);
+      if (activeConvIdRef.current === newConvId) {
+        await window.halfHarness.setActive(newConv.projectId, newConvId);
+      }
     } else {
-      livePanesByConvRef.current.set(activeConvIdRef.current, nextPanes);
       void persistCurrentConversation(nextPanes);
     }
 
     const updatedPane = nextPanes.find((p) => p.id === paneId)!;
-    const llmHistory: LlmMessage[] = updatedPane.messages
-      .filter((m) => m.content.trim().length > 0 || (m.images && m.images.length > 0))
-      .map((m) => ({
-        role: m.isCompactionSummary ? 'user' : m.role,
-        content: m.isCompactionSummary ? `[Compacted Context Summary]\n${m.content}` : m.content,
-        images: m.images
-      }));
+    const llmHistory = paneHistory(updatedPane);
 
     await window.halfHarness.runPane(
       paneId,
@@ -1753,7 +1786,7 @@ export const App: React.FC = () => {
       llmHistory,
       0,
       userMsg.id,
-      activeConvIdRef.current
+      conversationId
     );
   };
 
@@ -1816,7 +1849,7 @@ export const App: React.FC = () => {
         if (!cancelled) setRevertPreview(res);
       })
       .catch(() => {
-        if (!cancelled) setRevertPreview({ hasCheckpoint: false, files: [] });
+        if (!cancelled) setRevertPreview({ hasCheckpoint: false, files: [], blockedReason: '无法获取文件预览，请重试。' });
       })
       .finally(() => {
         if (!cancelled) setRevertPreviewLoading(false);
@@ -2019,22 +2052,8 @@ export const App: React.FC = () => {
                 onSaveToMemory={(txt) => void handleSaveToMemory(txt)}
                 onClosePane={(id) => void handleClosePane(id)}
                 onSend={(id, txt, imgs) => void handleSend(id, txt, imgs)}
-                onQueuePrompt={(id, txt) =>
-                  setPanes((prev) =>
-                    prev.map((p) =>
-                      p.id === id ? { ...p, queuedPrompts: [...p.queuedPrompts, txt] } : p
-                    )
-                  )
-                }
-                onClearQueueItem={(id, idx) =>
-                  setPanes((prev) =>
-                    prev.map((p) =>
-                      p.id === id
-                        ? { ...p, queuedPrompts: p.queuedPrompts.filter((_, i) => i !== idx) }
-                        : p
-                    )
-                  )
-                }
+                onQueuePrompt={queuePrompt}
+                onClearQueueItem={clearQueueItem}
                 onAbort={(id) => void window.halfHarness.abortPane(id)}
                 onDecideApproval={(id, reqId, d) =>
                   void window.halfHarness.resolveApproval(id, reqId, d)
@@ -2066,102 +2085,108 @@ export const App: React.FC = () => {
               />
             )}
 
-            {centerView === 'trajectory' && (
-              <div className="flex min-h-0 flex-1 overflow-hidden">
-                <TrajectoryView
-                  panes={panes}
-                  focusTarget={trajectoryFocus}
-                  onJumpToMessage={(paneId, messageId) => {
-                    setCenterView(panes.length > 1 ? 'ensemble' : 'chat');
-                    setTimeout(() => {
-                      document
-                        .getElementById(`msg-${paneId}-${messageId}`)
-                        ?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-                    }, 80);
-                  }}
-                />
-              </div>
-            )}
-
-            {centerView === 'context' && panes[0] && (
-              <div className="min-h-0 flex-1 overflow-y-auto">
-                <ContextInspectorView
-                  pane={panes[0]}
-                  descriptor={toDescriptor(panes[0])}
-                  onCompactNow={() => void handleSend(panes[0].id, '/compact')}
-                  onTrimToolOutputs={() => handleTrimToolOutputs(panes[0].id)}
-                  onJumpToMessageIndex={(paneId, msgIdx) => {
-                    const targetPane = panes.find((p) => p.id === paneId);
-                    const targetMsg = targetPane?.messages[msgIdx];
-                    setCenterView(panes.length > 1 ? 'ensemble' : 'chat');
-                    if (targetMsg) {
+            <React.Suspense fallback={<div className="flex-1" aria-busy="true" />}>
+              {centerView === 'trajectory' && (
+                <div className="flex min-h-0 flex-1 overflow-hidden">
+                  <TrajectoryView
+                    panes={panes}
+                    focusTarget={trajectoryFocus}
+                    onJumpToMessage={(paneId, messageId) => {
+                      setCenterView(panes.length > 1 ? 'ensemble' : 'chat');
                       setTimeout(() => {
                         document
-                          .getElementById(`msg-${paneId}-${targetMsg.id}`)
+                          .getElementById(`msg-${paneId}-${messageId}`)
                           ?.scrollIntoView({ behavior: 'smooth', block: 'center' });
                       }, 80);
-                    }
-                  }}
-                />
-              </div>
-            )}
+                    }}
+                  />
+                </div>
+              )}
 
-            {centerView === 'plugins' && (
-              <div className="min-h-0 flex-1 overflow-y-auto">
-                <PluginsView
-                  onPluginsUpdated={(res) => {
-                    setPluginsInstalledCount(res.installed.filter((p) => p.enabled).length);
-                    setMcpStatus(res.mcpStatus);
-                    setSkillsSnapshot(res.skills);
-                    void window.halfHarness.listPluginPanels().then(setPluginPanels).catch(() => undefined);
-                  }}
-                  onOpenPluginPanel={(pluginId) => {
-                    const match = pluginPanels.find((p) => p.pluginId === pluginId);
-                    if (match) setActivePluginPanelId(match.id);
-                    setRightTab('plugins');
-                    setRightDrawerOpen(true);
-                  }}
-                  onOpenFolder={(p) => void window.halfHarness.openFolder(p)}
-                  onOpenMcpSettings={() => setSettingsModal({ open: true, tab: 'mcp' })}
-                  onToast={showToast}
-                />
-              </div>
-            )}
+              {centerView === 'context' && panes[0] && (
+                <div className="min-h-0 flex-1 overflow-y-auto">
+                  <ContextInspectorView
+                    pane={panes[0]}
+                    descriptor={toDescriptor(panes[0])}
+                    onCompactNow={() => void handleSend(panes[0].id, '/compact')}
+                    onTrimToolOutputs={() => handleTrimToolOutputs(panes[0].id)}
+                    onJumpToMessageIndex={(paneId, msgIdx) => {
+                      const targetPane = panes.find((p) => p.id === paneId);
+                      const targetMsg = targetPane?.messages[msgIdx];
+                      setCenterView(panes.length > 1 ? 'ensemble' : 'chat');
+                      if (targetMsg) {
+                        setTimeout(() => {
+                          document
+                            .getElementById(`msg-${paneId}-${targetMsg.id}`)
+                            ?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                        }, 80);
+                      }
+                    }}
+                  />
+                </div>
+              )}
 
-            {centerView === 'automations' && config && store && (
-              <div className="min-h-0 flex-1 overflow-y-auto">
-                <AutomationsView
-                  tasks={automations}
-                  projects={store.projects}
-                  config={config}
-                  onSaveTask={async (task) => {
-                    const next = await window.halfHarness.saveAutomation(task);
-                    setAutomations(next);
-                    showToast(`已保存自动化任务「${task.name}」`);
-                  }}
-                  onDeleteTask={async (id) => {
-                    const next = await window.halfHarness.deleteAutomation(id);
-                    setAutomations(next);
-                    showToast('已删除自动化任务');
-                  }}
-                  onToggleTask={async (id, status) => {
-                    const next = await window.halfHarness.toggleAutomation(id, status);
-                    setAutomations(next);
-                    showToast(status === 'active' ? '已开启自动化任务' : '已暂停自动化任务');
-                  }}
-                  onRunNow={async (id) => {
-                    const res = await window.halfHarness.runAutomationNow(id);
-                    if (!res.ok && res.error) showToast(res.error);
-                  }}
-                  onOpenConversation={(convId) => {
-                    const conv = storeRef.current?.conversations.find((c) => c.id === convId);
-                    if (conv && configRef.current) {
-                      void loadConversationIntoView(conv, configRef.current);
-                    }
-                  }}
-                />
-              </div>
-            )}
+              {centerView === 'plugins' && (
+                <div className="min-h-0 flex-1 overflow-y-auto">
+                  <PluginsView
+                    onPluginsUpdated={(res) => {
+                      setPluginsInstalledCount(res.installed.filter((p) => p.enabled).length);
+                      setMcpStatus(res.mcpStatus);
+                      setSkillsSnapshot(res.skills);
+                      void window.halfHarness.listPluginPanels().then(setPluginPanels).catch(() => undefined);
+                    }}
+                    onOpenPluginPanel={(pluginId) => {
+                      const match = pluginPanels.find((p) => p.pluginId === pluginId);
+                      if (match) setActivePluginPanelId(match.id);
+                      setRightTab('plugins');
+                      setRightDrawerOpen(true);
+                    }}
+                    onOpenFolder={(p) => void window.halfHarness.openFolder(p)}
+                    onOpenMcpSettings={() => setSettingsModal({ open: true, tab: 'mcp' })}
+                    onToast={showToast}
+                  />
+                </div>
+              )}
+
+              {centerView === 'automations' && config && store && (
+                <div className="min-h-0 flex-1 overflow-y-auto">
+                  <AutomationsView
+                    tasks={automations}
+                    projects={store.projects}
+                    config={config}
+                    onSaveTask={async (task) => {
+                      const next = await window.halfHarness.saveAutomation(task);
+                      setAutomations(next);
+                      showToast(`已保存自动化任务「${task.name}」`);
+                    }}
+                    onDeleteTask={async (id) => {
+                      const next = await window.halfHarness.deleteAutomation(id);
+                      setAutomations(next);
+                      showToast('已删除自动化任务');
+                    }}
+                    onToggleTask={async (id, status) => {
+                      const next = await window.halfHarness.toggleAutomation(id, status).catch((err) => {
+                        showToast(String(err).split('Error: ').pop() || '切换任务状态失败');
+                        return null;
+                      });
+                      if (!next) return;
+                      setAutomations(next);
+                      showToast(status === 'active' ? '已开启自动化任务' : '已暂停自动化任务');
+                    }}
+                    onRunNow={async (id) => {
+                      const res = await window.halfHarness.runAutomationNow(id);
+                      if (!res.ok && res.error) showToast(res.error);
+                    }}
+                    onOpenConversation={(convId) => {
+                      const conv = storeRef.current?.conversations.find((c) => c.id === convId);
+                      if (conv && configRef.current) {
+                        void loadConversationIntoView(conv, configRef.current);
+                      }
+                    }}
+                  />
+                </div>
+              )}
+            </React.Suspense>
 
             {config && store && centerView === 'ensemble' && (
               <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
@@ -2176,7 +2201,7 @@ export const App: React.FC = () => {
                   onAddPane={() => void addSplitPane()}
                   onUpdateBoard={(content) => {
                     setSharedBoard(content);
-                    void window.halfHarness.setSharedBoard(content);
+                    void window.halfHarness.setSharedBoard(content, activeConvIdRef.current);
                     void persistCurrentConversation(panesRef.current, content);
                   }}
                   onUpdateEnsemble={(patch) => {
@@ -2223,22 +2248,8 @@ export const App: React.FC = () => {
                     onSaveToMemory={(txt) => void handleSaveToMemory(txt)}
                     onClosePane={(id) => void handleClosePane(id)}
                     onSend={(id, txt, imgs) => void handleSend(id, txt, imgs)}
-                    onQueuePrompt={(id, txt) =>
-                      setPanes((prev) =>
-                        prev.map((p) =>
-                          p.id === id ? { ...p, queuedPrompts: [...p.queuedPrompts, txt] } : p
-                        )
-                      )
-                    }
-                    onClearQueueItem={(id, idx) =>
-                      setPanes((prev) =>
-                        prev.map((p) =>
-                          p.id === id
-                            ? { ...p, queuedPrompts: p.queuedPrompts.filter((_, i) => i !== idx) }
-                            : p
-                        )
-                      )
-                    }
+                    onQueuePrompt={queuePrompt}
+                    onClearQueueItem={clearQueueItem}
                     onAbort={(id) => void window.halfHarness.abortPane(id)}
                     onDecideApproval={(id, reqId, d) =>
                       void window.halfHarness.resolveApproval(id, reqId, d)
@@ -2371,7 +2382,7 @@ export const App: React.FC = () => {
               onClearTerminal={() => setTerminalLogs([])}
               onUpdateBoard={(content) => {
                 setSharedBoard(content);
-                void window.halfHarness.setSharedBoard(content);
+                void window.halfHarness.setSharedBoard(content, activeConvIdRef.current);
               }}
               onUpdateEnsemble={(patch: Partial<EnsembleConfig>) =>
                 void updatePartialConfig({ ensemble: { ...config.ensemble, ...patch } })
@@ -2404,47 +2415,49 @@ export const App: React.FC = () => {
 
       {settingsModal.open && config && store && (
         <ErrorBoundary areaName="设置面板">
-        <SettingsModal
-          config={config}
-          projects={store.projects}
-          initialTab={settingsModal.tab}
-          onUpdateConfig={updatePartialConfig}
-          onImportLocalMcp={async () => {
-            const res = await window.halfHarness.importLocalMcp();
-            setConfig(res.config);
-            setMcpStatus(res.status);
-            return { importedCount: res.importedCount, sources: res.sources };
-          }}
-          onSkillsChanged={setSkillsSnapshot}
-          onOpenProjectFolder={(p) => void window.halfHarness.openFolder(p)}
-          onUpdateProject={async (projectId, patch) => {
-            const nextStore = await window.halfHarness.updateProject(projectId, patch);
-            setStore(nextStore);
-            storeRef.current = nextStore;
-          }}
-          onDeleteProject={async (projectId) => {
-            const nextStore = await window.halfHarness.deleteProject(projectId);
-            setStore(nextStore);
-            storeRef.current = nextStore;
-            await refreshWorkspaceMeta();
-            showToast('已从列表中移除该项目');
-          }}
-          onJumpToConversation={(convId) => {
-            const conv = store.conversations.find((c) => c.id === convId);
-            if (conv && config) {
-              void loadConversationIntoView(conv, config);
-            }
-          }}
-          onReopenOnboarding={() => setManualOnboardingOpen(true)}
-          initialUpdateCheck={updateCheckResult}
-          onUpdateFound={(res) => {
-            if (res.status === 'available' || res.status === 'up-to-date') {
-              setUpdateCheckResult(res);
-              if (res.status === 'up-to-date') setUpdateProgress(null);
-            }
-          }}
-          onClose={() => setSettingsModal((s) => ({ ...s, open: false }))}
-        />
+          <React.Suspense fallback={null}>
+            <SettingsModal
+              config={config}
+              projects={store.projects}
+              initialTab={settingsModal.tab}
+              onUpdateConfig={updatePartialConfig}
+              onImportLocalMcp={async () => {
+                const res = await window.halfHarness.importLocalMcp();
+                setConfig(res.config);
+                setMcpStatus(res.status);
+                return { importedCount: res.importedCount, sources: res.sources };
+              }}
+              onSkillsChanged={setSkillsSnapshot}
+              onOpenProjectFolder={(p) => void window.halfHarness.openFolder(p)}
+              onUpdateProject={async (projectId, patch) => {
+                const nextStore = await window.halfHarness.updateProject(projectId, patch);
+                setStore(nextStore);
+                storeRef.current = nextStore;
+              }}
+              onDeleteProject={async (projectId) => {
+                const nextStore = await window.halfHarness.deleteProject(projectId);
+                setStore(nextStore);
+                storeRef.current = nextStore;
+                await refreshWorkspaceMeta();
+                showToast('已从列表中移除该项目');
+              }}
+              onJumpToConversation={(convId) => {
+                const conv = store.conversations.find((c) => c.id === convId);
+                if (conv && config) {
+                  void loadConversationIntoView(conv, config);
+                }
+              }}
+              onReopenOnboarding={() => setManualOnboardingOpen(true)}
+              initialUpdateCheck={updateCheckResult}
+              onUpdateFound={(res) => {
+                if (res.status === 'available' || res.status === 'up-to-date') {
+                  setUpdateCheckResult(res);
+                  if (res.status === 'up-to-date') setUpdateProgress(null);
+                }
+              }}
+              onClose={() => setSettingsModal((s) => ({ ...s, open: false }))}
+            />
+          </React.Suspense>
         </ErrorBoundary>
       )}
 

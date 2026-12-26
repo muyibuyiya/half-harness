@@ -1,7 +1,13 @@
 import React, { useMemo, useState } from 'react';
-import ReactMarkdown from 'react-markdown';
-import remarkGfm from 'remark-gfm';
 import { Check, Copy, FileCode2 } from 'lucide-react';
+
+const ReactMarkdown = React.lazy(async () => {
+  const [{ default: Markdown }, { default: gfm }] = await Promise.all([
+    import('react-markdown'), import('remark-gfm')
+  ]);
+  return { default: (props: React.ComponentProps<typeof Markdown>) =>
+    <Markdown {...props} remarkPlugins={[gfm]} /> };
+});
 
 const CodeBlock: React.FC<{ language?: string; code: string }> = ({ language, code }) => {
   const [copied, setCopied] = useState(false);
@@ -110,41 +116,54 @@ export const MarkdownRenderer: React.FC<{
 
   return (
     <div className="hh-prose">
-      <ReactMarkdown
-        remarkPlugins={[remarkGfm]}
-        components={{
-          a({ href, children, ...props }) {
-            return (
-              <a
-                {...props}
-                href={href}
-                onClick={(e) => {
-                  if (href && /^https?:\/\//i.test(href) && onOpenLink) {
-                    e.preventDefault();
-                    onOpenLink(href);
-                  }
-                }}
-              >
-                {children}
-              </a>
-            );
-          },
-          code({ className, children, ...props }) {
-            const raw = String(children ?? '');
-            const match = /language-(\w+)/.exec(className || '');
-            const isBlock = Boolean(match) || raw.includes('\n');
-            if (isBlock) {
-              return <CodeBlock language={match?.[1]} code={raw.replace(/\n$/, '')} />;
-            }
-            const trimmed = raw.trim();
-            if (FILE_EXT_RE.test(trimmed)) {
-              if (onOpenFile) {
+      <React.Suspense fallback={<div className="whitespace-pre-wrap">{content}</div>}>
+        <ReactMarkdown
+          components={{
+            a({ href, children, ...props }) {
+              return (
+                <a
+                  {...props}
+                  href={href}
+                  onClick={(e) => {
+                    if (href && /^https?:\/\//i.test(href) && onOpenLink) {
+                      e.preventDefault();
+                      onOpenLink(href);
+                    }
+                  }}
+                >
+                  {children}
+                </a>
+              );
+            },
+            code({ className, children, ...props }) {
+              const raw = String(children ?? '');
+              const match = /language-(\w+)/.exec(className || '');
+              const isBlock = Boolean(match) || raw.includes('\n');
+              if (isBlock) {
+                return <CodeBlock language={match?.[1]} code={raw.replace(/\n$/, '')} />;
+              }
+              const trimmed = raw.trim();
+              if (FILE_EXT_RE.test(trimmed)) {
+                if (onOpenFile) {
+                  return (
+                    <button
+                      type="button"
+                      onClick={() => onOpenFile(trimmed)}
+                      title={`在右侧预览 ${trimmed}`}
+                      className="hh-code-font inline-flex cursor-pointer items-center gap-1 rounded-md px-1.5 py-0.5 align-baseline text-[12.5px] font-medium transition hover:opacity-80"
+                      style={{
+                        backgroundColor: 'var(--hh-muted)',
+                        color: 'var(--hh-fg)'
+                      }}
+                    >
+                      <FileCode2 className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--hh-accent)' }} />
+                      {trimmed}
+                    </button>
+                  );
+                }
                 return (
-                  <button
-                    type="button"
-                    onClick={() => onOpenFile(trimmed)}
-                    title={`在右侧预览 ${trimmed}`}
-                    className="hh-code-font inline-flex cursor-pointer items-center gap-1 rounded-md px-1.5 py-0.5 align-baseline text-[12.5px] font-medium transition hover:opacity-80"
+                  <span
+                    className="hh-code-font inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 align-baseline text-[12.5px] font-medium"
                     style={{
                       backgroundColor: 'var(--hh-muted)',
                       color: 'var(--hh-fg)'
@@ -152,62 +171,50 @@ export const MarkdownRenderer: React.FC<{
                   >
                     <FileCode2 className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--hh-accent)' }} />
                     {trimmed}
-                  </button>
+                  </span>
                 );
               }
               return (
-                <span
-                  className="hh-code-font inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 align-baseline text-[12.5px] font-medium"
+                <code
+                  {...props}
+                  className="hh-code-font rounded-md px-1.5 py-0.5 text-[12.5px]"
                   style={{
                     backgroundColor: 'var(--hh-muted)',
                     color: 'var(--hh-fg)'
                   }}
                 >
-                  <FileCode2 className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--hh-accent)' }} />
-                  {trimmed}
-                </span>
+                  {children}
+                </code>
+              );
+            },
+            table({ children }) {
+              return (
+                <div className="my-3 overflow-x-auto">
+                  <table className="w-full">{children}</table>
+                </div>
+              );
+            },
+            th({ children, ...props }) {
+              return (
+                <th {...props} className="whitespace-nowrap">
+                  {children}
+                </th>
+              );
+            },
+            td({ children, ...props }) {
+              const plain = typeof children === 'string' ? children.trim() : '';
+              const isShortToken = plain.length > 0 && plain.length <= 10 && !/\s/.test(plain);
+              return (
+                <td {...props} className={isShortToken ? 'whitespace-nowrap' : undefined}>
+                  {children}
+                </td>
               );
             }
-            return (
-              <code
-                {...props}
-                className="hh-code-font rounded-md px-1.5 py-0.5 text-[12.5px]"
-                style={{
-                  backgroundColor: 'var(--hh-muted)',
-                  color: 'var(--hh-fg)'
-                }}
-              >
-                {children}
-              </code>
-            );
-          },
-          table({ children }) {
-            return (
-              <div className="my-3 overflow-x-auto">
-                <table className="w-full">{children}</table>
-              </div>
-            );
-          },
-          th({ children, ...props }) {
-            return (
-              <th {...props} className="whitespace-nowrap">
-                {children}
-              </th>
-            );
-          },
-          td({ children, ...props }) {
-            const plain = typeof children === 'string' ? children.trim() : '';
-            const isShortToken = plain.length > 0 && plain.length <= 10 && !/\s/.test(plain);
-            return (
-              <td {...props} className={isShortToken ? 'whitespace-nowrap' : undefined}>
-                {children}
-              </td>
-            );
-          }
-        }}
-      >
-        {normalized}
-      </ReactMarkdown>
+          }}
+        >
+          {normalized}
+        </ReactMarkdown>
+      </React.Suspense>
     </div>
   );
 };

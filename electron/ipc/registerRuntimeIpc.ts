@@ -118,8 +118,9 @@ export function registerRuntimeIpc(deps: RuntimeIpcDeps): void {
     snapshotStore.previewTurnRevert(turnMessageIds)
   );
 
-  ipcMain.handle('snapshots:undoByTurns', (_event, turnMessageIds: string[]) => {
-    const res = snapshotStore.undoByTurnMessages(turnMessageIds);
+  ipcMain.handle('snapshots:undoByTurns', (_event, turnMessageIds: string[], revision: string) => {
+    if (!revision) return { ok: false, count: 0, message: '请先预览文件改动。' };
+    const res = snapshotStore.undoByTurnMessages(turnMessageIds, revision);
     emitSnapshots();
     return res;
   });

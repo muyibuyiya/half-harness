@@ -679,6 +679,8 @@ export interface RevertFileChange {
 }
 
 export interface TurnRevertPreview {
+  blockedReason?: string;
+  revision?: string;
   hasCheckpoint: boolean;
   files: RevertFileChange[];
 }

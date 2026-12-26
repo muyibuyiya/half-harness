@@ -46,7 +46,7 @@ export interface PaneState extends SavedPaneRecord {
   focus: string | null;
   pendingApproval: ApprovalRequest | null;
   hasPausedInbox: boolean;
-  queuedPrompts: string[];
+  queuedPrompts: { text: string; images?: ImageAttachment[] }[];
   plan?: { title?: string; steps: PlanStepItem[] } | null;
 }
 
@@ -277,12 +277,12 @@ export interface HalfHarnessApi {
     content: string;
     autoRun: boolean;
   }) => Promise<{ ok: boolean }>;
-  getSharedBoard: () => Promise<string>;
-  setSharedBoard: (content: string) => Promise<{ ok: boolean }>;
+  getSharedBoard: (conversationId?: string | null) => Promise<string>;
+  setSharedBoard: (content: string, conversationId: string | null) => Promise<{ ok: boolean }>;
   listSnapshots: () => Promise<FileSnapshotItem[]>;
   undoSnapshot: (snapshotId?: string) => Promise<{ ok: boolean; message: string }>;
   previewTurnRevert: (turnMessageIds: string[]) => Promise<TurnRevertPreview>;
-  undoByTurns: (turnMessageIds: string[]) => Promise<{ ok: boolean; count: number; message: string }>;
+  undoByTurns: (turnMessageIds: string[], revision: string) => Promise<{ ok: boolean; count: number; message: string }>;
   onAgentEvent: (handler: (event: AgentEvent) => void) => () => void;
 }
 

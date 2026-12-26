@@ -921,6 +921,7 @@ namespace HalfHarnessSetup
                     UpdateProgress(0.03, "正在创建安装目录…");
                     Directory.CreateDirectory(targetDir);
 
+                    var previousAssets = AssetCleanup.Capture(targetDir);
                     long totalBytesExtracted = 0;
                     using (var fs = File.OpenRead(_selfPath))
                     using (var sub = new SubStream(fs, zipOffset, zipLen))
@@ -1013,6 +1014,7 @@ namespace HalfHarnessSetup
 
                     UpdateProgress(0.98, "正在注册 Windows 应用信息…");
                     WindowsIntegration.RegisterUninstaller(targetDir, appExe, uninstallExe, totalBytesExtracted / 1024);
+                    AssetCleanup.Retire(targetDir, previousAssets);
                     UpdateProgress(1.0, "安装完成");
                 });
 
@@ -1135,6 +1137,7 @@ namespace HalfHarnessSetup
                     UpdateProgress(0.08, "正在准备覆盖更新到 " + AppMeta.Version + "…");
                     Directory.CreateDirectory(targetDir);
 
+                    var previousAssets = AssetCleanup.Capture(targetDir);
                     long totalBytesExtracted = 0;
                     using (var fs = File.OpenRead(_selfPath))
                     using (var sub = new SubStream(fs, zipOffset, zipLen))
@@ -1208,6 +1211,7 @@ namespace HalfHarnessSetup
 
                     string appExe = System.IO.Path.Combine(targetDir, AppMeta.ExeName);
                     WindowsIntegration.RegisterUninstaller(targetDir, appExe, uninstallExe, totalBytesExtracted / 1024);
+                    AssetCleanup.Retire(targetDir, previousAssets);
                     UpdateProgress(1.0, "更新完成，正在启动新版 Half Harness…");
                     System.Threading.Thread.Sleep(450);
 

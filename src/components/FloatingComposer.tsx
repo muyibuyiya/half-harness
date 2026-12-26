@@ -116,7 +116,7 @@ export const FloatingComposer: React.FC<{
   onIgnoreDenyRule?: (rule: string, requestId: string) => void;
   onUpdatePane: (patch: Partial<PaneState>) => void;
   onSend: (text: string, images?: ImageAttachment[]) => void;
-  onQueuePrompt: (text: string) => void;
+  onQueuePrompt: (text: string, images?: ImageAttachment[]) => void;
   onClearQueueItem: (idx: number) => void;
   onAbort: () => void;
   onDecideApproval: (requestId: string, decision: ApprovalDecision) => void;
@@ -462,7 +462,7 @@ export const FloatingComposer: React.FC<{
         onAbort();
         setTimeout(() => onSend(finalVal, attachedImgs.length ? attachedImgs : undefined), 80);
       } else {
-        onQueuePrompt(finalVal);
+        onQueuePrompt(finalVal, attachedImgs.length ? attachedImgs : undefined);
       }
     } else {
       onSend(finalVal, attachedImgs.length ? attachedImgs : undefined);
@@ -636,7 +636,7 @@ export const FloatingComposer: React.FC<{
               className="inline-flex max-w-[220px] items-center gap-1 rounded-full px-2 py-0.5"
               style={{ backgroundColor: 'var(--hh-card)', border: '1px solid var(--hh-border)' }}
             >
-              <span className="truncate">{q}</span>
+              <span className="truncate">{q.text || "图片"}{q.images?.length ? " 📎" + q.images.length : ""}</span>
               <button type="button" onClick={() => onClearQueueItem(idx)} className="opacity-60 hover:opacity-100">
                 <X className="h-3 w-3" />
               </button>

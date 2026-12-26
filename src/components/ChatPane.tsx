@@ -138,7 +138,7 @@ export const ChatPane: React.FC<{
   onSaveToMemory: (content: string) => void;
   onClosePane: (paneId: string) => void;
   onSend: (paneId: string, text: string, images?: ImageAttachment[]) => void;
-  onQueuePrompt: (paneId: string, text: string) => void;
+  onQueuePrompt: (paneId: string, text: string, images?: ImageAttachment[]) => void;
   onClearQueueItem: (paneId: string, idx: number) => void;
   onAbort: (paneId: string) => void;
   onDecideApproval: (paneId: string, requestId: string, decision: ApprovalDecision) => void;
@@ -955,7 +955,7 @@ export const ChatPane: React.FC<{
             onIgnoreDenyRule={onIgnoreDenyRule}
             onUpdatePane={(patch) => onUpdatePane(pane.id, patch)}
             onSend={(txt, imgs) => onSend(pane.id, txt, imgs)}
-            onQueuePrompt={(txt) => onQueuePrompt(pane.id, txt)}
+            onQueuePrompt={(txt, imgs) => onQueuePrompt(pane.id, txt, imgs)}
             onClearQueueItem={(idx) => onClearQueueItem(pane.id, idx)}
             onAbort={() => onAbort(pane.id)}
             onDecideApproval={(reqId, d) => onDecideApproval(pane.id, reqId, d)}

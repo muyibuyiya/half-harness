@@ -2,6 +2,8 @@ import { execFileSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import {
   existsSync,
+  lstatSync,
+  realpathSync,
   mkdirSync,
   readdirSync,
   readFileSync,
@@ -12,16 +14,19 @@ import {
 } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import type { FileSnapshotItem } from './types';
+import type { FileSnapshotItem, TurnRevertPreview, RevertFileChange } from './types';
 
 interface StoredSnapshot extends FileSnapshotItem {
+  workspaceDir?: string;
+  blocked?: string;
   blobHash?: string;
   /** Legacy inline fallback if no persistence dir is configured */
   previousContent?: string;
 }
 
 interface NonGitFileEntry {
-  sha1: string;
+  sha1?: string;
+  mtimeMs: number;
   size: number;
 }
 
@@ -31,6 +36,10 @@ interface TurnCheckpointRecord {
   turnMessageId: string;
   paneHandle: string;
   workspaceDir: string;
+  // Missing on legacy records whose workspace boundaries cannot be verified.
+  scoped?: boolean;
+  blocked?: string;
+  repoRoot?: string;
   kind: 'git-tree' | 'fs-manifest';
   gitTreeHash?: string;
   manifest?: Record<string, NonGitFileEntry>;
@@ -43,14 +52,15 @@ interface PersistedSnapshotState {
   checkpoints: TurnCheckpointRecord[];
 }
 
-export interface RevertFileChange {
-  relPath: string;
-  status: 'modified' | 'added' | 'deleted';
-}
+export type { TurnRevertPreview, RevertFileChange } from './types';
 
-export interface TurnRevertPreview {
-  hasCheckpoint: boolean;
-  files: RevertFileChange[];
+function revision(ids: string[], paths: string[]): string {
+  const hash = crypto.createHash('sha256').update(JSON.stringify(ids));
+  for (const file of paths) {
+    const st = lstatSync(file, { throwIfNoEntry: false });
+    hash.update(JSON.stringify([file, st?.size, st?.mtimeMs, st?.ctimeMs, st?.ino]));
+  }
+  return hash.digest('hex');
 }
 
 const IGNORE_DIRS = new Set([
@@ -68,8 +78,38 @@ const IGNORE_DIRS = new Set([
   '.cache'
 ]);
 
-const MAX_MANIFEST_FILES = 1500;
+const MAX_BACKED_UP_FILES = 1500;
 const MAX_BLOB_FILE_BYTES = 2 * 1024 * 1024; // 2 MB
+
+const CONFLICT = '该目录有其他会话或分屏的操作，无法安全区分文件归属，已停止还原。';
+const LEGACY = '旧版检查点缺少工作区范围或完整文件清单，已停用自动还原。';
+
+function inside(root: string, file: string): boolean {
+  const rel = path.relative(root, file);
+  return !path.isAbsolute(rel) && rel !== '..' && !rel.startsWith('..' + path.sep);
+}
+
+function overlaps(a: string, b: string): boolean {
+  return inside(a, b) || inside(b, a);
+}
+
+// Reject moved roots and reparse points before any file mutation.
+function checkPath(root: string, rel: string): string {
+  const full = path.resolve(root, rel);
+  if (!rel || full === root || !inside(root, full) || path.isAbsolute(rel)) {
+    throw new Error('文件不在工作区内：' + rel);
+  }
+  let current = root;
+  for (const segment of path.relative(root, full).split(path.sep)) {
+    current = path.join(current, segment);
+    const st = lstatSync(current, { throwIfNoEntry: false });
+    if (!st) break;
+    if (st.isSymbolicLink() || (current === full && (!st.isFile() || st.nlink > 1))) {
+      throw new Error('不支持自动还原链接或目录：' + rel);
+    }
+  }
+  return full;
+}
 
 function sha1Buf(buf: Buffer): string {
   return crypto.createHash('sha1').update(buf).digest('hex');
@@ -126,6 +166,7 @@ function getGitTopLevel(dir: string): string | null {
 export class SnapshotStore {
   private stack: StoredSnapshot[] = [];
   private checkpoints: TurnCheckpointRecord[] = [];
+  private activeTurns = new Map<string, string>();
   private maxSnapshots = 120;
   private maxCheckpoints = 60;
   private baseDir: string | null = null;
@@ -221,6 +262,7 @@ export class SnapshotStore {
    * `write_file`, `edit_file`, `run_command`, and local CLI edits.
    */
   captureTurnCheckpoint(opts: {
+    running?: boolean;
     workspaceDir: string;
     conversationId?: string | null;
     turnMessageId: string;
@@ -234,17 +276,39 @@ export class SnapshotStore {
       return true;
     }
 
-    const resolvedDir = path.resolve(workspaceDir);
+    let resolvedDir: string;
+    try {
+      resolvedDir = realpathSync.native(workspaceDir);
+    } catch {
+      return false;
+    }
+    // A whole-directory diff cannot attribute concurrent changes to individual agents.
+    // Persist conflicts even when the other conversation is later removed or evicted.
+    let blocked: string | undefined;
+    for (const [id, dir] of this.activeTurns) {
+      if (id !== turnMessageId && overlaps(dir, resolvedDir)) blocked = CONFLICT;
+    }
+    for (const prior of this.checkpoints) {
+      if (!overlaps(prior.workspaceDir, resolvedDir)) continue;
+      if (this.activeTurns.has(prior.turnMessageId) || prior.conversationId !== (conversationId ?? null) ||
+          prior.paneHandle !== paneHandle || prior.workspaceDir !== resolvedDir) prior.blocked = CONFLICT;
+    }
+    for (const snap of this.stack) {
+      const owner = this.checkpoints.find(c => c.turnMessageId === snap.turnMessageId);
+      if (inside(resolvedDir, snap.filePath) && (!owner || owner.blocked)) snap.blocked = CONFLICT;
+    }
+    if (opts.running) this.activeTurns.set(turnMessageId, resolvedDir);
 
     // Strategy 1: Git shadow tree via temporary GIT_INDEX_FILE (zero repo pollution!)
     if (isGitRepo(resolvedDir)) {
-      const repoRoot = getGitTopLevel(resolvedDir) ?? resolvedDir;
+      const repoRoot = getGitTopLevel(resolvedDir);
       const tmpIndex = path.join(
         os.tmpdir(),
         `hh-idx-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
       );
       try {
-        runGitSync(repoRoot, ['add', '-A'], { GIT_INDEX_FILE: tmpIndex });
+        if (!repoRoot) throw new Error('无法定位仓库');
+        runGitSync(resolvedDir, ['add', '-A', '--', '.'], { GIT_INDEX_FILE: tmpIndex });
         const treeHash = runGitSync(repoRoot, ['write-tree'], {
           GIT_INDEX_FILE: tmpIndex
         }).trim();
@@ -254,7 +318,10 @@ export class SnapshotStore {
             conversationId: conversationId ?? null,
             turnMessageId,
             paneHandle,
-            workspaceDir: repoRoot,
+            workspaceDir: resolvedDir,
+            repoRoot,
+            scoped: true,
+            blocked,
             kind: 'git-tree',
             gitTreeHash: treeHash,
             createdAt: Date.now()
@@ -285,6 +352,8 @@ export class SnapshotStore {
         turnMessageId,
         paneHandle,
         workspaceDir: resolvedDir,
+        scoped: true,
+        blocked,
         kind: 'fs-manifest',
         manifest,
         createdAt: Date.now()
@@ -295,24 +364,29 @@ export class SnapshotStore {
       this.persist();
       return true;
     } catch {
+      this.persist();
       return false;
     }
   }
 
-  private scanAndStoreManifest(rootDir: string, storeBlobs = true): Record<string, NonGitFileEntry> {
-    const manifest: Record<string, NonGitFileEntry> = {};
+  finishTurn(turnMessageId: string): void {
+    this.activeTurns.delete(turnMessageId);
+  }
+
+  private scanAndStoreManifest(
+    rootDir: string, baseline?: Record<string, NonGitFileEntry>
+  ): Record<string, NonGitFileEntry> {
+    const manifest: Record<string, NonGitFileEntry> = Object.create(null);
     let count = 0;
 
     const walk = (dir: string) => {
-      if (count >= MAX_MANIFEST_FILES) return;
       let entries;
       try {
         entries = readdirSync(dir, { withFileTypes: true });
-      } catch {
-        return;
+      } catch (error) {
+        throw new Error('无法扫描目录 ' + dir + '：' + String(error));
       }
       for (const entry of entries) {
-        if (count >= MAX_MANIFEST_FILES) break;
         if (entry.isSymbolicLink()) continue;
         if (entry.isDirectory()) {
           if (!IGNORE_DIRS.has(entry.name)) {
@@ -322,14 +396,21 @@ export class SnapshotStore {
           const full = path.join(dir, entry.name);
           try {
             const st = statSync(full);
-            if (st.size > MAX_BLOB_FILE_BYTES) continue;
-            const buf = readFileSync(full);
-            const hash = storeBlobs ? this.writeBlob(buf) : sha1Buf(buf);
-            const rel = path.relative(rootDir, full).replace(/\\/g, '/');
-            manifest[rel] = { sha1: hash, size: st.size };
-            count++;
-          } catch {
-            // ignore unreadable file
+            const rel = path.relative(rootDir, full).split(path.sep).join('/');
+            // Limit stored contents, never the inventory. Recheck exactly the paths
+            // backed up at capture time, regardless of today's enumeration order.
+            const record: NonGitFileEntry = { size: st.size, mtimeMs: st.mtimeMs };
+            manifest[rel] = record;
+            const needsContent = baseline
+              ? Object.hasOwn(baseline, rel) && !!baseline[rel].sha1
+              : count < MAX_BACKED_UP_FILES;
+            if (needsContent && st.size <= MAX_BLOB_FILE_BYTES) {
+              const buf = readFileSync(full);
+              record.sha1 = baseline ? sha1Buf(buf) : this.writeBlob(buf);
+              count++;
+            }
+          } catch (error) {
+            throw new Error('无法读取文件 ' + full + '：' + String(error));
           }
         }
       }
@@ -358,7 +439,7 @@ export class SnapshotStore {
           previousContent = buf.toString('utf8');
         }
       } catch {
-        previousContent = '';
+        // Leave unavailable content unset so undo cannot overwrite a file with empty text.
       }
     }
 
@@ -366,9 +447,19 @@ export class SnapshotStore {
       ? path.relative(workspaceDir, fullPath).replace(/\\/g, '/')
       : fullPath;
 
+    // A write can target a nested project or a second workspace. Protect any
+    // overlapping checkpoint even when its own capture predates this write.
+    const owner = this.checkpoints.find(c => c.turnMessageId === turnMessageId);
+    for (const checkpoint of this.checkpoints) {
+      if (!inside(checkpoint.workspaceDir, fullPath) || checkpoint === owner) continue;
+      if (!owner || owner.conversationId !== checkpoint.conversationId ||
+          owner.paneHandle !== checkpoint.paneHandle) checkpoint.blocked = CONFLICT;
+    }
     const item: StoredSnapshot = {
       id: `snap-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       filePath: fullPath,
+      workspaceDir: workspaceDir ? path.resolve(workspaceDir) : undefined,
+      blocked: owner?.blocked,
       relPath,
       existedBefore,
       blobHash,
@@ -403,8 +494,9 @@ export class SnapshotStore {
       }
     }
 
-    const [snap] = this.stack.splice(idx, 1);
-    const res = this.restoreSnapshot(snap);
+    const res = this.restoreSnapshot(this.stack[idx]);
+    if (!res.ok) return res;
+    this.stack.splice(idx, 1);
     this.persist();
     return res;
   }
@@ -414,23 +506,31 @@ export class SnapshotStore {
    * (used by RevertDialog to show transparent, Antigravity-style preview).
    */
   previewTurnRevert(turnMessageIds: string[]): TurnRevertPreview {
+    try {
+      return this.previewChecked(turnMessageIds);
+    } catch (err) {
+      return { hasCheckpoint: true, files: [], blockedReason: err instanceof Error ? err.message : String(err) };
+    }
+  }
+
+  private previewChecked(turnMessageIds: string[]): TurnRevertPreview {
     const idSet = new Set(turnMessageIds.filter(Boolean));
     if (idSet.size === 0) return { hasCheckpoint: false, files: [] };
 
-    const matchingCkpts = this.checkpoints
-      .filter((c) => idSet.has(c.turnMessageId))
-      .sort((a, b) => a.createdAt - b.createdAt);
+    const matchingCkpts = this.checkpoints.filter(c => idSet.has(c.turnMessageId));
 
     const fileMap = new Map<string, RevertFileChange>();
 
     if (matchingCkpts.length > 0) {
       const earliest = matchingCkpts[0];
+      this.checkSelection(earliest, idSet);
       const diffFiles = this.diffAgainstCheckpoint(earliest);
       for (const f of diffFiles) {
         fileMap.set(f.relPath, f);
       }
       return {
         hasCheckpoint: true,
+        revision: revision(matchingCkpts.map(c => c.id), diffFiles.map(f => path.join(earliest.workspaceDir, f.relPath))),
         files: Array.from(fileMap.values()).sort((a, b) => a.relPath.localeCompare(b.relPath))
       };
     }
@@ -440,6 +540,7 @@ export class SnapshotStore {
       (s) => s.turnMessageId && idSet.has(s.turnMessageId)
     );
     for (const s of matchingSnaps) {
+      this.checkSnapshot(s);
       if (!fileMap.has(s.relPath)) {
         fileMap.set(s.relPath, {
           relPath: s.relPath,
@@ -449,40 +550,81 @@ export class SnapshotStore {
     }
     return {
       hasCheckpoint: matchingSnaps.length > 0,
+      revision: revision(matchingSnaps.map(s => s.id), matchingSnaps.map(s => s.filePath)),
       files: Array.from(fileMap.values()).sort((a, b) => a.relPath.localeCompare(b.relPath))
     };
   }
 
-  private diffAgainstCheckpoint(ckpt: TurnCheckpointRecord): RevertFileChange[] {
-    if (!existsSync(ckpt.workspaceDir)) return [];
+  private checkSelection(first: TurnCheckpointRecord, ids: Set<string>): void {
+    for (const c of this.checkpoints.slice(this.checkpoints.indexOf(first))) {
+      if (ids.has(c.turnMessageId)) {
+        if (!c.scoped) throw new Error(LEGACY);
+        if (c.blocked) throw new Error(c.blocked);
+        if (c.conversationId !== first.conversationId || c.workspaceDir !== first.workspaceDir ||
+            c.paneHandle !== first.paneHandle) throw new Error(CONFLICT);
+      } else if (overlaps(c.workspaceDir, first.workspaceDir)) {
+        throw new Error('该目录有未选中的后续操作，已停止还原。');
+      }
+    }
+    this.checkIdle(first.workspaceDir);
+  }
 
+  private checkIdle(dir: string): void {
+    if (!existsSync(dir)) throw new Error('目标工作区目录不存在，无法还原文件。');
+    if (path.relative(dir, realpathSync.native(dir)) !== '') throw new Error('工作区路径已改变。');
+    for (const active of this.activeTurns.values()) {
+      if (overlaps(active, dir)) throw new Error('工作区正在执行任务，请等待任务结束后重试。');
+    }
+  }
+
+  private checkSnapshot(s: StoredSnapshot): void {
+    if (!s.workspaceDir) throw new Error(LEGACY);
+    const conflict = s.blocked ?? this.checkpoints.find(c => c.turnMessageId === s.turnMessageId)?.blocked;
+    if (conflict) throw new Error(conflict);
+    this.checkIdle(s.workspaceDir);
+    const full = checkPath(s.workspaceDir, s.relPath);
+    if (path.relative(full, s.filePath)) throw new Error('文件路径与快照不一致。');
+  }
+
+  private diffAgainstCheckpoint(ckpt: TurnCheckpointRecord): RevertFileChange[] {
+    const files = this.collectChanges(ckpt);
+    const paths = new Set<string>();
+    for (const file of files) {
+      const full = checkPath(ckpt.workspaceDir, file.relPath);
+      const key = process.platform === 'win32' ? full.toLowerCase() : full;
+      if (paths.has(key)) throw new Error('文件路径存在大小写冲突：' + file.relPath);
+      paths.add(key);
+    }
+    return files;
+  }
+
+  private collectChanges(ckpt: TurnCheckpointRecord): RevertFileChange[] {
     if (ckpt.kind === 'git-tree' && ckpt.gitTreeHash) {
       const tmpIndex = path.join(
         os.tmpdir(),
         `hh-diff-idx-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
       );
       try {
-        runGitSync(ckpt.workspaceDir, ['add', '-A'], { GIT_INDEX_FILE: tmpIndex });
+        if (!ckpt.repoRoot || getGitTopLevel(ckpt.workspaceDir) !== ckpt.repoRoot) {
+          throw new Error('工作区所属仓库已改变，无法还原。');
+        }
+        runGitSync(ckpt.workspaceDir, ['add', '-A', '--', '.'], { GIT_INDEX_FILE: tmpIndex });
         // diff between saved tree (old) and current working tree staged in tmpIndex (new)
         const raw = runGitSync(
           ckpt.workspaceDir,
-          ['diff', '--cached', '--name-status', ckpt.gitTreeHash],
+          ['diff', '--cached', '--relative', '--no-renames', '--name-status', '-z', ckpt.gitTreeHash, '--', '.'],
           { GIT_INDEX_FILE: tmpIndex }
         );
         const results: RevertFileChange[] = [];
-        for (const line of raw.split(/\r?\n/)) {
-          if (!line.trim()) continue;
-          const parts = line.split('\t');
-          const code = parts[0]?.[0];
-          const relPath = parts[parts.length - 1]?.replace(/\\/g, '/');
-          if (!relPath) continue;
-          if (code === 'A') results.push({ relPath, status: 'added' });
-          else if (code === 'D') results.push({ relPath, status: 'deleted' });
-          else results.push({ relPath, status: 'modified' });
+        // NUL framing preserves Unicode paths. Renames are delete/add pairs.
+        const fields = raw.split('\0');
+        for (let i = 0; i < fields.length - 1; i += 2) {
+          const code = fields[i];
+          const relPath = fields[i + 1];
+          if (!relPath || !['A', 'D', 'M'].includes(code)) throw new Error('无法安全解析 Git 变更。');
+          results.push({ relPath, status: code === 'A' ? 'added' : code === 'D' ? 'deleted' : 'modified' });
         }
         return results;
-      } catch {
-        return [];
       } finally {
         try {
           if (existsSync(tmpIndex)) unlinkSync(tmpIndex);
@@ -493,18 +635,23 @@ export class SnapshotStore {
     }
 
     if (ckpt.kind === 'fs-manifest' && ckpt.manifest) {
-      const current = this.scanAndStoreManifest(ckpt.workspaceDir, false);
+      const current = this.scanAndStoreManifest(ckpt.workspaceDir, ckpt.manifest);
       const results: RevertFileChange[] = [];
       for (const [rel, curEntry] of Object.entries(current)) {
-        const prev = ckpt.manifest[rel];
+        const prev = Object.hasOwn(ckpt.manifest, rel) ? ckpt.manifest[rel] : undefined;
         if (!prev) {
           results.push({ relPath: rel, status: 'added' });
+        } else if (!prev.sha1) {
+          if (prev.size !== curEntry.size || prev.mtimeMs !== curEntry.mtimeMs) {
+            throw new Error('文件超过备份限制且已变更，已停止还原：' + rel);
+          }
         } else if (prev.sha1 !== curEntry.sha1) {
           results.push({ relPath: rel, status: 'modified' });
         }
       }
       for (const rel of Object.keys(ckpt.manifest)) {
         if (!current[rel]) {
+          if (!ckpt.manifest[rel].sha1) throw new Error('文件未备份且已移除，无法还原：' + rel);
           results.push({ relPath: rel, status: 'deleted' });
         }
       }
@@ -518,25 +665,28 @@ export class SnapshotStore {
    * Reverts workspace files to the state captured before the earliest reverted turn.
    * Covers write_file, edit_file, run_command, and local CLI edits, persisted across restarts.
    */
-  undoByTurnMessages(turnMessageIds: string[]): { ok: boolean; count: number; message: string } {
+  undoByTurnMessages(turnMessageIds: string[], expectedRevision?: string): { ok: boolean; count: number; message: string } {
     const idSet = new Set(turnMessageIds.filter(Boolean));
     if (idSet.size === 0) {
       return { ok: true, count: 0, message: '该轮及之后没有需要回滚的文件改动。' };
     }
 
-    const matchingCkpts = this.checkpoints
-      .filter((c) => idSet.has(c.turnMessageId))
-      .sort((a, b) => a.createdAt - b.createdAt);
+    const matchingCkpts = this.checkpoints.filter(c => idSet.has(c.turnMessageId));
+
+    const preview = this.previewTurnRevert(turnMessageIds);
+    if (preview.blockedReason) return { ok: false, count: 0, message: preview.blockedReason };
+    if (expectedRevision !== undefined && preview.revision !== expectedRevision) {
+      return { ok: false, count: 0, message: '预览后文件或检查点已变化，请重新预览后再确认。' };
+    }
 
     // Prefer turn-level persistent workspace checkpoint if available
     if (matchingCkpts.length > 0) {
       const earliest = matchingCkpts[0];
-      const restoreRes = this.restoreCheckpoint(earliest);
+      const restoreRes = this.restoreCheckpoint(earliest, preview.files);
+      if (!restoreRes.ok) return restoreRes;
 
       // Clean up reverted checkpoints and per-file snapshots for those turns
-      this.checkpoints = this.checkpoints.filter(
-        (c) => !idSet.has(c.turnMessageId) && !(c.workspaceDir === earliest.workspaceDir && c.createdAt >= earliest.createdAt)
-      );
+      this.checkpoints = this.checkpoints.filter(c => !idSet.has(c.turnMessageId));
       this.stack = this.stack.filter((s) => !(s.turnMessageId && idSet.has(s.turnMessageId)));
       this.persist();
       return restoreRes;
@@ -554,11 +704,21 @@ export class SnapshotStore {
       return { ok: true, count: 0, message: '该轮及之后没有需要回滚的文件改动。' };
     }
 
+    try {
+      for (const idx of matchingIndices) this.checkSnapshot(this.stack[idx]);
+    } catch (err) {
+      return { ok: false, count: 0, message: String(err) };
+    }
     let restoredCount = 0;
     for (const idx of matchingIndices) {
-      const [snap] = this.stack.splice(idx, 1);
+      const snap = this.stack[idx];
       const res = this.restoreSnapshot(snap);
-      if (res.ok) restoredCount++;
+      if (!res.ok) {
+        this.persist();
+        return { ok: false, count: restoredCount, message: `已还原 ${restoredCount} 处，${snap.relPath} ${res.message}` };
+      }
+      this.stack.splice(idx, 1);
+      restoredCount++;
     }
     this.persist();
     return {
@@ -569,13 +729,21 @@ export class SnapshotStore {
   }
 
   private restoreCheckpoint(
-    ckpt: TurnCheckpointRecord
+    ckpt: TurnCheckpointRecord, diffFiles: RevertFileChange[]
   ): { ok: boolean; count: number; message: string } {
     if (!existsSync(ckpt.workspaceDir)) {
       return { ok: false, count: 0, message: '目标工作区目录不存在，无法还原文件。' };
     }
 
-    const diffFiles = this.diffAgainstCheckpoint(ckpt);
+    let count = 0;
+    const failed = (err: unknown) => ({
+      ok: false, count,
+      message: `已还原 ${count} 个文件，回滚中断，已保留检查点：${err instanceof Error ? err.message : String(err)}`
+    });
+    if (!(ckpt.kind === 'git-tree' && ckpt.gitTreeHash) &&
+        !(ckpt.kind === 'fs-manifest' && ckpt.manifest)) {
+      return failed('检查点信息不完整');
+    }
     if (diffFiles.length === 0) {
       return { ok: true, count: 0, message: '已撤回对话，该轮未产生需要还原的文件改动。' };
     }
@@ -586,20 +754,15 @@ export class SnapshotStore {
         `hh-restore-idx-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
       );
       try {
+        // Validate the source tree before deleting anything.
+        runGitSync(ckpt.workspaceDir, ['read-tree', ckpt.gitTreeHash], {
+          GIT_INDEX_FILE: tmpIndex
+        });
         // 1. Delete files newly added after checkpoint
-        let count = 0;
         for (const f of diffFiles) {
-          if (f.status === 'added') {
-            const full = path.join(ckpt.workspaceDir, f.relPath);
-            try {
-              if (existsSync(full)) {
-                rmSync(full, { force: true });
-                count++;
-              }
-            } catch {
-              // ignore locked file
-            }
-          }
+          if (f.status !== 'added') continue;
+          rmSync(path.join(ckpt.workspaceDir, f.relPath), { force: true });
+          count++;
         }
 
         // 2. Restore modified & deleted files from shadow tree via temporary index
@@ -608,9 +771,6 @@ export class SnapshotStore {
           .map((f) => f.relPath);
 
         if (toCheckout.length > 0) {
-          runGitSync(ckpt.workspaceDir, ['read-tree', ckpt.gitTreeHash], {
-            GIT_INDEX_FILE: tmpIndex
-          });
           // Checkout in chunks to avoid Windows command-line length limits
           const chunkSize = 80;
           for (let i = 0; i < toCheckout.length; i += chunkSize) {
@@ -628,11 +788,7 @@ export class SnapshotStore {
           message: `已撤回对话并还原 ${count} 个文件改动。`
         };
       } catch (err) {
-        return {
-          ok: false,
-          count: 0,
-          message: `还原文件检查点失败：${err instanceof Error ? err.message : String(err)}`
-        };
+        return failed(err);
       } finally {
         try {
           if (existsSync(tmpIndex)) unlinkSync(tmpIndex);
@@ -643,32 +799,27 @@ export class SnapshotStore {
     }
 
     if (ckpt.kind === 'fs-manifest' && ckpt.manifest) {
-      let count = 0;
-      for (const f of diffFiles) {
-        const full = path.join(ckpt.workspaceDir, f.relPath);
-        if (f.status === 'added') {
-          try {
-            if (existsSync(full)) {
-              rmSync(full, { force: true });
-              count++;
-            }
-          } catch {
-            // ignore
-          }
-        } else {
+      try {
+        // Restore backups before removing newly created files.
+        for (const f of diffFiles) {
+          if (f.status === 'added') continue;
+          const full = path.join(ckpt.workspaceDir, f.relPath);
           const entry = ckpt.manifest[f.relPath];
-          if (!entry) continue;
-          const buf = this.readBlob(entry.sha1);
-          if (buf !== null) {
-            try {
-              mkdirSync(path.dirname(full), { recursive: true });
-              writeFileSync(full, buf);
-              count++;
-            } catch {
-              // ignore
-            }
+          const buf = entry?.sha1 && this.readBlob(entry.sha1);
+          if (!buf || sha1Buf(buf) !== entry.sha1) {
+            throw new Error('缺少或损坏的备份：' + f.relPath);
           }
+          mkdirSync(path.dirname(full), { recursive: true });
+          writeFileSync(full, buf);
+          count++;
         }
+        for (const f of diffFiles) {
+          if (f.status !== 'added') continue;
+          rmSync(path.join(ckpt.workspaceDir, f.relPath), { force: true });
+          count++;
+        }
+      } catch (err) {
+        return failed(err);
       }
       return {
         ok: true,
@@ -677,7 +828,7 @@ export class SnapshotStore {
       };
     }
 
-    return { ok: true, count: 0, message: '已撤回对话。' };
+    return failed('不支持的检查点格式');
   }
 
   deleteConversationCheckpoints(conversationId: string): void {
@@ -692,13 +843,19 @@ export class SnapshotStore {
     snap: StoredSnapshot
   ): { ok: boolean; message: string; restored?: FileSnapshotItem } {
     try {
+      this.checkSnapshot(snap);
       if (snap.existedBefore) {
         mkdirSync(path.dirname(snap.filePath), { recursive: true });
         const blobBuf = snap.blobHash ? this.readBlob(snap.blobHash) : null;
+        if (blobBuf && snap.blobHash && sha1Buf(blobBuf) !== snap.blobHash) {
+          throw new Error('原文件备份损坏：' + snap.relPath);
+        }
         if (blobBuf !== null) {
           writeFileSync(snap.filePath, blobBuf);
+        } else if (snap.previousContent !== undefined) {
+          writeFileSync(snap.filePath, snap.previousContent, 'utf8');
         } else {
-          writeFileSync(snap.filePath, snap.previousContent ?? '', 'utf8');
+          throw new Error('缺少原文件备份：' + snap.relPath);
         }
         return {
           ok: true,

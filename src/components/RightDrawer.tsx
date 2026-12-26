@@ -43,7 +43,8 @@ import { BrowserPanel } from './BrowserPanel';
 import { DiffView } from './DiffView';
 import { GitPanel } from './GitPanel';
 import { PluginPanelFrame } from './PluginPanelFrame';
-import { TerminalView } from './TerminalView';
+
+const TerminalView = React.lazy(() => import('./TerminalView').then(m => ({ default: m.TerminalView })));
 
 export type RightDrawerTab =
   | 'review'
@@ -897,11 +898,13 @@ export const RightDrawer: React.FC<{
             </div>
           )}
 
-          <TerminalView
-            chunks={terminalLogs}
-            clearNonce={termClearNonce}
-            active={activeTab === 'terminal'}
-          />
+          <React.Suspense fallback={<div className="flex-1" aria-busy="true" />}>
+            <TerminalView
+              chunks={terminalLogs}
+              clearNonce={termClearNonce}
+              active={activeTab === 'terminal'}
+            />
+          </React.Suspense>
         </div>
       )}
 

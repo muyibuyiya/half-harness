@@ -130,6 +130,7 @@ export const AutomationsView: React.FC<{
   const [timeOfDay, setTimeOfDay] = useState('09:00');
   const [dayOfWeek, setDayOfWeek] = useState(5);
   const [intervalHours, setIntervalHours] = useState(6);
+  const [scheduleError, setScheduleError] = useState('');
   const [cronExpression, setCronExpression] = useState('0 9 * * 1-5');
 
   const modelOptions: PopoverOption[] = useMemo(() => {
@@ -154,6 +155,7 @@ export const AutomationsView: React.FC<{
       config.defaultEndpointId && config.defaultModel
         ? `${config.defaultEndpointId}::${config.defaultModel}`
         : modelOptions[0]?.value ?? '';
+    setScheduleError('');
     setEditId(prefill?.id ?? '');
     setName(prefill?.name ?? '');
     setDescription(prefill?.description ?? '');
@@ -200,8 +202,12 @@ export const AutomationsView: React.FC<{
       runHistory: existing?.runHistory ?? []
     };
 
-    await onSaveTask(next);
-    setEditorOpen(false);
+    try {
+      await onSaveTask(next);
+      setEditorOpen(false);
+    } catch (error) {
+      setScheduleError(String(error).split('Error: ').pop() || '保存任务失败');
+    }
   };
 
   const filteredTasks = useMemo(() => {
@@ -447,6 +453,7 @@ export const AutomationsView: React.FC<{
             )}
           </div>
 
+          {scheduleError && <p role="alert" className="text-xs" style={{ color: 'var(--hh-red)' }}>{scheduleError}</p>}
           <label className="block space-y-1">
             <span style={{ color: 'var(--hh-fg-muted)' }}>执行提示词（Prompt）</span>
             <textarea
@@ -540,6 +547,9 @@ export const AutomationsView: React.FC<{
                     <p className="mt-1 line-clamp-2 text-[12px]" style={{ color: 'var(--hh-fg-muted)' }}>
                       {task.description}
                     </p>
+                    {!task.nextRunAt && task.status === 'active' && (
+                      <span style={{ color: 'var(--hh-red)' }}>计划无效，已停止调度，请编辑任务。</span>
+                    )}
                     {task.nextRunAt && task.status === 'active' && (
                       <div className="tabular-nums mt-1 text-[11px]" style={{ color: 'var(--hh-fg-subtle)' }}>
                         下次计划执行：{new Date(task.nextRunAt).toLocaleString()}

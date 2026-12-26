@@ -53,7 +53,14 @@ export class SessionManager {
     const existing = this.panes.get(descriptor.id);
     if (existing) {
       existing.descriptor = { ...descriptor, running: existing.runner.isRunning };
-      if (conversationId !== undefined) existing.conversationId = conversationId;
+      // A draft acquires a conversation ID on its first send. Collaboration
+      // callbacks capture this ID when the runner is constructed.
+      if (conversationId !== undefined && existing.conversationId !== conversationId) {
+        existing.runner.abort();
+        existing.runner = this.createRunner(conversationId);
+        existing.conversationId = conversationId;
+        existing.descriptor.running = false;
+      }
       return;
     }
     const convId = conversationId ?? null;
@@ -84,15 +91,12 @@ export class SessionManager {
   }
 
   getSharedBoard(conversationId?: string | null): string {
-    if (conversationId && this.sharedBoardsByConv.has(conversationId)) {
-      return this.sharedBoardsByConv.get(conversationId) ?? '';
-    }
-    return this.sharedBoard;
+    return conversationId ? this.sharedBoardsByConv.get(conversationId) ?? '' : this.sharedBoard;
   }
 
   setSharedBoard(content: string, conversationId?: string | null): void {
-    this.sharedBoard = content;
     if (conversationId) this.sharedBoardsByConv.set(conversationId, content);
+    else this.sharedBoard = content;
     this.emit({ type: 'board_updated', conversationId: conversationId ?? undefined, content });
   }
 

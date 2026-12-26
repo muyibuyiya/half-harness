@@ -15,8 +15,8 @@ import {
 } from 'lucide-react';
 import type { CustomModelPrice, HarnessConfig, UsageRecord } from '../types';
 import { ModelBrandIcon } from './ModelBrandIcon';
+import { usageRange, type TimeRange } from '../utils/usageRange';
 
-type TimeRange = 'today' | '7d' | '30d' | 'all';
 type DistView = 'model' | 'project';
 
 const USD_TO_CNY = 7.25;
@@ -100,29 +100,19 @@ export const UsageTab: React.FC<{
     return Array.from(map.entries()).map(([id, name]) => ({ id, name }));
   }, [records]);
 
+  const period = useMemo(() => usageRange(range, Date.now()), [range, records]);
   const filteredRecords = useMemo(() => {
-    const now = Date.now();
-    const todayStr = dayKey(now);
-    const cutoff =
-      range === '7d'
-        ? now - 7 * 86_400_000
-        : range === '30d'
-          ? now - 30 * 86_400_000
-          : 0;
-
     return records.filter((r) => {
-      if (range === 'today' && dayKey(r.timestamp) !== todayStr) return false;
-      if (cutoff > 0 && r.timestamp < cutoff) return false;
+      if (!period.includes(r.timestamp)) return false;
       if (projectFilter !== 'all') {
         const key = r.projectId ?? '__unbound__';
         if (key !== projectFilter) return false;
       }
       return true;
     });
-  }, [records, range, projectFilter]);
+  }, [records, period, projectFilter]);
 
   const stats = useMemo(() => {
-    const now = Date.now();
     let totalInput = 0;
     let totalOutput = 0;
     let totalCostUsd = 0;
@@ -200,7 +190,6 @@ export const UsageTab: React.FC<{
       byProject.set(projKey, prevP);
     }
 
-    const dayCount = range === '7d' ? 7 : range === '30d' ? 30 : 14;
     const days: Array<{
       key: string;
       label: string;
@@ -210,8 +199,7 @@ export const UsageTab: React.FC<{
       turns: number;
       costUsd: number;
     }> = [];
-    for (let i = dayCount - 1; i >= 0; i--) {
-      const ts = now - i * 86_400_000;
+    for (const ts of period.days) {
       const k = dayKey(ts);
       const d = new Date(ts);
       const bucket = byDay.get(k);
@@ -274,7 +262,7 @@ export const UsageTab: React.FC<{
       modelList,
       projectList
     };
-  }, [filteredRecords, customPricing, range]);
+  }, [filteredRecords, customPricing, period]);
 
   const visibleHistory = useMemo(() => {
     const q = historyQuery.trim().toLowerCase();

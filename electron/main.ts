@@ -1034,8 +1034,8 @@ ipcMain.handle('update:cancel', () => {
   return { ok: true };
 });
 
-ipcMain.handle('update:install', (_event, filePath: string) => {
-  const res = appUpdater.launchInstallerForUpdate({
+ipcMain.handle('update:install', async (_event, filePath: string) => {
+  const res = await appUpdater.launchInstallerForUpdate({
     installerPath: filePath,
     isPackaged: app.isPackaged,
     execPath: process.execPath
@@ -1589,7 +1589,7 @@ ipcMain.handle(
       paneHandle: descriptor.handle,
       paneRole: descriptor.role,
       peers: sessionManager.listPanes(),
-      sharedBoard: sessionManager.getSharedBoard(),
+      sharedBoard: sessionManager.getSharedBoard(workspaceStore.getData().activeConversationId),
       ensemble: currentConfig.ensemble,
       orchestrator: currentConfig.orchestrator,
       tools: allTools,
@@ -1764,9 +1764,11 @@ ipcMain.handle(
   }
 );
 
-ipcMain.handle('board:get', () => sessionManager.getSharedBoard());
+ipcMain.handle('board:get', (_event, id?: string | null) => sessionManager.getSharedBoard(
+  id === undefined ? workspaceStore.getData().activeConversationId : id
+));
 
-ipcMain.handle('board:set', (_event, content: string) => {
-  sessionManager.setSharedBoard(content);
+ipcMain.handle('board:set', (_event, content: string, id: string | null) => {
+  sessionManager.setSharedBoard(content, id);
   return { ok: true };
 });

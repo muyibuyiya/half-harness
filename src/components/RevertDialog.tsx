@@ -16,6 +16,7 @@ export const RevertDialog: React.FC<{
 }> = ({ messagePreview, preview, loadingPreview, onConfirm, onCancel }) => {
   const [rollbackFiles, setRollbackFiles] = useState(true);
   const files = preview?.files ?? [];
+  const disabled = rollbackFiles && (loadingPreview || !preview?.revision || !!preview.blockedReason);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -24,12 +25,12 @@ export const RevertDialog: React.FC<{
         onCancel();
       } else if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
         e.preventDefault();
-        onConfirm(rollbackFiles);
+        if (!disabled) onConfirm(rollbackFiles);
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [onCancel, onConfirm, rollbackFiles]);
+  }, [onCancel, onConfirm, rollbackFiles, disabled]);
 
   return (
     <div
@@ -85,11 +86,13 @@ export const RevertDialog: React.FC<{
           <div className="mb-2 text-[12px]" style={{ color: 'var(--hh-fg-muted)' }}>
             {loadingPreview
               ? '正在检查工作区文件改动…'
-              : files.length === 0
-                ? '此撤销操作不会进行任何代码更改。'
-                : rollbackFiles
-                  ? `将还原此轮及之后的 ${files.length} 个文件更改：`
-                  : `已跳过文件还原，工作区中 ${files.length} 个文件更改将保持不变。`}
+              : !rollbackFiles
+                ? '仅撤回对话，工作区文件将保持不变。'
+                : preview?.blockedReason
+                  ? preview.blockedReason + ' 可取消勾选，仅撤回对话。'
+                  : files.length === 0
+                    ? '此撤销操作不会进行任何代码更改。'
+                    : `将还原此轮及之后的 ${files.length} 个文件更改：`}
           </div>
 
           <label
@@ -159,8 +162,9 @@ export const RevertDialog: React.FC<{
           </button>
           <button
             type="button"
+            disabled={disabled}
             onClick={() => onConfirm(rollbackFiles)}
-            className="inline-flex items-center gap-1.5 rounded-full px-4 py-1.5 text-[12px] font-semibold"
+            className="disabled:cursor-not-allowed disabled:opacity-50 inline-flex items-center gap-1.5 rounded-full px-4 py-1.5 text-[12px] font-semibold"
             style={{ backgroundColor: 'var(--hh-accent)', color: 'var(--hh-accent-fg)' }}
           >
             <span>确认</span>

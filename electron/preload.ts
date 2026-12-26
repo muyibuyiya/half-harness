@@ -30,6 +30,7 @@ import type {
   ProjectRecord,
   SkillsSnapshot,
   TextFileAttachment,
+  TurnRevertPreview,
   UpdateCheckResult,
   UpdateProgressEvent,
   UsageRecord,
@@ -253,15 +254,12 @@ export interface HalfHarnessApi {
     content: string;
     autoRun: boolean;
   }) => Promise<{ ok: boolean }>;
-  getSharedBoard: () => Promise<string>;
-  setSharedBoard: (content: string) => Promise<{ ok: boolean }>;
+  getSharedBoard: (conversationId?: string | null) => Promise<string>;
+  setSharedBoard: (content: string, conversationId: string | null) => Promise<{ ok: boolean }>;
   listSnapshots: () => Promise<FileSnapshotItem[]>;
   undoSnapshot: (snapshotId?: string) => Promise<{ ok: boolean; message: string }>;
-  previewTurnRevert: (turnMessageIds: string[]) => Promise<{
-    hasCheckpoint: boolean;
-    files: Array<{ relPath: string; status: 'modified' | 'added' | 'deleted' }>;
-  }>;
-  undoByTurns: (turnMessageIds: string[]) => Promise<{ ok: boolean; count: number; message: string }>;
+  previewTurnRevert: (turnMessageIds: string[]) => Promise<TurnRevertPreview>;
+  undoByTurns: (turnMessageIds: string[], revision: string) => Promise<{ ok: boolean; count: number; message: string }>;
   onAgentEvent: (handler: (event: AgentEvent) => void) => () => void;
 }
 
@@ -385,12 +383,12 @@ const api: HalfHarnessApi = {
   resolveApproval: (paneId, requestId, decision) =>
     ipcRenderer.invoke('pane:approve', paneId, requestId, decision),
   forwardToPane: (opts) => ipcRenderer.invoke('pane:forward', opts),
-  getSharedBoard: () => ipcRenderer.invoke('board:get'),
-  setSharedBoard: (content) => ipcRenderer.invoke('board:set', content),
+  getSharedBoard: (id) => ipcRenderer.invoke('board:get', id),
+  setSharedBoard: (content, id) => ipcRenderer.invoke('board:set', content, id),
   listSnapshots: () => ipcRenderer.invoke('snapshots:list'),
   undoSnapshot: (snapshotId) => ipcRenderer.invoke('snapshots:undo', snapshotId),
   previewTurnRevert: (turnMessageIds) => ipcRenderer.invoke('snapshots:previewTurnRevert', turnMessageIds),
-  undoByTurns: (turnMessageIds) => ipcRenderer.invoke('snapshots:undoByTurns', turnMessageIds),
+  undoByTurns: (turnMessageIds, revision) => ipcRenderer.invoke('snapshots:undoByTurns', turnMessageIds, revision),
   onAgentEvent: (handler) => {
     const listener = (_event: Electron.IpcRendererEvent, payload: AgentEvent) => handler(payload);
     ipcRenderer.on('agent:event', listener);

@@ -18,24 +18,52 @@ import type {
   UsageRecord
 } from './types';
 
-function matchCronField(expr: string, value: number): boolean {
-  const parts = expr.split(',');
-  for (const part of parts) {
-    const p = part.trim();
-    if (p === '*') return true;
-    if (p.startsWith('*/')) {
-      const step = Number(p.slice(2));
-      if (step > 0 && value % step === 0) return true;
-      continue;
-    }
-    if (p.includes('-')) {
-      const [a, b] = p.split('-').map(Number);
-      if (!Number.isNaN(a) && !Number.isNaN(b) && value >= a && value <= b) return true;
-      continue;
-    }
-    if (Number(p) === value) return true;
+// Numeric five-field Cron. Keep the existing rule that day and weekday must both match.
+function cronValues(expr: string, min: number, max: number): number[] {
+  const values = new Set<number>();
+  for (const part of expr.split(',')) {
+    const match = /^(\*|\d+)(?:-(\d+))?(?:\/(\d+))?$/.exec(part);
+    if (!match || (match[1] === '*' && match[2])) return [];
+    const start = match[1] === '*' ? min : Number(match[1]);
+    const end = match[2] ? Number(match[2]) : match[1] === '*' || match[3] ? max : start;
+    const step = Number(match[3] ?? '1');
+    if (start < min || end > max || start > end || !Number.isSafeInteger(step) || step < 1) return [];
+    for (let n = start; n <= end; n += step) values.add(n);
   }
-  return false;
+  return [...values].sort((a, b) => a - b);
+}
+
+function nextCron(expr: string, fromTs: number): number | undefined {
+  const fields = expr.trim().split(/\s+/);
+  if (fields.length !== 5) return undefined;
+  const minutes = cronValues(fields[0], 0, 59);
+  const hours = cronValues(fields[1], 0, 23);
+  const days = cronValues(fields[2], 1, 31);
+  const months = cronValues(fields[3], 1, 12);
+  const weekdays = cronValues(fields[4], 0, 7).map(n => n % 7);
+  if (![minutes, hours, days, months, weekdays].every(field => field.length)) return undefined;
+
+  // Visit only candidate calendar dates. Even leap-day/weekday combinations
+  // repeat within one Gregorian cycle. Never invent a fallback execution time.
+  const from = new Date(fromTs);
+  const today = new Date(from.getFullYear(), from.getMonth(), from.getDate()).getTime();
+  for (let year = from.getFullYear(); year <= from.getFullYear() + 400; year++) {
+    for (const month of months) {
+      for (const day of days) {
+        const date = new Date(year, month - 1, day);
+        if (date.getMonth() !== month - 1 || date.getTime() < today || !weekdays.includes(date.getDay())) continue;
+        for (const hour of hours) {
+          if (date.getTime() === today && hour < from.getHours()) continue;
+          for (const minute of minutes) {
+            const candidate = new Date(year, month - 1, day, hour, minute);
+            if (candidate.getHours() === hour && candidate.getMinutes() === minute &&
+                candidate.getTime() > fromTs) return candidate.getTime();
+          }
+        }
+      }
+    }
+  }
+  return undefined;
 }
 
 export function computeNextRunAt(task: AutomationTask, fromTs = Date.now()): number | undefined {
@@ -47,38 +75,16 @@ export function computeNextRunAt(task: AutomationTask, fromTs = Date.now()): num
     return base + Math.round(hrs * 3600_000);
   }
 
-  if (task.scheduleKind === 'cron' && task.cronExpression?.trim()) {
-    const fields = task.cronExpression.trim().split(/\s+/);
-    if (fields.length === 5) {
-      const [fMin, fHr, fDom, fMon, fDow] = fields;
-      const d = new Date(fromTs);
-      d.setSeconds(0, 0);
-      d.setMinutes(d.getMinutes() + 1);
-      // Scan up to 14 days minute-by-minute (20,160 steps — <3ms)
-      for (let i = 0; i < 14 * 24 * 60; i++) {
-        if (
-          matchCronField(fMin, d.getMinutes()) &&
-          matchCronField(fHr, d.getHours()) &&
-          matchCronField(fDom, d.getDate()) &&
-          matchCronField(fMon, d.getMonth() + 1) &&
-          matchCronField(fDow, d.getDay())
-        ) {
-          return d.getTime();
-        }
-        d.setMinutes(d.getMinutes() + 1);
-      }
-    }
-    return fromTs + 3600_000;
+  if (task.scheduleKind === 'cron') {
+    return nextCron(task.cronExpression ?? '', fromTs);
   }
 
-  // daily / weekdays / weekly based on HH:MM
-  const [hhRaw, mmRaw] = (task.timeOfDay || '09:00').split(':');
-  const hh = Math.min(23, Math.max(0, Number(hhRaw) || 9));
-  const mm = Math.min(59, Math.max(0, Number(mmRaw) || 0));
-
+  const time = task.timeOfDay ?? '09:00';
+  if (!/^(?:[01]?\d|2[0-3]):[0-5]\d$/.test(time)) return undefined;
+  const [hh, mm] = time.split(':').map(Number);
   const candidate = new Date(fromTs);
   candidate.setHours(hh, mm, 0, 0);
-  if (candidate.getTime() <= fromTs + 15_000) {
+  if (candidate.getTime() <= fromTs) {
     candidate.setDate(candidate.getDate() + 1);
   }
 
@@ -88,6 +94,7 @@ export function computeNextRunAt(task: AutomationTask, fromTs = Date.now()): num
     }
   } else if (task.scheduleKind === 'weekly') {
     const targetDow = typeof task.dayOfWeek === 'number' ? task.dayOfWeek : 5; // default Friday
+    if (!Number.isInteger(targetDow) || targetDow < 0 || targetDow > 6) return undefined;
     let guard = 0;
     while (candidate.getDay() !== targetDow && guard++ < 8) {
       candidate.setDate(candidate.getDate() + 1);
@@ -95,6 +102,25 @@ export function computeNextRunAt(task: AutomationTask, fromTs = Date.now()): num
   }
 
   return candidate.getTime();
+}
+
+function validatedNextRun(task: AutomationTask, now: number): number {
+  const next = computeNextRunAt({ ...task, status: 'active' }, now);
+  if (next === undefined) {
+    throw new Error(task.scheduleKind === 'cron'
+      ? 'Cron 表达式无效或没有可执行日期，请检查分、时、日、月、星期五个字段。'
+      : '计划时间无效，请检查执行时间和星期。');
+  }
+  return next;
+}
+
+function restoreSchedule(task: AutomationTask, now: number): AutomationTask {
+  if (task.status !== 'active') return { ...task, nextRunAt: undefined };
+  // Preserve valid missed runs, but discard old 09:xx replacements and hourly fallbacks.
+  const saved = task.nextRunAt;
+  if (saved && (task.scheduleKind === 'interval' ||
+      (saved <= now && computeNextRunAt(task, saved - 1) === saved))) return task;
+  return { ...task, nextRunAt: computeNextRunAt(task, now) };
 }
 
 export class AutomationManager {
@@ -121,10 +147,8 @@ export class AutomationManager {
     try {
       const parsed = JSON.parse(readFileSync(this.filePath, 'utf8'));
       if (Array.isArray(parsed)) {
-        this.tasks = parsed.map((t: AutomationTask) => ({
-          ...t,
-          nextRunAt: t.status === 'active' ? t.nextRunAt ?? computeNextRunAt(t) : undefined
-        }));
+        const now = Date.now();
+        this.tasks = parsed.map((t: AutomationTask) => restoreSchedule(t, now));
       }
     } catch {
       this.tasks = [];
@@ -176,8 +200,8 @@ export class AutomationManager {
       updatedAt: now,
       runHistory: Array.isArray(task.runHistory) ? task.runHistory : []
     };
-    normalized.nextRunAt =
-      normalized.status === 'active' ? computeNextRunAt(normalized, now) : undefined;
+    const next = validatedNextRun(normalized, now);
+    normalized.nextRunAt = normalized.status === 'active' ? next : undefined;
 
     const idx = this.tasks.findIndex((t) => t.id === normalized.id);
     if (idx === -1) this.tasks = [normalized, ...this.tasks];
@@ -195,9 +219,10 @@ export class AutomationManager {
   toggle(id: string, status: AutomationStatus): AutomationTask[] {
     const task = this.tasks.find((t) => t.id === id);
     if (task) {
+      const now = Date.now();
+      task.nextRunAt = status === 'active' ? validatedNextRun(task, now) : undefined;
       task.status = status;
-      task.updatedAt = Date.now();
-      task.nextRunAt = status === 'active' ? computeNextRunAt(task) : undefined;
+      task.updatedAt = now;
       this.persist();
     }
     return this.list();
@@ -236,7 +261,7 @@ export class AutomationManager {
     };
     task.runHistory = [runLog, ...task.runHistory].slice(0, 20);
     task.lastRunAt = runLog.startedAt;
-    task.nextRunAt = task.status === 'active' ? computeNextRunAt(task, Date.now() + 60_000) : undefined;
+    task.nextRunAt = computeNextRunAt(task, runLog.startedAt);
     this.persist();
 
     const now = new Date();

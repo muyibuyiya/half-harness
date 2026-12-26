@@ -1,4 +1,5 @@
-import { cpSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { cpSync, readdirSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { rcedit } from 'rcedit';
 
@@ -84,6 +85,15 @@ writeFileSync(path.join(appDir, 'package.json'), JSON.stringify(releasePkg, null
 rmSync(path.join(appDir, 'dist'), { recursive: true, force: true });
 rmSync(path.join(appDir, 'dist-electron'), { recursive: true, force: true });
 cpSync(path.join(ROOT, 'dist'), path.join(appDir, 'dist'), { recursive: true });
+// The next installer may retire only these exact, unchanged frontend assets.
+const distDir = path.join(appDir, 'dist');
+const chunkDir = path.join(distDir, 'assets');
+const assets = readdirSync(chunkDir)
+  .filter(name => /\.(js|css)$/.test(name))
+  .sort()
+  .map(name => createHash('sha256').update(readFileSync(path.join(chunkDir, name))).digest('hex') + '  ' + name);
+writeFileSync(path.join(distDir, 'hh-assets.sha256'), assets.join('\n') + '\n', 'utf8');
+
 cpSync(path.join(ROOT, 'dist-electron'), path.join(appDir, 'dist-electron'), { recursive: true });
 if (existsSync(path.join(ROOT, 'assets'))) {
   cpSync(path.join(ROOT, 'assets'), path.join(appDir, 'assets'), { recursive: true });

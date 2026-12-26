@@ -434,6 +434,7 @@ export class AgentRunner {
     // P2: Capture a persistent workspace checkpoint before any tool / CLI modifies files
     if (pinnedWorkspaceDir) {
       this.snapshotStore.captureTurnCheckpoint({
+        running: true,
         workspaceDir: pinnedWorkspaceDir,
         conversationId: ctx.conversationId,
         turnMessageId: snapshotTurnTag,
@@ -836,6 +837,7 @@ export class AgentRunner {
               pinnedWorkspaceDir = bound.workspaceDir;
               effectiveWorkspaceDir = bound.workspaceDir;
               this.snapshotStore.captureTurnCheckpoint({
+                running: true,
                 workspaceDir: pinnedWorkspaceDir,
                 conversationId: ctx.conversationId,
                 turnMessageId: snapshotTurnTag,
@@ -1134,6 +1136,7 @@ export class AgentRunner {
         error: aborted ? undefined : msg
       });
     } finally {
+      this.snapshotStore.finishTurn(snapshotTurnTag);
       this.abortController = null;
       this.isRunning = false;
     }

@@ -38,7 +38,7 @@ export const UpdateCard: React.FC<{
   const [statusNote, setStatusNote] = useState<string | null>(null);
 
   useEffect(() => {
-    if (initialResult && !result) setResult(initialResult);
+    if (initialResult) setResult(initialResult);
   }, [initialResult]);
 
   // Hydrate live/completed download state from Main Process whenever UpdateCard mounts
@@ -48,7 +48,7 @@ export const UpdateCard: React.FC<{
       .getUpdateState()
       .then((state) => {
         if (!alive) return;
-        if (state.result) setResult((prev) => prev ?? state.result);
+        if (state.result) setResult(state.result);
         if (state.progress) setProgress(state.progress);
       })
       .catch(() => undefined);
@@ -109,6 +109,9 @@ export const UpdateCard: React.FC<{
     });
     if (!res.ok && res.error) {
       setStatusNote(res.error);
+      const state = await window.halfHarness.getUpdateState();
+      setProgress(state.progress);
+      if (state.result) setResult(state.result);
     }
   };
 
@@ -126,7 +129,10 @@ export const UpdateCard: React.FC<{
   const isReady =
     progress?.stage === 'ready' &&
     Boolean(progress.filePath) &&
-    (!result?.assetName || !progress.assetName || progress.assetName === result.assetName);
+    result?.status === 'available' &&
+    Boolean(result.expectedSha256) &&
+    progress.sha256 === result.expectedSha256 &&
+    progress.assetName === result.assetName && progress.version === result.latestVersion;
 
   return (
     <div
@@ -307,6 +313,8 @@ export const UpdateCard: React.FC<{
                 <RotateCw className="h-3.5 w-3.5" />
                 立即重启并应用更新
               </button>
+            ) : result.downloadUrl && !result.expectedSha256 ? (
+              <span style={{ color: 'var(--hh-fg-muted)' }}>发布包缺少有效或一致的 SHA-256 校验值，暂不可自动安装。</span>
             ) : result.downloadUrl ? (
               <button
                 type="button"

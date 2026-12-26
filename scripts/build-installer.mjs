@@ -68,6 +68,7 @@ const cscArgs = [
   `/r:${path.join(fxDir, 'System.IO.Compression.FileSystem.dll')}`,
   `/r:${path.join(fxDir, 'Microsoft.CSharp.dll')}`,
   srcFile,
+  path.join(ROOT, 'installer', 'HalfHarnessSetup', 'AssetCleanup.cs'),
   genVersionFile
 ];
 
