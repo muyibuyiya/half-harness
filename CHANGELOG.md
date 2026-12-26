@@ -2,6 +2,11 @@
 
 [README](./README.md) · [路线图 / Roadmap](./ROADMAP.md) · [Downloads / 下载](https://github.com/muyibuyiya/half-harness/releases)
 
+## [1.2.7](https://github.com/muyibuyiya/half-harness/releases/tag/v1.2.7)
+
+- 全新统一品牌视觉与多尺寸图标：以 `assets/brand.json` 为单一真相源重构应用图标（`icon.ico` / `icon.png` / 托盘小图标 / 标题栏锁标）与 Windows WPF 安装器矢量徽标，并新增毛玻璃/液态玻璃主题下的自适应品牌强调色（`brandAccent`）。
+- Unified brand identity & icons: rebuilt app icons (`icon.ico`, `icon.png`, tray icon, titlebar lockup) and the Windows WPF installer vector badge from a single `assets/brand.json` source of truth, plus adaptive brand accent coloring for Frosted & Liquid Glass themes.
+
 ## [1.2.6](https://github.com/muyibuyiya/half-harness/releases/tag/v1.2.6)
 
 - 应用内更新下载引擎提速：在 Electron 主进程下切换为 Chromium `net.fetch` 自动遵循系统代理（HTTP/SOCKS5/PAC）与 HTTP/2，并新增 4 线程并发 `Range` 分片下载（按精确字节偏移直写单临时文件、支持分片断点重试、不支持 `Range` 时零重复请求自动降级单流，全程强制 SHA-256 校验）。
