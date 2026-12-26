@@ -411,9 +411,10 @@ namespace HalfHarnessSetup
             });
             var verBadge = new Border
             {
-                CornerRadius = new CornerRadius(99),
+                Height = 18,
+                CornerRadius = new CornerRadius(9),
                 Background = _p.WellBg,
-                Padding = new Thickness(7, 2, 7, 2),
+                Padding = new Thickness(7, 0, 7, 0),
                 Margin = new Thickness(7, 0, 0, 0),
                 VerticalAlignment = VerticalAlignment.Center,
                 Child = new TextBlock
@@ -884,11 +885,12 @@ namespace HalfHarnessSetup
 
                 var pill = new Border
                 {
-                    CornerRadius = new CornerRadius(99),
+                    Height = 26,
+                    CornerRadius = new CornerRadius(13),
                     Background = i == 0 ? _p.AccentSoft : _p.WellBg,
                     BorderBrush = i == 0 ? _p.Accent : _p.Border,
                     BorderThickness = new Thickness(1),
-                    Padding = new Thickness(11, 5, 11, 5),
+                    Padding = new Thickness(12, 0, 12, 0),
                     Child = row
                 };
                 _stageDots[i] = dot;
