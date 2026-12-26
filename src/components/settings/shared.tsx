@@ -2,6 +2,7 @@ import React from 'react';
 import type { ThemeMode } from '../../types';
 
 export type SettingsTab =
+  | 'environment'
   | 'general'
   | 'appearance'
   | 'shortcuts'

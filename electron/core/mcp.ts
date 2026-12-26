@@ -1,3 +1,4 @@
+import { parseMcpResult, type McpResult } from './mcpImages';
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { APP_VERSION } from '../../shared/version';
 import type { McpServerConfig, McpStatusItem, ToolDefinition } from './types';
@@ -246,7 +247,7 @@ export class McpManager {
     }));
   }
 
-  async callTool(fullToolName: string, args: Record<string, unknown>): Promise<string> {
+  async callTool(fullToolName: string, args: Record<string, unknown>) {
     const found = this.findTool(fullToolName);
     if (!found) {
       throw new Error(`Unknown MCP tool: ${fullToolName}`);
@@ -255,20 +256,8 @@ export class McpManager {
     const res = (await this.rpc(state, 'tools/call', {
       name: rawName,
       arguments: args
-    })) as {
-      content?: Array<{ type: string; text?: string; [k: string]: unknown }>;
-      isError?: boolean;
-    };
-
-    const text = (res?.content ?? [])
-      .map((item) => (item.type === 'text' ? item.text ?? '' : JSON.stringify(item)))
-      .join('\n')
-      .trim();
-
-    if (res?.isError) {
-      throw new Error(text || 'MCP tool returned an error');
-    }
-    return text || JSON.stringify(res);
+    })) as McpResult;
+    return parseMcpResult(res, state.config.allowToolImages === true && state.config.source !== 'plugin');
   }
 
   private findTool(fullToolName: string): { state: McpSessionState; rawName: string } | null {

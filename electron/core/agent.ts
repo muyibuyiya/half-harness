@@ -735,6 +735,8 @@ export class AgentRunner {
             },
             priority
           );
+          // Do not retain previous MCP screenshots through many tool iterations.
+          for (const m of workingMessages) if (m.role === 'tool' && m.images) delete m.images;
           if (!signal.aborted) delivery?.acknowledge();
         } catch (stepErr) {
           const stepFailedAt = Date.now();
@@ -1106,6 +1108,7 @@ export class AgentRunner {
               role: 'tool',
               toolCallId: tc.id,
               toolName: tc.name,
+              images: 'images' in res ? res.images : undefined,
               content: (res.output || '') + loopWarning
             };
           } catch (err) {

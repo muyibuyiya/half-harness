@@ -32,4 +32,15 @@ jobs:
       - run: npm ci
       - run: npm run typecheck
       - run: npm test
+      - run: npm ci --prefix scripts/remote-beta --ignore-scripts
+      - run: npm run remote:test
       - run: npm run build
+      - name: Check Windows installers and installed clients (manual CI only)
+        if: github.event_name == 'workflow_dispatch' && runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          npm run package:installer
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          npm run prepare:remote-beta
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          npm run remote:verify-installed

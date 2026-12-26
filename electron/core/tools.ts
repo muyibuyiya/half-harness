@@ -1,5 +1,5 @@
 import {scheduler} from './scheduler';
-import type { CommandResult } from './types';
+import type { CommandResult, ImageAttachment } from './types';
 import { lstatSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { execFileSync, spawn } from 'node:child_process';
 import os from 'node:os';
@@ -1123,7 +1123,7 @@ export async function executeBuiltinOrMcpTool(opts: {
   name: string;
   args: Record<string, unknown>;
   signal?: AbortSignal;
-}): Promise<{ output: string; diff?: string; filePath?: string; commandResult?: CommandResult }> {
+}): Promise<{ output: string; images?: ImageAttachment[]; diff?: string; filePath?: string; commandResult?: CommandResult }> {
   const {
     workspaceDir,
     defaultScratchDir,
@@ -1141,8 +1141,8 @@ export async function executeBuiltinOrMcpTool(opts: {
   } = opts;
 
   if (name.startsWith('mcp__')) {
-    const output = await mcpManager.callTool(name, args);
-    return { output: truncateOutput(output, 16_000) };
+    const {output, images} = await mcpManager.callTool(name, args);
+    return { output: truncateOutput(output, 16_000), images };
   }
 
   if (toolRegistry.has(name)) {

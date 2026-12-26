@@ -14,6 +14,7 @@ import {
   Settings,
   Shield,
   SlidersHorizontal,
+  SquareTerminal,
   Sparkles,
   X
 } from 'lucide-react';
@@ -35,6 +36,7 @@ import { SkillsTab } from './SkillsTab';
 import { UsageTab } from './UsageTab';
 import { AppearanceSettingsTab } from './settings/AppearanceSettingsTab';
 import { EnsembleSettingsTab, OrchestratorSettingsTab } from './settings/CollabSettingsTabs';
+import { RemoteSettingsTab } from './settings/RemoteSettingsTab';
 import { GeneralSettingsTab } from './settings/GeneralSettingsTab';
 import { McpSettingsTab } from './settings/McpSettingsTab';
 import { ModelsSettingsTab } from './settings/ModelsSettingsTab';
@@ -81,6 +83,8 @@ export const SettingsModal: React.FC<{
 }) => {
   const { t } = useI18n();
   const [tab, setTab] = useState<SettingsTab>(initialTab);
+  const [remote,setRemote]=useState(false);
+  useEffect(()=>{void window.halfHarness.remotePanel('available').then(setRemote).catch(()=>setRemote(false))},[]);
   const [search, setSearch] = useState('');
   const [showAllProjects, setShowAllProjects] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
@@ -175,11 +179,12 @@ export const SettingsModal: React.FC<{
       {
         title: t('set.groupSystem'),
         items: [
+          ...(remote ? [{ id:'environment' as SettingsTab,label:'运行环境',icon:SquareTerminal,keywords:'remote beta 手机 远程控制 扫码 设备 配对 网络' }] : []),
           { id: 'mcp' as SettingsTab, label: t('set.mcp'), icon: Plug, keywords: 'gdbox claude codex mcp stdio 导入' }
         ]
       }
     ],
-    [t]
+    [t,remote]
   );
 
   const filteredNavGroups = useMemo(() => {
@@ -390,6 +395,7 @@ export const SettingsModal: React.FC<{
                 </div>
               )}
 
+              {remote && tab === 'environment' && <RemoteSettingsTab/>}
               {tab === 'general' && (
                 <GeneralSettingsTab
                   config={config}

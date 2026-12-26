@@ -159,6 +159,7 @@ export interface BrowserSiteCookieSummary {
 }
 
 export interface UpdateCheckResult {
+  channel?: 'stable' | 'beta';
   status: 'up-to-date' | 'available' | 'error';
   currentVersion: string;
   latestVersion?: string;
@@ -360,6 +361,7 @@ export interface MarketplacePluginItem {
 }
 
 export interface McpServerConfig {
+  allowToolImages?: boolean;
   id: string;
   name: string;
   transport?: McpTransport;
@@ -413,6 +415,7 @@ export interface HarnessConfig {
   defaultScratchDir: string;
   onboardingCompleted: boolean;
   autoCheckUpdates?: boolean;
+  updateChannel?: 'stable' | 'beta';
   hideUnboundProjectBanner?: boolean;
   customModelPricing?: Record<string, CustomModelPrice>;
   usageCurrency?: 'USD' | 'CNY';

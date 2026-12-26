@@ -1,3 +1,4 @@
+import { withToolObservations } from '../mcpImages';
 import type {
   ApiEndpointConfig,
   LlmMessage,
@@ -58,7 +59,7 @@ export async function runOpenAiChatTurn(opts: {
     apiMessages.push({ role: 'system', content: systemPrompt });
   }
 
-  for (const m of messages) {
+  for (const m of withToolObservations(messages)) {
     if (m.role === 'user') {
       if (m.images && m.images.length > 0) {
         const parts: Array<Record<string, unknown>> = [

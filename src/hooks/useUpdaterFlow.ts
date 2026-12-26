@@ -22,6 +22,15 @@ export function useUpdaterFlow(
     });
   }, []);
 
+  const channel = config?.updateChannel ?? 'stable';
+  useEffect(() => {
+    if (updateCheckResult && (updateCheckResult.channel ?? 'stable') !== channel) {
+      setUpdateCheckResult(null);
+      setUpdateProgress(null);
+      setUpdateModalOpen(false);
+    }
+  }, [channel, updateCheckResult]);
+
   const configLoaded = Boolean(config);
   const autoCheckEnabled = config?.autoCheckUpdates !== false;
 
@@ -39,7 +48,7 @@ export function useUpdaterFlow(
         .catch(() => undefined);
     }, 8000);
     return () => window.clearTimeout(timer);
-  }, [configLoaded, autoCheckEnabled]);
+  }, [configLoaded, autoCheckEnabled, channel]);
 
   const handleQuickDownloadUpdate = async () => {
     if (!updateCheckResult?.downloadUrl || !updateCheckResult.assetName) return;

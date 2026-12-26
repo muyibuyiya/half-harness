@@ -110,8 +110,17 @@ export function registerPaneIpc(deps: PaneIpcDeps): void {
       relayDepth = 0,
       userMessageId?: string,
       conversationId?: string | null,
-      interruptRunId?: string
+      interruptRunId?: string,
+      remote?: boolean
     ) => {
+      if (
+        remote &&
+        (descriptor.protocol === 'local-cli' ||
+          !conversationId ||
+          (interruptRunId && !sessionManager.isCurrentRun(paneId, conversationId, interruptRunId)))
+      ) {
+        return { ok: false };
+      }
       if (
         interruptRunId &&
         (!conversationId ||
@@ -126,16 +135,22 @@ export function registerPaneIpc(deps: PaneIpcDeps): void {
         history,
         relayDepth,
         userMessageId,
-        conversationId
+        conversationId,
+        remote ? 'ask' : undefined
       );
       return { ok: true };
     }
   );
 
-  ipcMain.handle('pane:abort', (_event, paneId: string) => {
-    sessionManager.abortPane(paneId);
-    return { ok: true };
-  });
+  ipcMain.handle(
+    'pane:abort',
+    (_event, paneId: string, expected?: { cid: string; run: string }) => {
+      if (expected && !sessionManager.isCurrentRun(paneId, expected.cid, expected.run))
+        return { ok: false };
+      sessionManager.abortPane(paneId);
+      return { ok: true };
+    }
+  );
 
   ipcMain.handle('pane:clear', (_event, paneId: string) => {
     sessionManager.clearPaneHistory(paneId);

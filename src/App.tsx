@@ -127,6 +127,11 @@ export const App: React.FC = () => {
     open: false,
     tab: 'general'
   });
+  useEffect(() => {
+    void window.halfHarness.remotePanel('lab').then(lab => {
+      if (lab) setSettingsModal({ open: true, tab: 'environment' });
+    }).catch(() => {});
+  }, []);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [manualOnboardingOpen, setManualOnboardingOpen] = useState(false);
   const [paneDrafts, setPaneDrafts] = useState<Record<string, { text: string; nonce: number }>>({});
@@ -409,17 +414,47 @@ export const App: React.FC = () => {
     return next;
   };
 
-  const sendQueued=(cid:string,pane:PaneState,next:PaneState,item:QueuedPrompt,interrupt?:string)=>{
-    if(next===pane)return;
-    const message=next.messages.at(-1)!;
-    const index=pane.queuedPrompts.indexOf(item);
-    updateConvPanes(cid,prev=>prev.map(p=>p===pane?next:p),{persist:true});
-    void window.halfHarness.runPane(next.id,toDescriptor(next),paneHistory(next),0,message.id,cid,interrupt)
-      .then(res=>{if(!res.ok)throw Error('运行状态已变更，请重新确认')})
-      .catch(err=>{
-        updateConvPanes(cid,prev=>prev.map(p=>p.id===next.id?returnQueuedPrompt(p,message,item,index):p),{persist:true});
-        showToast('排队消息发送失败 · '+String(err));
+  const sendQueued = (
+    cid: string,
+    pane: PaneState,
+    next: PaneState,
+    item: QueuedPrompt,
+    interrupt?: string
+  ) => {
+    if (next === pane) return Promise.resolve({ ok: false });
+    const message = next.messages.at(-1)!;
+    const index = pane.queuedPrompts.indexOf(item);
+    updateConvPanes(cid, (prev) => prev.map((p) => (p === pane ? next : p)), { persist: true });
+    return window.halfHarness
+      .runPane(
+        next.id,
+        toDescriptor(next),
+        paneHistory(next),
+        0,
+        message.id,
+        cid,
+        interrupt,
+        item.id.startsWith('remote-')
+      )
+      .then((res) => {
+        if (!res.ok) throw Error('运行状态已变更，请重新确认');
+        return res;
       })
+      .catch((err) => {
+        updateConvPanes(
+          cid,
+          (prev) =>
+            prev.map((p) => {
+              if (p.id !== next.id) return p;
+              const restored = returnQueuedPrompt(p, message, item, index);
+              // A direct remote submission is still in the phone draft on failure.
+              return index < 0 ? { ...restored, queuedPrompts: p.queuedPrompts } : restored;
+            }),
+          { persist: true }
+        );
+        showToast('排队消息发送失败 · ' + String(err));
+        return { ok: false };
+      });
   };
 
   const queueAction=(id:string,item:QueuedPrompt,action:QueueAction)=>{
@@ -444,6 +479,143 @@ export const App: React.FC = () => {
     const pane=updated.find(p=>p.id===id);
     if(pane && (immediate || !pane.running))queueAction(id,item,'send');
   };
+
+  useEffect(
+    () =>
+      window.halfHarness.onRemoteIntent(async (cmd) => {
+        const cfg = configRef.current;
+        const record = storeRef.current?.conversations.find(
+          (c) => c.id === cmd.cid && c.projectId === cmd.projectId && !c.archived
+        );
+        const failed = { ok: false };
+        if (!cfg || !record) return failed;
+        const live =
+          cmd.cid === activeConvIdRef.current
+            ? panesRef.current
+            : livePanesByConvRef.current.get(cmd.cid);
+        if (cmd.kind === 'queue') {
+          const visible = (live ?? []).filter(t => !t.temporary).slice(0, 8);
+          const runs = visible.flatMap(t =>
+            t.activeRunId ? [{ pid: t.id, run: t.activeRunId }] : []
+          );
+          const items = visible.flatMap(t =>
+            t.queuedPrompts
+              .filter(q => q.id.startsWith('remote-' + cmd.owner + '-'))
+              .map(q => ({ pid: t.id, id: q.id, text: q.text }))
+          );
+          return { ok: true, items, runs };
+        }
+        const panes = live ?? record.panes.map((p) => fromSavedPane(p, cfg));
+        const p = panes.find((t) => t.id === cmd.pid && !t.temporary);
+        if (!p || p.model !== cmd.model) return failed;
+        const cid = record.id;
+        if (cmd.kind === 'stop') {
+          if (!cmd.run || p.activeRunId !== cmd.run) return failed;
+          return window.halfHarness.abortPane(p.id, { cid, run: cmd.run });
+        }
+        if (cmd.kind === 'approve' || cmd.kind === 'reject') {
+          if (
+            !cmd.request ||
+            p.pendingApproval?.requestId !== cmd.request ||
+            !cmd.run ||
+            p.activeRunId !== cmd.run
+          )
+            return failed;
+          return window.halfHarness.resolveApproval(p.id, cmd.request, cmd.kind);
+        }
+        if (cmd.kind === 'withdraw' || cmd.kind === 'interrupt') {
+          const item = p.queuedPrompts.find(
+            (i) => i.id === cmd.item && i.id.startsWith('remote-' + cmd.owner + '-')
+          );
+          if (!item) return failed;
+          if (cmd.kind === 'withdraw') {
+            updateConvPanes(cid, (list) =>
+              list.map((t) =>
+                t === p ? { ...p, queuedPrompts: p.queuedPrompts.filter((q) => q !== item) } : t
+              )
+            );
+            return { ok: true };
+          }
+          if (p.dispatching || p.activeRunId !== cmd.run || p.pendingApproval) return failed;
+          return sendQueued(cid, p, dispatchPrompt(p, item), item, p.activeRunId);
+        }
+        if (!cmd.text?.trim()) return failed;
+        const ep = cfg.endpoints.find(
+          (e) => e.id === (cmd.target?.endpointId ?? p.endpointId) && e.enabled
+        );
+        const model = cmd.target?.model ?? p.model;
+        if (
+          !ep ||
+          ep.protocol === 'local-cli' ||
+          !ep.models.some((m) => m.enabled && m.id === model)
+        )
+          return failed;
+        const item: QueuedPrompt = {
+          id: 'remote-' + cmd.owner + '-' + crypto.randomUUID(),
+          text: cmd.text
+        };
+        if (cmd.kind === 'create') {
+          const id = 'conv-' + crypto.randomUUID();
+          const base = {
+            ...createInitialPane(cfg),
+            endpointId: ep.id,
+            protocol: ep.protocol,
+            model,
+            approvalMode: 'read-only' as const,
+            id: 'pane-' + crypto.randomUUID(),
+            queuedPrompts: [item]
+          };
+          const next = dispatchPrompt(base, item);
+          const updated = await window.halfHarness.saveConversation(
+            {
+              id,
+              projectId: record.projectId,
+              title: cmd.text.slice(0, 36),
+              createdAt: Date.now(),
+              updatedAt: Date.now(),
+              sharedBoard: '',
+              panes: [toSavedPane(next)]
+            },
+            { keepActive: true }
+          );
+          storeRef.current = updated;
+          setStore(updated);
+          livePanesByConvRef.current.set(id, [next]);
+          const result = await window.halfHarness
+            .runPane(
+              next.id,
+              toDescriptor(next),
+              paneHistory(next),
+              0,
+              next.messages[0].id,
+              id,
+              undefined,
+              true
+            )
+            .catch(() => failed);
+          if (!result.ok)
+            updateConvPanes(id, (list) =>
+              list.map((t) => (t === next ? { ...t, running: false, dispatching: undefined } : t))
+            );
+          return { ok: result.ok, created: id };
+        }
+        if (
+          cmd.kind !== 'send' ||
+          p.dispatching ||
+          p.activeRunId !== cmd.run ||
+          p.queuedPrompts.length >= 20
+        )
+          return failed;
+        if (!live) livePanesByConvRef.current.set(cid, panes);
+        const queued = { ...p, queuedPrompts: [...p.queuedPrompts, item] };
+        if (p.running || p.pendingApproval) {
+          updateConvPanes(cid, (list) => list.map((t) => (t === p ? queued : t)));
+          return { ok: true, queued: item.id };
+        }
+        return sendQueued(cid, p, dispatchPrompt(queued, item), item);
+      }),
+    []
+  );
 
   const loadConversationIntoView = async (
     conv: ConversationRecord,
@@ -1472,6 +1644,7 @@ export const App: React.FC = () => {
           close={()=>setTeamPreview(undefined)} submit={joinTeam}
           settings={()=>{setTeamPreview(undefined);setSettingsModal({open:true,tab:'orchestrator'})}}/>}
       <TopTitleBar
+        onOpenRemote={() => setSettingsModal({open:true,tab:'environment'})}
         onPresets={()=>openPresets(true)}
         title={activeConv?.title || '新对话'}
         canRenameTitle={Boolean(activeConv)}

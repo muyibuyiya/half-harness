@@ -1,0 +1,48 @@
+{
+  admin off
+  auto_https disable_redirects
+  https_port 8443
+  servers {
+    protocols h1 h2
+    listener_wrappers {
+      proxy_protocol {
+        timeout 3s
+        allow 172.18.0.0/16
+        fallback_policy reject
+      }
+      tls
+    }
+  }
+}
+remote.relay-beta.halfharness.cn {
+  tls {
+    issuer acme {
+      dir https://acme-v02.api.letsencrypt.org/directory
+      disable_http_challenge
+    }
+  }
+  header {
+    Cache-Control "no-store"
+    Referrer-Policy "no-referrer"
+    X-Content-Type-Options "nosniff"
+    Permissions-Policy "microphone=(), geolocation=(), camera=(self)"
+    Content-Security-Policy "default-src 'self'; frame-ancestors 'none'; base-uri 'none'; object-src 'none'; form-action 'none'"
+    -Server
+  }
+  @wire path /exchange/* /host/*
+  handle @wire {
+    request_body {
+      max_size 64KB
+    }
+    reverse_proxy 127.0.0.1:8080 {
+      header_up X-HH-Address {remote_host}
+      header_up -Cookie
+    }
+  }
+  handle {
+    root * /web
+    @reader path_regexp reader ^/read/[a-zA-Z0-9_-]{43}$
+    rewrite @reader /index.html
+    file_server
+  }
+}

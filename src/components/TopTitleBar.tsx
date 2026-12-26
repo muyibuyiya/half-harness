@@ -13,6 +13,7 @@ import {
   PanelRight,
   Plus,
   Search,
+  Smartphone,
   Square,
   X
 } from 'lucide-react';
@@ -43,6 +44,7 @@ export const TopTitleBar: React.FC<{
   onToggleSidebar: () => void;
   onToggleRightDrawer: () => void;
   onOpenSearch: () => void;
+  onOpenRemote: () => void;
   onOpenGitPanel: () => void;
   onPresets:()=>void;
   onSelectCenterView: (view: CenterViewMode) => void;
@@ -68,6 +70,7 @@ export const TopTitleBar: React.FC<{
   onToggleSidebar,
   onToggleRightDrawer,
   onOpenSearch,
+  onOpenRemote,
   onOpenGitPanel,
   onPresets,
   onSelectCenterView,
@@ -77,6 +80,10 @@ export const TopTitleBar: React.FC<{
   const { t,locale } = useI18n();
   const isMac = window.halfHarness?.platform === 'darwin';
   const modKey = isMac ? '⌘' : 'Ctrl';
+  const [remote,setRemote]=useState('');
+  useEffect(()=>window.halfHarness.onRemoteStatus((enabled,pending)=>{
+    setRemote(enabled?(pending?'等待配对':'共享中'):'');
+  }),[]);
   const [maximized, setMaximized] = useState(false);
   const [editingTitle, setEditingTitle] = useState(false);
   const [titleDraft, setTitleDraft] = useState(title);
@@ -255,6 +262,13 @@ export const TopTitleBar: React.FC<{
       {/* Right: Update Pill / Git Branch / Status / Add Pane / Right-Drawer Toggle + Window Controls */}
       <div className="no-drag flex shrink-0 items-center">
         <div className="flex items-center gap-1.5 pr-2">
+          {remote && (
+            <button type="button" title="管理远程控制" onClick={onOpenRemote}
+              className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-semibold"
+              style={{backgroundColor:'var(--hh-accent-soft)',color:'var(--hh-accent)'}}>
+              <Smartphone size={13}/>{remote}
+            </button>
+          )}
           {availableUpdateVersion && onOpenUpdateSettings && (
             <button
               type="button"

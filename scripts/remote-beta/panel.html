@@ -1,0 +1,151 @@
+<!doctype html>
+<html lang="zh-CN">
+  <meta charset="utf-8" />
+  <meta
+    http-equiv="Content-Security-Policy"
+    content="default-src 'none'; img-src data:; script-src 'self'; style-src 'unsafe-inline'"
+  />
+  <title>Half Harness Remote Beta</title>
+  <style>
+    body {
+      font:
+        14px/1.55 'Microsoft YaHei UI',
+        sans-serif;
+      color: #152035;
+      margin: 22px;
+      background: #f5f7fb;
+      text-align: center;
+    }
+    header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 19px;
+      font-weight: 700;
+    }
+    small {
+      color: #245bd3;
+      font: 600 12px system-ui;
+      letter-spacing: 1px;
+    }
+    section {
+      background: white;
+      border-radius: 22px;
+      padding: 18px;
+      margin: 18px 0 10px;
+    }
+    h2 {
+      font-size: 18px;
+      margin: 4px;
+    }
+    p {
+      color: #526077;
+      margin: 6px 0;
+    }
+    button {
+      cursor: pointer;
+      border: none;
+      padding: 11px 19px;
+      border-radius: 24px;
+      color: #fff;
+      background: #215db2;
+      font: inherit;
+      margin: 5px;
+    }
+    #source {
+      margin-top: 12px;
+    }
+    #source button {
+      padding: 8px 14px;
+    }
+    #source select {
+      padding: 10px;
+      border: 1px solid #d7e0ec;
+      border-radius: 12px;
+      width: 100%;
+      color: inherit;
+      background: white;
+      font: inherit;
+    }
+    #stop {
+      background: #ae3333;
+    }
+    #tip {
+      overflow-wrap: anywhere;
+    }
+    #projectScope {
+      background: white;
+      padding: 14px;
+      border-radius: 18px;
+    }
+    #projectScope label {
+      display: block;
+      text-align: left;
+      padding: 6px;
+      overflow-wrap: anywhere;
+    }
+    #projectChoices {
+      max-height: 160px;
+      overflow: auto;
+    }
+    #projectChoices label {
+      margin-left: 18px;
+    }
+    #code {
+      font: 600 42px monospace;
+      letter-spacing: 6px;
+      padding: 35px 0;
+    }
+    #url {
+      font-size: 12px;
+      overflow-wrap: anywhere;
+      user-select: all;
+    }
+    #devices button {
+      font-size: 12px;
+      background: white;
+      color: #ae3333;
+    }
+    img {
+      display: block;
+      margin: auto;
+      border-radius: 10px;
+    }
+    [hidden] {
+      display: none !important;
+    }
+  </style>
+  <header>Half Harness <small>REMOTE BETA</small></header>
+  <div id="source">
+    <button hidden id="choose">选择共享范围</button>
+    <button hidden id="stop">停止共享</button>
+    <div hidden id="picker">
+      <div id="projectScope">
+        <p id="mode"></p>
+        <select hidden id="access" aria-label="设备权限">
+          <option value="read">仅查看</option>
+          <option value="chat">对话控制 · 发送、新建与停止</option>
+          <option value="review">对话控制及单次文件审批</option>
+        </select>
+        <label><input type="checkbox" id="all" /> 全部项目（含未来项目）</label>
+        <div id="projectChoices"></div>
+        <label><input type="checkbox" id="independent" /> 独立对话（含未来对话）</label>
+        <button disabled id="workspace">确认项目范围</button>
+      </div>
+      <p>或仅共享一条已保存会话</p>
+      <select aria-label="选择已保存会话" id="choices"></select>
+      <button id="share" disabled>确认范围</button><button id="cancel">取消</button>
+    </div>
+  </div>
+  <section>
+    <h2 id="info">正在连接香港中继…</h2>
+    <p id="tip">仅开放 Lumen 模拟项目摘要</p>
+    <img hidden id="qr" width="260" height="260" alt="设备配对二维码" />
+    <div id="code" hidden></div>
+    <button id="confirm" hidden>允许这台设备</button> <button id="renew" hidden>刷新二维码</button>
+  </section>
+  <p id="url"></p>
+  <div id="devices"></div>
+  <p>保留此窗口以维持连接，关闭即停止本机测试端。</p>
+  <script src="panel.js"></script>
+</html>

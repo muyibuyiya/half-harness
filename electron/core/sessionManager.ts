@@ -919,6 +919,11 @@ export class SessionManager {
     for (const checks of this.checks.values()) for (const job of checks.values()) job.abort();
   }
 
+  isCurrentRun(paneId: string, cid: string, run: string): boolean {
+    const pane = this.panes.get(paneId);
+    return !!pane && pane.conversationId === cid && !!run && pane.runner.currentRunId === run;
+  }
+
   interruptForPrompt(paneId: string, conversationId: string, expectedRun: string) {
     const pane = this.panes.get(paneId);
     if (!pane || pane.conversationId !== conversationId) return false;

@@ -1,3 +1,4 @@
+import { withToolObservations } from '../mcpImages';
 import type {
   ApiEndpointConfig,
   LlmMessage,
@@ -51,7 +52,7 @@ export async function runOpenAiResponsesTurn(opts: {
 
   // Convert unified conversation history into canonical OpenAI Responses API `input` items
   const inputItems: Array<Record<string, unknown>> = [];
-  for (const m of messages) {
+  for (const m of withToolObservations(messages)) {
     if (m.role === 'user') {
       const parts: Array<Record<string, unknown>> = [
         { type: 'input_text', text: m.content || (m.images?.length ? '请分析以上图片。' : '') }

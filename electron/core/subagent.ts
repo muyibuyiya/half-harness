@@ -216,6 +216,7 @@ export async function runResearchSubagent(opts: {
       finalText = turn.text.trim();
     }
 
+    for (const m of messages) if (m.role === 'tool') delete m.images;
     messages.push({
       role: 'assistant',
       content: turn.text,
@@ -258,6 +259,7 @@ export async function runResearchSubagent(opts: {
           role: 'tool',
           toolCallId: tc.id,
           toolName: tc.name,
+          images: res.images,
           content: res.output
         });
       } catch (err) {
@@ -441,6 +443,7 @@ export async function runHeadlessSubagent(opts: {
       finalText = turn.text.trim();
     }
 
+    for (const m of messages) if (m.role === 'tool') delete m.images;
     messages.push({
       role: 'assistant',
       content: turn.text,
@@ -513,6 +516,7 @@ export async function runHeadlessSubagent(opts: {
           role: 'tool',
           toolCallId: tc.id,
           toolName: tc.name,
+          images: res.images,
           content: res.output
         });
       } catch (err) {

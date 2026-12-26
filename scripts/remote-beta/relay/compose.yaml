@@ -1,0 +1,40 @@
+name: hh-v2
+x-limits: &limits
+  user: "1001:1001"
+  restart: unless-stopped
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  mem_limit: 192m
+  cpus: 0.65
+  pids_limit: 80
+  logging:
+    driver: local
+    options: {max-size: "4m", max-file: "2"}
+services:
+  gateway:
+    <<: *limits
+    image: caddy@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
+    command: ["caddy","run","--config","/etc/caddy/Caddyfile","--adapter","caddyfile"]
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./web:/web:ro
+      - ../v2-state/data:/data
+      - ../v2-state/config:/config
+    networks:
+      edge:
+        aliases: [hh-v2-gateway]
+  relay:
+    <<: *limits
+    image: node@sha256:57701ab7c5e907b8a28c043c4ae5dad66156fc2016bc05602f07d688cf2c0202
+    network_mode: service:gateway
+    depends_on: [gateway]
+    command: ["node","--max-old-space-size=112","/app/relay.mjs"]
+    volumes:
+      - ./relay.mjs:/app/relay.mjs:ro
+      - ../v2-state/registry:/registry:ro
+      - ../v2-state/accounts:/accounts
+networks:
+  edge:
+    external: true
+    name: hh-beta_default

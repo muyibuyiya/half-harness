@@ -2,11 +2,14 @@ import { build } from 'esbuild';
 import { mkdirSync, readFileSync } from 'node:fs';
 
 const pkg = JSON.parse(readFileSync('package.json', 'utf8'));
+const unified = process.env.HH_UNIFIED_BETA === '1';
+const version = unified ? pkg.remoteBetaVersion : pkg.version;
+const out = unified ? 'release/.unified-build/dist-electron' : 'dist-electron';
 const define = {
-  __APP_VERSION__: JSON.stringify(pkg.version)
+  __APP_VERSION__: JSON.stringify(version)
 };
 
-mkdirSync('dist-electron', { recursive: true });
+mkdirSync(out, { recursive: true });
 
 await Promise.all([
   build({
@@ -14,7 +17,7 @@ await Promise.all([
     bundle: true,
     platform: 'node',
     format: 'cjs',
-    outfile: 'dist-electron/runtime.cjs',
+    outfile: out + '/runtime.cjs',
     define,
     sourcemap: true,
     target: 'node22'
@@ -24,7 +27,7 @@ await Promise.all([
     bundle: true,
     platform: 'node',
     format: 'cjs',
-    outfile: 'dist-electron/main.cjs',
+    outfile: out + '/main.cjs',
     external: ['electron', '@lydell/node-pty', '@vscode/ripgrep'],
     define,
     sourcemap: true,
@@ -35,7 +38,7 @@ await Promise.all([
     bundle: true,
     platform: 'node',
     format: 'cjs',
-    outfile: 'dist-electron/preload.cjs',
+    outfile: out + '/preload.cjs',
     external: ['electron'],
     define,
     sourcemap: true,
@@ -43,4 +46,4 @@ await Promise.all([
   })
 ]);
 
-console.log(`Built electron main & preload v${pkg.version} into dist-electron/`);
+console.log(`Built electron main & preload v${version} into ${out}/`);

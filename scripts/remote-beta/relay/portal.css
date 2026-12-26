@@ -1,0 +1,61 @@
+.pair-another {
+  display: block;
+  color: var(--blue);
+  text-align: center;
+  padding: 18px;
+  text-decoration: none;
+}
+#pairing {
+  margin: clamp(36px, 9vh, 105px) auto 0;
+  max-width: 385px;
+  text-align: center;
+}
+#pairing img {
+  border-radius: 16px;
+  box-shadow: 0 4px 32px #2558a01a;
+}
+#pairing h1 {
+  font-size: 28px;
+  letter-spacing: -0.02em;
+  margin: 18px 0 10px;
+}
+#pairing div {
+  color: var(--muted);
+  font-size: 15px;
+  text-wrap: pretty;
+}
+#pairing button {
+  margin-top: 24px;
+  cursor: pointer;
+  font-weight: 600;
+}
+#pairing video {
+  width: 100%;
+  max-height: 40vh;
+  object-fit: cover;
+  border-radius: 24px;
+  margin-top: 20px;
+}
+#pairing input {
+  font-size: 16px;
+  background: var(--card);
+  color: inherit;
+  border: 1px solid #8996ac55;
+  border-radius: 16px;
+  width: 100%;
+  padding: 12px;
+  margin: 14px 0 0;
+}
+#pairing details,
+#pairing a,
+#pairing #status:not(:empty) {
+  margin: 20px auto;
+  color: var(--blue);
+  cursor: pointer;
+}
+#pairing a:not([hidden]) {
+  display: block;
+}
+#pairing footer {
+  margin-top: 42px;
+}

@@ -1,16 +1,23 @@
+import type { RemoteIntent, RemoteReceipt } from '../shared/remoteBeta';
+import {randomUUID as remoteId} from 'node:crypto';
 import {
   app,
   BrowserWindow,
+  ipcMain,
   dialog,
+  clipboard,
+  safeStorage,
   Menu,
   nativeImage,
   Notification,
   powerSaveBlocker,
+  powerMonitor,
   Tray
 } from 'electron';
-import { existsSync, mkdirSync, statSync } from 'node:fs';
+import { existsSync, mkdirSync, statSync, readFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { APP_VERSION } from '../shared/version';
 import { AutomationManager } from './core/automations';
 import { EmbeddedBrowserController } from './core/browserController';
@@ -380,11 +387,13 @@ function createProjectInsideRoot(opts?: {
   return { project, store: workspaceStore.getData(), config: currentConfig };
 }
 
+let previewEvent: ((event: import('../shared/types').AgentEvent) => void) | undefined;
 const sessionManager = new SessionManager(
   () => currentConfig,
   mcpManager,
   snapshotStore,
   (event) => {
+    previewEvent?.(event);
     if (mainWindow && !mainWindow.isDestroyed()) {
       mainWindow.webContents.send('agent:event', event);
     }
@@ -453,6 +462,16 @@ function createWindow(): void {
     }
   });
 
+  if (process.platform === 'win32' && app.isPackaged) {
+    mainWindow.setAppDetails({
+      appId: 'Half Harness',
+      appIconPath: process.execPath,
+      appIconIndex: 0,
+      relaunchCommand: '"' + process.execPath + '"',
+      relaunchDisplayName: 'Half Harness'
+    });
+  }
+
   mainWindow.on('close', (e) => {
     const action = closeAction(currentConfig, hasWork(), isQuitting);
     if (action === 'ask') {
@@ -515,6 +534,7 @@ registerWorkspaceIpc({
   getConfig: () => currentConfig,
   setConfig: (next) => {
     currentConfig = next;
+    appUpdater.setChannel(next.updateChannel ?? 'stable');
   },
   persistConfig,
   applySystemBehaviors,
@@ -590,6 +610,109 @@ app.whenReady().then(async () => {
   snapshotStore.configureStorage(path.join(userData, 'checkpoints'));
   cliSessionStore.configure(path.join(userData, 'cli-sessions.json'));
   workspaceStore = new WorkspaceStore(path.join(userData, 'sessions-v2.json'));
+  const remoteMode = process.env.HH_REMOTE_BETA_PANEL;
+  const packagedFlags = app.isPackaged && process.platform === 'win32'
+    ? JSON.parse(readFileSync(path.join(app.getAppPath(), 'package.json'), 'utf8')) : {};
+  const packagedBeta = packagedFlags.hhRemoteBeta === true;
+  const unifiedRelay = packagedBeta && packagedFlags.hhUnifiedRelay === true;
+  currentConfig.updateChannel ??= packagedBeta ? 'beta' : 'stable';
+  appUpdater.setChannel(currentConfig.updateChannel, packagedBeta);
+  // Installed clients only need their own userData. A redirected Windows profile
+  // can have a valid userData directory without a roaming AppData folder.
+  const labEnabled = !app.isPackaged && process.env.HH_REMOTE_LAB === '1';
+  let trialDir = '';
+  if (labEnabled && remoteMode === 'public-lab') {
+    try {
+      trialDir = path.join(app.getPath('appData'), 'Half Harness Beta Relay Lab');
+    } catch {
+      // Leave the public lab disabled when its dedicated profile cannot be verified.
+    }
+  }
+  const publicRelayLab = !!trialDir && userData === path.join(trialDir, 'enrollment');
+  const localRelayLab = labEnabled && (remoteMode === 'encrypted-lab' || publicRelayLab);
+  const available = packagedBeta || localRelayLab || (!app.isPackaged && (remoteMode === '1' || remoteMode === 'settings'));
+  const fromDesktop = (e: Electron.IpcMainInvokeEvent) =>
+    e.sender === mainWindow?.webContents && e.senderFrame === e.sender.mainFrame;
+  ipcMain.handle('remote-beta:panel', (event, action) =>
+    available && fromDesktop(event) && (action === 'available' || (!app.isPackaged && action === 'lab' && process.env.HH_REMOTE_LAB === '1'))
+  );
+  if (available) {
+    const dispatch = (intent: RemoteIntent) =>
+      new Promise<RemoteReceipt>((resolve) => {
+        const window = mainWindow;
+        if (!window || window.isDestroyed() || window.webContents.isLoadingMainFrame())
+          return resolve({ ok: false });
+        const id = remoteId();
+        function done(result: RemoteReceipt) {
+          clearTimeout(timer);
+          ipcMain.removeListener('remote-beta:receipt', receive);
+          resolve(result);
+        }
+        function receive(event: Electron.IpcMainEvent, key: string, result: RemoteReceipt) {
+          if (key !== id || window!.isDestroyed() || event.sender !== window!.webContents) return;
+          if (intent.kind === 'queue' && result.runs) {
+            result.runs = result.runs.filter(({ pid, run }) =>
+              sessionManager.isCurrentRun(pid, intent.cid, run)
+            );
+          }
+          done(result);
+        }
+        const timer = setTimeout(() => done({ ok: false }), 4500);
+        ipcMain.on('remote-beta:receipt', receive);
+        window.webContents.send('remote-beta:intent', id, intent);
+      });
+    const load = async () => {
+      const url = (file: string) => pathToFileURL(path.join(__dirname, '../scripts/remote-beta',file)).href;
+      const [{ createRemoteSettings }, transport] = await Promise.all([
+        import(url('settings.mjs')), import(url(unifiedRelay ? 'relay/client.mjs' : packagedBeta ? 'windows.mjs' : localRelayLab ? 'relay/lab.mjs' : 'panel.cjs'))
+      ]);
+      const enrollment = unifiedRelay
+        ? transport.enrollment(path.join(userData, 'remote-beta-v2'), safeStorage) : undefined;
+      const service = createRemoteSettings({
+        enrollment,
+        profile: userData,dispatch,
+        changed: (enabled:boolean,pending:boolean) => {
+          if(mainWindow && !mainWindow.isDestroyed())
+            mainWindow.webContents.send('remote-beta:status',enabled,pending);
+        },
+        models: () => currentConfig.endpoints
+          .filter(ep => ep.enabled && ep.protocol !== 'local-cli')
+          .flatMap(ep => ep.models.filter(m => m.enabled).map(m => ({endpointId:ep.id,model:m.id}))),
+        getStore: () => workspaceStore.getData(),
+        connect: (notify: (message:string)=>void) => enrollment ? enrollment.connect(notify) : packagedBeta
+          ? transport.deviceBridge(path.join(app.getAppPath(), 'scripts/remote-beta/hh-tunwg.exe'),
+              path.join(userData, 'remote-beta-v1'), safeStorage, notify)
+          : localRelayLab ? transport.localBridge(publicRelayLab ? trialDir : path.join(userData,'remote-v2-lab'),safeStorage,notify,publicRelayLab)
+          : transport.default.connectRelay(
+          path.join(__dirname,'../release/board-test/tunwg-win-122a6d0.exe'),notify),
+        copy: (link:string) => clipboard.writeText(link),
+      });
+      previewEvent=service.event;
+      powerMonitor.on('resume', service.resume);
+      app.once('will-quit', () => {
+        powerMonitor.removeListener('resume', service.resume);
+        service.stop();
+      });
+      return service;
+    };
+    let service: ReturnType<typeof load> | undefined;
+    ipcMain.handle('remote-beta:settings',async (event,cmd)=>{
+      if(!fromDesktop(event))throw Error('无权访问');
+      service ??= load().catch(err=>{service=undefined;throw err});
+      return (await service).command(cmd);
+    });
+  } else if (!app.isPackaged && process.env.HH_READER_PROJECT && process.env.HH_READER_CONVERSATION) {
+    const reader = pathToFileURL(path.join(__dirname, '../scripts/remote-beta/live.mjs')).href;
+    void import(reader)
+      .then(({ startReader }) => startReader({
+        dir: userData,
+        getStore: () => workspaceStore.getData(),
+        projectId: process.env.HH_READER_PROJECT,
+        conversationId: process.env.HH_READER_CONVERSATION
+      }))
+      .then((handler) => { previewEvent = handler; })
+      .catch(() => console.error('Remote Beta 本机只读预览未启动，请检查会话和端口'));
+  }
   const startupFolder = extractStartupFolderArg(process.argv);
   if (startupFolder) {
     const proj = workspaceStore.upsertProject(startupFolder);

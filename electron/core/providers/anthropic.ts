@@ -66,7 +66,9 @@ export async function runAnthropicTurn(opts: {
   const url = resolveApiUrl(endpoint.baseUrl, 'https://api.anthropic.com/v1', 'messages');
 
   const apiMessages: Array<{ role: 'user' | 'assistant'; content: unknown }> = [];
-  for (const m of messages) {
+  let lastGroup = messages.length;
+  while (lastGroup && messages[lastGroup - 1].role === 'tool') lastGroup--;
+  for (const [index, m] of messages.entries()) {
     if (m.role === 'user') {
       if (m.images && m.images.length > 0) {
         const blocks: Array<Record<string, unknown>> = m.images.map((img) => {
@@ -95,7 +97,12 @@ export async function runAnthropicTurn(opts: {
       const toolResultBlock = {
         type: 'tool_result',
         tool_use_id: m.toolCallId,
-        content: m.content
+        content: index >= lastGroup && m.images?.length
+          ? [{ type: 'text', text: m.content }, ...m.images.map(img => ({
+              type: 'image', source: { type: 'base64', media_type: img.mimeType,
+                data: splitDataUrl(img.dataUrl, img.mimeType).base64 }
+            }))]
+          : m.content
       };
       const prev = apiMessages[apiMessages.length - 1];
       if (prev && prev.role === 'user' && Array.isArray(prev.content)) {

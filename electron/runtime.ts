@@ -52,6 +52,7 @@ async function run(req: Extract<Request, { kind: 'start' }>) {
         send({ kind: 'turn', turn });
         return;
       }
+      for (const m of input.messages) if (m.role === 'tool') delete m.images;
       input.messages.push({
         role: 'assistant',
         content: turn.text,

@@ -4,6 +4,7 @@ on:
   push:
     tags:
       - 'v*'
+      - '!v*-beta.*'
   workflow_dispatch:
     inputs:
       tag:
@@ -20,6 +21,7 @@ concurrency:
 
 jobs:
   build-linux:
+    if: ${{ !contains(inputs.tag, '-beta.') && !contains(github.ref_name, '-beta.') }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:

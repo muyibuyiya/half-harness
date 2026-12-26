@@ -111,6 +111,8 @@ interface GitHubReleaseAsset {
 }
 
 interface GitHubReleaseResponse {
+  draft?: boolean;
+  prerelease?: boolean;
   tag_name?: string;
   name?: string;
   body?: string;
@@ -119,11 +121,48 @@ interface GitHubReleaseResponse {
   assets?: GitHubReleaseAsset[];
 }
 
+const betaAsset = /-(?:unified|remote)-beta-Setup\.exe$/i;
+
+function betaInstaller(release: GitHubReleaseResponse) {
+  const tag = release?.tag_name;
+  if (!release?.prerelease || release.draft || !tag ||
+      !/^v?\d+\.\d+\.\d+-beta\.(0|[1-9]\d*)$/.test(tag) || !Array.isArray(release.assets))
+    return;
+  // A transition release can contain both Windows installers. Prefer V2 regardless of upload order.
+  for (const variant of ['unified', 'remote']) {
+    const name = 'Half-Harness-' + tag.replace(/^v/, '') + '-' + variant + '-beta-Setup.exe';
+    const url = 'https://github.com/muyibuyiya/half-harness/releases/download/' + tag + '/' + name;
+    const asset = release.assets.find(a => a?.name === name && a.browser_download_url === url);
+    if (asset) return asset;
+  }
+}
+
+function betaRelease(rows: GitHubReleaseResponse[]) {
+  if (!Array.isArray(rows)) return null;
+  return rows.filter(r => r?.prerelease === true && betaInstaller(r))
+    .sort((a,b) => compareSemver(b.tag_name!,a.tag_name!))[0] ?? null;
+}
+
 function releaseKey(r: UpdateCheckResult | null): string {
   return JSON.stringify([r?.status, r?.latestVersion, r?.assetName, r?.assetSize, r?.downloadUrl, r?.expectedSha256]);
 }
 
 export class AppUpdater {
+  private channel: 'stable' | 'beta' = 'stable';
+  private generation = 0;
+  private installedBeta = false;
+
+  setChannel(next: 'stable' | 'beta', installedBeta = this.installedBeta) {
+    this.installedBeta = installedBeta;
+    const channel = this.platform === 'win32' && this.arch === 'x64' && next === 'beta' ? 'beta' : 'stable';
+    if (channel === this.channel) return;
+    this.generation++;
+    this.channel = channel;
+    this.cancelDownload();
+    this.lastEtag = this.lastRawRelease = this.lastCheckResult = this.checking = null;
+    this.resetProgress();
+  }
+
   private checking: Promise<UpdateCheckResult> | null = null;
   private downloadAbort: AbortController | null = null;
   private lastCheckResult: UpdateCheckResult | null = null;
@@ -198,7 +237,10 @@ export class AppUpdater {
   }
 
   checkForUpdates(): Promise<UpdateCheckResult> {
-    this.checking ??= this.fetchRelease().finally(() => { this.checking = null; });
+    const generation = this.generation;
+    this.checking ??= this.fetchRelease().finally(() => {
+      if (generation === this.generation) this.checking = null;
+    });
     return this.checking;
   }
 
@@ -253,6 +295,9 @@ export class AppUpdater {
   private async fetchRelease(): Promise<UpdateCheckResult> {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 12_000);
+    const beta = this.channel === 'beta';
+    const generation = this.generation;
+    const stale = {status:'error' as const,currentVersion:this.currentVersion,error:'更新通道已切换，请重新检查'};
     let data: GitHubReleaseResponse | null = null;
     let primaryError: string | null = null;
     let primaryRateLimited = false;
@@ -265,14 +310,18 @@ export class AppUpdater {
       if (this.lastEtag && this.lastRawRelease) {
         headers['If-None-Match'] = this.lastEtag;
       }
-      const res = await updaterFetch(GITHUB_RELEASE_API, {
+      const res = await updaterFetch(beta ? GITHUB_RELEASE_API.replace('/latest', '?per_page=50') : GITHUB_RELEASE_API, {
         signal: controller.signal,
         headers
       });
+      if (generation !== this.generation) return stale;
       if (res.status === 304 && this.lastRawRelease) {
         data = this.lastRawRelease;
       } else if (res.ok) {
-        data = (await res.json()) as GitHubReleaseResponse;
+        const raw = await res.json();
+        if (generation !== this.generation) return stale;
+        data = beta ? betaRelease(raw as GitHubReleaseResponse[]) : raw as GitHubReleaseResponse;
+        if (beta && !data) primaryError = '尚无可用的 Windows Beta 安装包';
         const etag = res.headers?.get?.('etag');
         if (etag) {
           this.lastEtag = etag;
@@ -295,15 +344,15 @@ export class AppUpdater {
       clearTimeout(timer);
     }
 
-    if (!data) {
-      data = await this.fetchFallbackRelease();
-    }
+    if (generation !== this.generation) return stale;
+    if (!data && !beta) data = await this.fetchFallbackRelease();
+    if (generation !== this.generation) return stale;
 
     if (!data) {
       return {
         status: 'error',
         currentVersion: this.currentVersion,
-        error: primaryRateLimited
+        error: primaryRateLimited && !beta
           ? 'GitHub API 当前出口 IP 已达匿名限流上限 (HTTP 403)，且备用镜像暂不可达，请稍后重试或切换代理节点'
           : (primaryError ?? '检查更新失败')
       };
@@ -319,20 +368,28 @@ export class AppUpdater {
         };
       }
 
-      const setupAsset = selectReleaseAsset(data.assets ?? [], this.platform, this.arch);
-      const isNewer = compareSemver(latestRaw, this.currentVersion) > 0;
+      if (!beta && (data.prerelease || data.draft || latestRaw.includes('-')))
+        throw Error('正式通道不接受预发布版本');
+      const setupAsset = beta ? betaInstaller(data) : selectReleaseAsset(
+        (data.assets ?? []).filter(a => !betaAsset.test(a.name)), this.platform, this.arch
+      );
+      const cmp = compareSemver(latestRaw, this.currentVersion);
+      const isNewer = cmp > 0 || (cmp === 0 && beta !== this.installedBeta && !!setupAsset);
       const notesHash = extractSha256FromNotes(data.body, setupAsset?.name);
       const assetHash = /^sha256:([0-9a-f]{64})$/i.exec(setupAsset?.digest ?? '')?.[1].toLowerCase();
       const expectedSha256 = assetHash && notesHash && assetHash !== notesHash
         ? undefined : assetHash ?? notesHash;
 
       const result: UpdateCheckResult = {
+        channel: this.channel,
         status: isNewer ? 'available' : 'up-to-date',
         currentVersion: this.currentVersion,
         latestVersion: latestRaw,
         releaseNotes: data.body || '',
         publishedAt: data.published_at,
-        releaseUrl: data.html_url || 'https://github.com/muyibuyiya/half-harness/releases/latest',
+        releaseUrl: data.html_url || (beta
+          ? 'https://github.com/muyibuyiya/half-harness/releases/tag/' + data.tag_name
+          : 'https://github.com/muyibuyiya/half-harness/releases/latest'),
         downloadUrl: setupAsset?.browser_download_url,
         assetName: setupAsset?.name,
         assetSize: setupAsset?.size,
@@ -349,6 +406,7 @@ export class AppUpdater {
         const cached = await this.verifyCachedInstaller({
           assetName: setupAsset.name, expectedSha256, expectedSize: setupAsset.size
         });
+        if (generation !== this.generation) return stale;
         if (!this.downloadAbort) {
           if (cached) {
             this.emitProgress({
@@ -385,6 +443,9 @@ export class AppUpdater {
     assetName: string;
     expectedSha256?: string;
   }): Promise<{ ok: boolean; filePath?: string; sha256?: string; error?: string }> {
+    if ((this.generation > 0 && !this.lastCheckResult) ||
+        (this.platform === 'win32' && betaAsset.test(opts.assetName) !== (this.channel === 'beta')))
+      return {ok:false, error:'更新通道已变化，请重新检查。'};
     if (!ALLOWED_DOWNLOAD_URL_RE.test(opts.downloadUrl)) {
       return { ok: false, error: '安全拦截：仅允许从官方 GitHub Releases 域名下载安装包' };
     }

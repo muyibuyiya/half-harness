@@ -39,7 +39,11 @@ export const McpSettingsTab: React.FC<{
 
   const updateMcp = (id: string, patch: Partial<McpServerConfig>) => {
     void onUpdateConfig({
-      mcpServers: config.mcpServers.map((m) => (m.id === id ? { ...m, ...patch } : m))
+      mcpServers: config.mcpServers.map((m) => (m.id === id ? {
+          ...m, ...patch,
+          ...(['command','args','url','transport','env','headers'].some(key => key in patch)
+            ? {allowToolImages: false} : {})
+        } : m))
     });
   };
 
@@ -151,6 +155,12 @@ export const McpSettingsTab: React.FC<{
                   </button>
                 </div>
 
+                <div className="flex items-center gap-2">
+                  <ToggleSwitch checked={srv.allowToolImages === true}
+                    onChange={(allowToolImages) => updateMcp(srv.id, { allowToolImages })} />
+                  <span>允许将工具图片发送给模型</span>
+                  <span style={{ color: 'var(--hh-fg-muted)' }}>截图可能包含隐私信息，仅对可信服务和视觉模型开启</span>
+                </div>
                 {transport === 'stdio' ? (
                   <div className="grid grid-cols-3 gap-2">
                     <input

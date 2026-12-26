@@ -1,3 +1,4 @@
+import type {RemoteIntent,RemoteReceipt} from '../shared/remoteBeta';
 import { contextBridge, ipcRenderer } from 'electron';
 import type {
   AgentEvent, NotesAction, ProjectOverview,
@@ -41,6 +42,10 @@ import type {
 } from './core/types';
 
 export interface HalfHarnessApi {
+  remotePanel: (action: 'available' | 'lab') => Promise<boolean>;
+  onRemoteStatus: (listener:(enabled:boolean,pending:boolean)=>void)=>()=>void;
+  remoteSettings: (command: import('../shared/remoteSettings').RemoteCommand) => Promise<import('../shared/remoteSettings').RemoteState>;
+  onRemoteIntent: (handler:(intent:RemoteIntent)=>Promise<RemoteReceipt>)=>()=>void;
   platform: NodeJS.Platform;
   minimizeWindow: () => Promise<{ ok: boolean }>;
   toggleMaximizeWindow: () => Promise<{ maximized: boolean }>;
@@ -125,9 +130,10 @@ export interface HalfHarnessApi {
     relayDepth?: number,
     userMessageId?: string,
     conversationId?: string | null,
-    interruptRunId?:string
+    interruptRunId?:string,
+    remote?: boolean
   ) => Promise<{ ok: boolean }>;
-  abortPane: (paneId: string) => Promise<{ ok: boolean }>;
+  abortPane: (paneId: string, expected?: {cid:string;run:string}) => Promise<{ ok: boolean }>;
   clearPane: (paneId: string) => Promise<{ ok: boolean }>;
   compactPane: (
     paneId: string,
@@ -344,9 +350,9 @@ const api: HalfHarnessApi = {
   syncPane: (descriptor, conversationId, initialHistory) =>
     ipcRenderer.invoke('pane:sync', descriptor, conversationId, initialHistory),
   removePane: (paneId) => ipcRenderer.invoke('pane:remove', paneId),
-  runPane: (paneId, descriptor, history, relayDepth, userMessageId, conversationId, interruptRunId) =>
-    ipcRenderer.invoke('pane:run', paneId, descriptor, history, relayDepth, userMessageId, conversationId, interruptRunId),
-  abortPane: (paneId) => ipcRenderer.invoke('pane:abort', paneId),
+  runPane: (paneId, descriptor, history, relayDepth, userMessageId, conversationId, interruptRunId, remote) =>
+    ipcRenderer.invoke('pane:run', paneId, descriptor, history, relayDepth, userMessageId, conversationId, interruptRunId, remote),
+  abortPane: (paneId,expected) => ipcRenderer.invoke('pane:abort', paneId,expected),
   clearPane: (paneId) => ipcRenderer.invoke('pane:clear', paneId),
   compactPane: (paneId, descriptor, history) =>
     ipcRenderer.invoke('pane:compact', paneId, descriptor, history),
@@ -414,6 +420,21 @@ const api: HalfHarnessApi = {
   undoSnapshot: (snapshotId) => ipcRenderer.invoke('snapshots:undo', snapshotId),
   previewTurnRevert: (turnMessageIds) => ipcRenderer.invoke('snapshots:previewTurnRevert', turnMessageIds),
   undoByTurns: (turnMessageIds, revision) => ipcRenderer.invoke('snapshots:undoByTurns', turnMessageIds, revision),
+  onRemoteStatus: (listener) => {
+    const receive=(_:Electron.IpcRendererEvent,enabled:boolean,pending:boolean)=>listener(enabled,pending);
+    ipcRenderer.on('remote-beta:status',receive);
+    return ()=>ipcRenderer.removeListener('remote-beta:status',receive);
+  },
+  remoteSettings: (command) => ipcRenderer.invoke('remote-beta:settings', command),
+  remotePanel: (action) => ipcRenderer.invoke('remote-beta:panel', action),
+  onRemoteIntent: (handler)=>{
+    const receive=async (_:Electron.IpcRendererEvent,id:string,intent:RemoteIntent)=>{
+      try { ipcRenderer.send('remote-beta:receipt',id,await handler(intent)); }
+      catch { ipcRenderer.send('remote-beta:receipt',id,{ok:false}); }
+    };
+    ipcRenderer.on('remote-beta:intent',receive);
+    return ()=>ipcRenderer.removeListener('remote-beta:intent',receive);
+  },
   onAgentEvent: (handler) => {
     const listener = (_event: Electron.IpcRendererEvent, payload: AgentEvent) => handler(payload);
     ipcRenderer.on('agent:event', listener);

@@ -5,22 +5,27 @@ import { rcedit } from 'rcedit';
 
 const ROOT = process.cwd();
 const PKG = JSON.parse(readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
-const DISPLAY_VERSION = String(PKG.version);
+const unified = process.argv.includes("--unified-beta");
+const DISPLAY_VERSION = String(unified ? PKG.remoteBetaVersion : PKG.version);
+if (unified && !/^\d+\.\d+\.\d+-beta\.(0|[1-9]\d*)$/.test(DISPLAY_VERSION))
+  throw Error('Expected X.Y.Z-beta.N for the unified Windows build');
 const PE_VERSION = `${DISPLAY_VERSION.split('-')[0]}.0`;
-const RELEASE_NAME = `Half-Harness-${DISPLAY_VERSION}`;
+const remoteBeta = unified || process.argv.includes("--remote-beta");
+const RELEASE_NAME = `Half-Harness-${DISPLAY_VERSION}` + (unified ? "-unified-beta" : remoteBeta ? "-remote-beta" : "");
+const BUILD_ROOT = unified ? path.join(ROOT, 'release', '.unified-build') : ROOT;
 const OUT_DIR = path.join(ROOT, 'release', RELEASE_NAME);
 const ELECTRON_DIST = path.join(ROOT, 'node_modules', 'electron', 'dist');
 
 if (!existsSync(path.join(ELECTRON_DIST, 'electron.exe'))) {
   throw new Error(`Electron runtime not found at ${ELECTRON_DIST}`);
 }
-if (!existsSync(path.join(ROOT, 'dist', 'index.html'))) {
+if (!existsSync(path.join(BUILD_ROOT, 'dist', 'index.html'))) {
   throw new Error('dist/index.html missing. Run `npm run build` first.');
 }
-if (!existsSync(path.join(ROOT, 'dist-electron', 'runtime.cjs'))) {
+if (!existsSync(path.join(BUILD_ROOT, 'dist-electron', 'runtime.cjs'))) {
   throw new Error('dist-electron/runtime.cjs missing. Run npm run build first.');
 }
-if (!existsSync(path.join(ROOT, 'dist-electron', 'main.cjs'))) {
+if (!existsSync(path.join(BUILD_ROOT, 'dist-electron', 'main.cjs'))) {
   throw new Error('dist-electron/main.cjs missing. Run `npm run build` first.');
 }
 
@@ -57,7 +62,7 @@ if (!inPlaceRefresh) {
       icon: iconIco,
       'version-string': {
         CompanyName: 'Half Harness',
-        FileDescription: 'Half Harness AI Coding Workbench',
+        FileDescription: 'Half Harness',
         ProductName: 'Half Harness',
         OriginalFilename: 'Half Harness.exe',
         InternalName: 'Half Harness'
@@ -78,16 +83,18 @@ mkdirSync(appDir, { recursive: true });
 
 const pkg = JSON.parse(readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
 const releasePkg = {
+  ...(remoteBeta ? { hhRemoteBeta: true } : {}),
+  ...(unified ? { hhUnifiedRelay: true } : {}),
   name: pkg.name,
   productName: pkg.productName ?? 'Half Harness',
-  version: pkg.version,
+  version: DISPLAY_VERSION,
   main: 'dist-electron/main.cjs'
 };
 writeFileSync(path.join(appDir, 'package.json'), JSON.stringify(releasePkg, null, 2), 'utf8');
 
 rmSync(path.join(appDir, 'dist'), { recursive: true, force: true });
 rmSync(path.join(appDir, 'dist-electron'), { recursive: true, force: true });
-cpSync(path.join(ROOT, 'dist'), path.join(appDir, 'dist'), { recursive: true });
+cpSync(path.join(BUILD_ROOT, 'dist'), path.join(appDir, 'dist'), { recursive: true });
 // The next installer may retire only these exact, unchanged frontend assets.
 const distDir = path.join(appDir, 'dist');
 const chunkDir = path.join(distDir, 'assets');
@@ -97,7 +104,7 @@ const assets = readdirSync(chunkDir)
   .map(name => createHash('sha256').update(readFileSync(path.join(chunkDir, name))).digest('hex') + '  ' + name);
 writeFileSync(path.join(distDir, 'hh-assets.sha256'), assets.join('\n') + '\n', 'utf8');
 
-cpSync(path.join(ROOT, 'dist-electron'), path.join(appDir, 'dist-electron'), { recursive: true });
+cpSync(path.join(BUILD_ROOT, 'dist-electron'), path.join(appDir, 'dist-electron'), { recursive: true });
 if (existsSync(path.join(ROOT, 'assets'))) {
   cpSync(path.join(ROOT, 'assets'), path.join(appDir, 'assets'), { recursive: true });
 }
@@ -122,9 +129,14 @@ if (existsSync(vscodeSrc)) {
 
 writeFileSync(
   path.join(OUT_DIR, 'VERSION.txt'),
-  `Half Harness ${DISPLAY_VERSION} (${pkg.version})\nBuilt: ${new Date().toISOString()}\nRun "Half Harness.exe" to launch.\n`,
+  `Half Harness ${DISPLAY_VERSION} (${unified ? "Beta" : pkg.version})\nBuilt: ${new Date().toISOString()}\nRun "Half Harness.exe" to launch.\n`,
   'utf8'
 );
+
+if (remoteBeta) {
+  const { packageRemote } = await import('./remote-beta/package.mjs');
+  await packageRemote(appDir, unified);
+}
 
 console.log(
   inPlaceRefresh

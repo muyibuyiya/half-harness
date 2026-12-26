@@ -332,9 +332,22 @@ export const GeneralSettingsTab: React.FC<{
         <div className="mb-2.5 text-[13px] font-medium" style={{ color: 'var(--hh-fg)' }}>
           {t('set.versionSection')}与自动更新
         </div>
-        <UpdateCard
+        {window.halfHarness.platform === 'win32' && (
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <div className="text-[13px] font-medium">更新通道</div>
+              <p className="text-[12px]" style={{color:'var(--hh-fg-muted)'}}>
+                切换后请检查更新。安装后生效，保留本地项目和设置，不自动降级。
+              </p>
+            </div>
+            <SegmentedPill value={config.updateChannel ?? 'stable'}
+              options={[{value:'stable', label:'正式版'}, {value:'beta', label:'Beta 测试版'}]}
+              onChange={v => void onUpdateConfig({updateChannel: v === 'beta' ? 'beta' : 'stable'})} />
+          </div>
+        )}
+        <UpdateCard key={config.updateChannel}
           autoCheckUpdates={config.autoCheckUpdates !== false}
-          initialResult={initialUpdateCheck}
+          initialResult={(initialUpdateCheck?.channel ?? 'stable') === (config.updateChannel ?? 'stable') ? initialUpdateCheck : null}
           onToggleAutoCheck={(next) => void onUpdateConfig({ autoCheckUpdates: next })}
           onUpdateFound={onUpdateFound}
           onReopenOnboarding={

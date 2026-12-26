@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
+    <title>Half Harness Remote</title>
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="apple-touch-icon" href="/icon192.png" />
+    <meta name="referrer" content="no-referrer" />
+    <link rel="stylesheet" href="/style.css" />
+    <script type="module" src="/app.js"></script>
+  </head>
+  <body>
+    <main>
+      <header>Half Harness <small>REMOTE BETA</small></header>
+      <p id="status" role="status">正在连接电脑…</p>
+      <h1 id="project"></h1>
+      <div id="list"></div>
+      <input hidden id="pair-pin" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="6" aria-label="电脑上的六位配对码" placeholder="000000" />
+      <button hidden>首次配对</button>
+      <footer>只读访问 · 项目与会话摘要</footer>
+    </main>
+
+    <section id="demo" hidden>
+      <aside id="drawer" inert aria-label="工作台导航">
+        <div class="drawerTop">
+          <b>Half <em>Harness</em></b
+          ><button id="find" aria-label="搜索会话" aria-expanded="false">
+            <svg viewBox="0 0 24 24">
+              <circle cx="10" cy="10" r="7" />
+              <path d="m15 15 6 6" />
+            </svg>
+          </button>
+        </div>
+        <input
+          id="query"
+          hidden
+          type="search"
+          placeholder="搜索项目或对话"
+          aria-label="搜索项目或对话"
+        />
+        <div id="library">
+          <div id="links">
+            <button id="overview">
+              <svg viewBox="0 0 24 24"><path d="M3 4h18v16H3zM10 4v16m0-9h11" /></svg>工作台
+            </button>
+            <button id="schedule">
+              <svg viewBox="0 0 24 24">
+                <circle cx="12" cy="12" r="9" />
+                <path d="M12 7v5l3 2" /></svg
+              >自动化任务
+            </button>
+            <button id="review">
+              <svg viewBox="0 0 24 24"><path d="M9 4H5v17h14V4h-4m-6-2h6v5H9zm0 12 2 2 4-5" /></svg
+              >待审批<span></span>
+            </button>
+          </div>
+          <div class="groups">
+            <button id="projects">项目</button><button id="recent">最近对话</button>
+          </div>
+          <button id="projectToggle" aria-expanded="true">
+            <svg viewBox="0 0 24 24"><path d="M2 6a2 2 0 0 1 2-2h6l3 3h7a2 2 0 0 1 2 2v10H2z" /></svg
+            ><strong id="projectName">Lumen</strong
+            ><svg viewBox="0 0 24 24"><path d="m6 9 6 6 6-6" /></svg>
+          </button>
+          <div id="threads"></div>
+        </div>
+        <div class="drawerFoot">
+          <button id="prefs" aria-label="移动端设置" title="移动端设置">
+            <svg viewBox="0 0 24 24">
+              <path d="M3 7h4m4 0h10M3 17h10m4 0h4" />
+              <circle cx="9" cy="7" r="2" />
+              <circle cx="15" cy="17" r="2" />
+            </svg>
+          </button>
+          <small>模拟项目</small
+          ><button id="create">
+            <svg viewBox="0 0 24 24"><path d="M4 12h16M12 4v16" /></svg>新对话
+          </button>
+        </div>
+      </aside>
+      <div id="chat">
+        <div class="bar">
+          <button id="menu" aria-controls="drawer" aria-expanded="false" aria-label="会话列表">
+            <svg viewBox="0 0 24 24"><path d="M3 8h18M3 16h12" /></svg>
+          </button>
+          <button id="heading"><strong></strong><small></small></button>
+          <button id="newChat" aria-label="新对话" title="新对话">
+            <svg viewBox="0 0 24 24">
+              <path
+                d="M12 4H7a4 4 0 0 0-4 4v9a4 4 0 0 0 4 4h9a4 4 0 0 0 4-4v-5M9 15l1-4 8.2-8.2a2.12 2.12 0 0 1 3 3L13 14z"
+              />
+            </svg>
+          </button>
+        </div>
+        <nav aria-label="协奏分屏"></nav>
+        <div id="viewport"><div id="track"></div></div>
+        <div class="dock">
+          <div id="remoteBar"></div>
+          <div class="composer">
+            <button id="shortcuts" aria-label="快捷指令">
+              <svg viewBox="0 0 24 24"><path d="M12 3v18M3 12h18" /></svg>
+            </button>
+            <textarea rows="1" maxlength="4000"></textarea
+            ><button id="send" aria-label="模拟发送" disabled>
+              <svg viewBox="0 0 24 24"><path d="M12 20V4m-7 7 7-7 7 7" /></svg>
+            </button>
+          </div>
+          <div id="hint">模拟对话 · 消息仅保留在当前页面</div>
+        </div>
+      </div>
+      <button hidden id="shade" aria-label="关闭侧栏"></button>
+    </section>
+    <dialog>
+      <div class="bar">
+        <b
+          ><svg class="mark" viewBox="0 0 64 64" aria-hidden="true">
+            <path
+              d="M13 9 A5 5 0 0 1 23 9 C23 20 26 26 32 26 C32.548 26 33.071 25.9499 33.569 25.8506 C32.5329 32.6141 25.7 30.6824 25.7 39 L25.7 40.2365 C22.9065 43.6465 20.7235 49.553 17 57 A5 5 0 0 1 8 53 C16 34 14 24 13 9 Z"
+            />
+            <path
+              d="M41 9 A5 5 0 0 1 51 9 C50 24 48 34 56 53 A5 5 0 0 1 47 57 C41 45 39 37 32 37 C31.4474 37 30.926 37.0499 30.4313 37.1476 C31.4683 30.3863 38.3 32.3169 38.3 24 L38.3 22.4105 C40.1 19.5499 41 15.0249 41 9 Z"
+            />
+          </svg>
+          Half <em>Harness</em></b
+        ><button aria-label="关闭">
+          <svg viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18" /></svg>
+        </button>
+      </div>
+      <div id="sheet"></div>
+    </dialog>
+    <template id="logo"
+      ><svg class="mark" viewBox="0 0 64 64" aria-hidden="true">
+        <path
+          d="M13 9 A5 5 0 0 1 23 9 C23 20 26 26 32 26 C32.548 26 33.071 25.9499 33.569 25.8506 C32.5329 32.6141 25.7 30.6824 25.7 39 L25.7 40.2365 C22.9065 43.6465 20.7235 49.553 17 57 A5 5 0 0 1 8 53 C16 34 14 24 13 9 Z"
+        />
+        <path
+          d="M41 9 A5 5 0 0 1 51 9 C50 24 48 34 56 53 A5 5 0 0 1 47 57 C41 45 39 37 32 37 C31.4474 37 30.926 37.0499 30.4313 37.1476 C31.4683 30.3863 38.3 32.3169 38.3 24 L38.3 22.4105 C40.1 19.5499 41 15.0249 41 9 Z"
+        /></svg
+    ></template>
+  </body>
+</html>

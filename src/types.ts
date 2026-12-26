@@ -1,3 +1,4 @@
+import type {RemoteIntent,RemoteReceipt} from '../shared/remoteBeta';
 export * from '../shared/types';
 
 import type {
@@ -73,6 +74,10 @@ export interface ArtifactItem {
 }
 
 export interface HalfHarnessApi {
+  remotePanel: (action: 'available' | 'lab') => Promise<boolean>;
+  onRemoteStatus: (listener:(enabled:boolean,pending:boolean)=>void)=>()=>void;
+  remoteSettings: (command: import('../shared/remoteSettings').RemoteCommand) => Promise<import('../shared/remoteSettings').RemoteState>;
+  onRemoteIntent: (handler:(intent:RemoteIntent)=>Promise<RemoteReceipt>)=>()=>void;
   platform?: string;
   minimizeWindow: () => Promise<{ ok: boolean }>;
   toggleMaximizeWindow: () => Promise<{ maximized: boolean }>;
@@ -157,9 +162,10 @@ export interface HalfHarnessApi {
     relayDepth?: number,
     userMessageId?: string,
     conversationId?: string | null,
-    interruptRunId?:string
+    interruptRunId?:string,
+    remote?: boolean
   ) => Promise<{ ok: boolean }>;
-  abortPane: (paneId: string) => Promise<{ ok: boolean }>;
+  abortPane: (paneId: string, expected?: {cid:string;run:string}) => Promise<{ ok: boolean }>;
   clearPane: (paneId: string) => Promise<{ ok: boolean }>;
   compactPane: (
     paneId: string,

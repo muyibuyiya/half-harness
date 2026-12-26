@@ -5,16 +5,18 @@ import tailwindcss from '@tailwindcss/vite';
 
 const pkg = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8')) as {
   version: string;
+  remoteBetaVersion: string;
 };
 
+const unified = process.env.HH_UNIFIED_BETA === '1';
 export default defineConfig({
   plugins: [react(), tailwindcss()],
   define: {
-    __APP_VERSION__: JSON.stringify(pkg.version)
+    __APP_VERSION__: JSON.stringify(unified ? pkg.remoteBetaVersion : pkg.version)
   },
   base: './',
   build: {
-    outDir: 'dist',
+    outDir: unified ? 'release/.unified-build/dist' : 'dist',
     emptyOutDir: true,
     rollupOptions: {
       output: {

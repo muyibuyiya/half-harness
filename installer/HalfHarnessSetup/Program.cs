@@ -20,6 +20,10 @@ namespace HalfHarnessSetup
     {
         public const string AppName = "Half Harness";
         public const string Version = GeneratedVersion.Value;
+        public static string VersionLabel
+        {
+            get { return Version + (GeneratedVersion.IsBeta ? " · Beta" : " · 正式版"); }
+        }
         public const string Publisher = "Half Harness";
         public const string ExeName = "Half Harness.exe";
         public const string Magic = "HHSETUP_ZIP_V1!!"; // exactly 16 ASCII bytes
@@ -198,8 +202,48 @@ namespace HalfHarnessSetup
         }
     }
 
+    internal static class InstallFiles
+    {
+        // Process exit can precede Windows releasing the image. Never truncate
+        // an existing file during the preflight or retry unrelated I/O errors.
+        public static FileStream Open(string path, FileMode mode)
+        {
+            for (int attempt = 0; ; attempt++)
+            {
+                try { return File.Open(path, mode, FileAccess.Write, FileShare.None); }
+                catch (IOException ex)
+                {
+                    int code = ex.HResult & 0xffff;
+                    if (code != 32 && code != 33) throw;
+                    if (attempt >= 20)
+                        throw new IOException("文件仍被占用，请完全退出 Half Harness，稍后重新安装：" +
+                            System.IO.Path.GetFileName(path), ex);
+                    System.Threading.Thread.Sleep(250);
+                }
+            }
+        }
+
+        public static void CheckExecutables(string targetDir)
+        {
+            foreach (string name in new [] { AppMeta.ExeName, "Uninstall.exe" })
+            {
+                string path = System.IO.Path.Combine(targetDir, name);
+                if (File.Exists(path)) using (Open(path, FileMode.Open)) { }
+            }
+        }
+    }
+
     internal static class WindowsIntegration
     {
+        // Match the executable, not a directory prefix or a potentially reused PID.
+        internal static bool IsInstalledApp(string imagePath, string targetDir)
+        {
+            if (string.IsNullOrWhiteSpace(imagePath)) return false;
+            return string.Equals(System.IO.Path.GetFullPath(imagePath),
+                System.IO.Path.GetFullPath(System.IO.Path.Combine(targetDir, AppMeta.ExeName)),
+                StringComparison.OrdinalIgnoreCase);
+        }
+
         public static void CreateShortcut(string lnkPath, string targetPath, string workingDir, string description)
         {
             try
@@ -387,7 +431,7 @@ namespace HalfHarnessSetup
 
             Title = uninstallMode
                 ? "卸载 " + AppMeta.AppName
-                : (isUpdate ? "正在更新 " + AppMeta.AppName + " " + AppMeta.Version : AppMeta.AppName + " " + AppMeta.Version + " 安装程序");
+                : (isUpdate ? "正在更新 " + AppMeta.AppName + " " + AppMeta.VersionLabel : AppMeta.AppName + " " + AppMeta.VersionLabel + " 安装程序");
             Width = 580;
             Height = isUpdate ? 356 : (uninstallMode ? 340 : 492);
             WindowStartupLocation = WindowStartupLocation.CenterScreen;
@@ -458,8 +502,8 @@ namespace HalfHarnessSetup
                 VerticalAlignment = VerticalAlignment.Center,
                 Child = new TextBlock
                 {
-                    Text = AppMeta.Version,
-                    Foreground = _p.FgMuted,
+                    Text = AppMeta.VersionLabel,
+                    Foreground = GeneratedVersion.IsBeta ? _p.Accent : _p.FgMuted,
                     FontSize = 10,
                     FontWeight = FontWeights.Medium
                 }
@@ -682,7 +726,7 @@ namespace HalfHarnessSetup
             hero.Children.Add(logo);
             hero.Children.Add(new TextBlock
             {
-                Text = (isExistingUpgrade ? "更新 " : "安装 ") + AppMeta.AppName + " " + AppMeta.Version,
+                Text = (isExistingUpgrade ? "更新 " : "安装 ") + AppMeta.AppName + " " + AppMeta.VersionLabel,
                 Foreground = _p.Fg,
                 FontSize = 20,
                 FontWeight = FontWeights.SemiBold,
@@ -851,7 +895,7 @@ namespace HalfHarnessSetup
             top.Children.Add(logo);
             top.Children.Add(new TextBlock
             {
-                Text = (isUpdate ? "正在更新 " : "正在安装 ") + AppMeta.AppName + " " + AppMeta.Version,
+                Text = (isUpdate ? "正在更新 " : "正在安装 ") + AppMeta.AppName + " " + AppMeta.VersionLabel,
                 Foreground = _p.Fg,
                 FontSize = 18,
                 FontWeight = FontWeights.SemiBold,
@@ -1066,8 +1110,7 @@ namespace HalfHarnessSetup
                             {
                                 if (rp.Id == Process.GetCurrentProcess().Id) continue;
                                 string modPath = rp.MainModule != null ? rp.MainModule.FileName : null;
-                                if (!string.IsNullOrEmpty(modPath) &&
-                                    modPath.StartsWith(fullTargetDir, StringComparison.OrdinalIgnoreCase))
+                                if (WindowsIntegration.IsInstalledApp(modPath, fullTargetDir))
                                 {
                                     UpdateProgress(0.04, "正在关闭运行中的 Half Harness…");
                                     try { rp.CloseMainWindow(); } catch { }
@@ -1095,6 +1138,7 @@ namespace HalfHarnessSetup
                     }
                     catch { }
 
+                    InstallFiles.CheckExecutables(targetDir);
                     var previousAssets = AssetCleanup.Capture(targetDir);
                     long totalBytesExtracted = 0;
                     using (var fs = File.OpenRead(_selfPath))
@@ -1106,9 +1150,9 @@ namespace HalfHarnessSetup
                         foreach (var entry in archive.Entries)
                         {
                             string destPath = System.IO.Path.GetFullPath(System.IO.Path.Combine(targetDir, entry.FullName));
-                            if (!destPath.StartsWith(System.IO.Path.GetFullPath(targetDir), StringComparison.OrdinalIgnoreCase))
+                            if (!destPath.StartsWith(fullTargetDir, StringComparison.OrdinalIgnoreCase))
                             {
-                                continue;
+                                throw new InvalidDataException("安装包包含无效的目标路径。");
                             }
 
                             if (string.IsNullOrEmpty(entry.Name))
@@ -1119,7 +1163,7 @@ namespace HalfHarnessSetup
                             {
                                 Directory.CreateDirectory(System.IO.Path.GetDirectoryName(destPath));
                                 using (var src = entry.Open())
-                                using (var dst = File.Create(destPath))
+                                using (var dst = InstallFiles.Open(destPath, FileMode.Create))
                                 {
                                     src.CopyTo(dst);
                                 }
@@ -1138,7 +1182,7 @@ namespace HalfHarnessSetup
                     UpdateProgress(0.92, "正在生成卸载程序…");
                     string uninstallExe = System.IO.Path.Combine(targetDir, "Uninstall.exe");
                     using (var srcFs = File.OpenRead(_selfPath))
-                    using (var dstFs = File.Create(uninstallExe))
+                    using (var dstFs = InstallFiles.Open(uninstallExe, FileMode.Create))
                     {
                         byte[] buf = new byte[65536];
                         long remaining = stubLen;
@@ -1159,7 +1203,7 @@ namespace HalfHarnessSetup
                         string desktopLnk = System.IO.Path.Combine(
                             Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory),
                             AppMeta.AppName + ".lnk");
-                        WindowsIntegration.CreateShortcut(desktopLnk, appExe, targetDir, "Half Harness AI Coding Workbench");
+                        WindowsIntegration.CreateShortcut(desktopLnk, appExe, targetDir, "Half Harness");
                     }
                     if (createStartMenu)
                     {
@@ -1170,7 +1214,7 @@ namespace HalfHarnessSetup
                             System.IO.Path.Combine(startDir, AppMeta.AppName + ".lnk"),
                             appExe,
                             targetDir,
-                            "Half Harness AI Coding Workbench");
+                            "Half Harness");
                         WindowsIntegration.CreateShortcut(
                             System.IO.Path.Combine(startDir, "卸载 Half Harness.lnk"),
                             uninstallExe,
@@ -1214,14 +1258,17 @@ namespace HalfHarnessSetup
             {
                 await Task.Run(() =>
                 {
-                    string fullTargetDir = System.IO.Path.GetFullPath(targetDir);
+                    string fullTargetDir = System.IO.Path.GetFullPath(targetDir).TrimEnd('\\') + "\\";
                     if (_waitPid > 0)
                     {
                         UpdateProgress(0.04, "正在等待旧版本安全退出…");
                         Process proc = null;
                         try
                         {
-                            proc = Process.GetProcessById(_waitPid);
+                            var candidate = Process.GetProcessById(_waitPid);
+                            if (candidate.Id != Process.GetCurrentProcess().Id &&
+                                WindowsIntegration.IsInstalledApp(candidate.MainModule.FileName, fullTargetDir))
+                                proc = candidate;
                         }
                         catch
                         {
@@ -1272,8 +1319,7 @@ namespace HalfHarnessSetup
                             {
                                 if (sp.Id == Process.GetCurrentProcess().Id) continue;
                                 string modPath = sp.MainModule != null ? sp.MainModule.FileName : null;
-                                if (!string.IsNullOrEmpty(modPath) &&
-                                    modPath.StartsWith(fullTargetDir, StringComparison.OrdinalIgnoreCase))
+                                if (WindowsIntegration.IsInstalledApp(modPath, fullTargetDir))
                                 {
                                     if (!sp.WaitForExit(5000) && !sp.HasExited)
                                     {
@@ -1308,9 +1354,10 @@ namespace HalfHarnessSetup
                         throw new InvalidOperationException("更新包载荷损坏或缺失，请重新下载完整安装包。");
                     }
 
-                    UpdateProgress(0.08, "正在准备覆盖更新到 " + AppMeta.Version + "…");
+                    UpdateProgress(0.08, "正在准备覆盖更新到 " + AppMeta.VersionLabel + "…");
                     Directory.CreateDirectory(targetDir);
 
+                    InstallFiles.CheckExecutables(targetDir);
                     var previousAssets = AssetCleanup.Capture(targetDir);
                     long totalBytesExtracted = 0;
                     using (var fs = File.OpenRead(_selfPath))
@@ -1322,9 +1369,9 @@ namespace HalfHarnessSetup
                         foreach (var entry in archive.Entries)
                         {
                             string destPath = System.IO.Path.GetFullPath(System.IO.Path.Combine(targetDir, entry.FullName));
-                            if (!destPath.StartsWith(System.IO.Path.GetFullPath(targetDir), StringComparison.OrdinalIgnoreCase))
+                            if (!destPath.StartsWith(fullTargetDir, StringComparison.OrdinalIgnoreCase))
                             {
-                                continue;
+                                throw new InvalidDataException("安装包包含无效的目标路径。");
                             }
 
                             if (string.IsNullOrEmpty(entry.Name))
@@ -1334,27 +1381,11 @@ namespace HalfHarnessSetup
                             else
                             {
                                 Directory.CreateDirectory(System.IO.Path.GetDirectoryName(destPath));
-                                // Retry briefly in case antivirus or closing child processes hold a transient lock
-                                Exception lastErr = null;
-                                for (int attempt = 0; attempt < 6; attempt++)
+                                using (var src = entry.Open())
+                                using (var dst = InstallFiles.Open(destPath, FileMode.Create))
                                 {
-                                    try
-                                    {
-                                        using (var src = entry.Open())
-                                        using (var dst = File.Create(destPath))
-                                        {
-                                            src.CopyTo(dst);
-                                        }
-                                        lastErr = null;
-                                        break;
-                                    }
-                                    catch (IOException ioEx)
-                                    {
-                                        lastErr = ioEx;
-                                        System.Threading.Thread.Sleep(350);
-                                    }
+                                    src.CopyTo(dst);
                                 }
-                                if (lastErr != null) throw lastErr;
                                 totalBytesExtracted += entry.Length;
                             }
 
@@ -1370,7 +1401,7 @@ namespace HalfHarnessSetup
                     UpdateProgress(0.95, "正在刷新卸载程序与版本信息…");
                     string uninstallExe = System.IO.Path.Combine(targetDir, "Uninstall.exe");
                     using (var srcFs = File.OpenRead(_selfPath))
-                    using (var dstFs = File.Create(uninstallExe))
+                    using (var dstFs = InstallFiles.Open(uninstallExe, FileMode.Create))
                     {
                         byte[] buf = new byte[65536];
                         long remaining = stubLen;
@@ -1439,7 +1470,7 @@ namespace HalfHarnessSetup
             center.Children.Add(checkCircle);
             center.Children.Add(new TextBlock
             {
-                Text = "Half Harness " + AppMeta.Version + " 已安装完成",
+                Text = "Half Harness " + AppMeta.VersionLabel + " 已安装完成",
                 Foreground = _p.Fg,
                 FontSize = 20,
                 FontWeight = FontWeights.SemiBold,
