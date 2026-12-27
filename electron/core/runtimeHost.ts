@@ -6,7 +6,11 @@ import { runProviderTurn } from './providers';
 import { scheduler } from './scheduler';
 
 // Main-process guard. Never serialize callbacks into the runtime protocol.
-type GuardedTurn = TurnOptions & { beforeSend?: () => void; maxSteps?: number };
+type GuardedTurn = TurnOptions & {
+  beforeSend?: () => void;
+  maxSteps?: number;
+  replaceMessages?: boolean;
+};
 
 export class RuntimeInterrupted extends Error {}
 type Client = { reply: (data: Reply) => void; lost: (error: RuntimeInterrupted) => void };
@@ -142,6 +146,7 @@ export class InferenceRun {
         try {
           return await new Promise<LlmTurnResult>((resolve, reject) => {
             this.pending = { resolve, reject, options };
+            const shouldReplace = Boolean(options.replaceMessages) || messages.length < this.offset;
             const request: Request =
               this.step === 0
                 ? {
@@ -151,7 +156,10 @@ export class InferenceRun {
                     maxSteps: options.maxSteps
                   }
                 : {
-                    ...header, kind: 'results', messages: messages.slice(this.offset),
+                    ...header,
+                    kind: 'results',
+                    messages: shouldReplace ? messages : messages.slice(this.offset),
+                    replaceMessages: shouldReplace || undefined,
                     systemPrompt: systemPrompt !== this.lastPrompt ? systemPrompt : undefined
                   };
             this.lastPrompt = systemPrompt;

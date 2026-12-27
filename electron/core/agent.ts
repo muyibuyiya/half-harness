@@ -615,6 +615,7 @@ export class AgentRunner {
       // Compaction 2.0 (DSH-inspired two-stage compaction: Pruner + Image Offload -> Safe-Boundary LLM Summary)
       const catalogMeta = this.getCatalog?.()?.lookup(activeModel, endpoint.protocol);
       const contextWindow = modelMeta?.contextWindow || catalogMeta?.contextWindow || 200_000;
+      let messagesReplaced = false;
       const runAutoCompactionIfNeeded = async (inLoop: boolean) => {
         if (endpoint.protocol === 'local-cli') return;
         const estBefore = estimateMessagesTokens(workingMessages) + Math.ceil(basePrompt.length / 3.5);
@@ -628,6 +629,7 @@ export class AgentRunner {
         const offloaded = offloadOldImages(pruned.messages, 6);
         if (pruned.prunedCount > 0 || offloaded.offloadedCount > 0) {
           workingMessages = offloaded.messages;
+          if (inLoop) messagesReplaced = true;
           const estAfterPrune = estimateMessagesTokens(workingMessages) + Math.ceil(basePrompt.length / 3.5);
           if (estAfterPrune <= contextWindow * 0.75) {
             this.emit({
@@ -670,6 +672,7 @@ export class AgentRunner {
           },
           ...tail
         ];
+        if (inLoop) messagesReplaced = true;
         const estAfter = estimateMessagesTokens(workingMessages);
         this.emit({
           type: 'compacted',
@@ -807,12 +810,15 @@ export class AgentRunner {
           ? basePrompt + '\n\nTask updates (status data only). Use get_task_result by ID if needed. Reviewing requires human acceptance. Do not poll.\n' +
             JSON.stringify(delivery.updates)
           : basePrompt;
+        const replaceMessagesThisStep = messagesReplaced;
+        messagesReplaced = false;
         let turn;
         try {
           turn = await inference.turn(
             {
               beforeSend,
               maxSteps: effectiveMaxSteps,
+              replaceMessages: replaceMessagesThisStep || undefined,
               endpoint,
               model: activeModel,
               reasoningEffort: effectiveEffort,
@@ -963,6 +969,12 @@ export class AgentRunner {
           approvedSubagentExecute = false
         ): Promise<LlmMessage> => {
           try {
+            if (typeof tc.args?._raw === 'string' && Object.keys(tc.args).length === 1) {
+              const rawSnippet = tc.args._raw.slice(0, 180);
+              throw new Error(
+                `Invalid or truncated JSON arguments for tool "${tc.name}". Please retry with valid JSON arguments. Raw snippet: ${rawSnippet}`
+              );
+            }
             const before = await toolRegistry.runHooks('beforeTool', {
               ...hookContext(),
               toolName: tc.name,

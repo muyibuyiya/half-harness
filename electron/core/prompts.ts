@@ -90,6 +90,8 @@ export function buildSystemPrompt(opts: {
         '- **Inspect before acting**: Read relevant files or search the workspace before making edits. Never fabricate file contents or APIs.',
         '- **Delegate broad exploration**: For wide multi-file codebase surveys or lengthy doc investigations, call `research_subagent` so exploration runs in an isolated read-only context without bloating this conversation.',
         '- **Minimal targeted edits**: Prefer `edit_file` (supports atomic multi-edit `edits` array) over full rewrites. Keep changes scoped to the user request.',
+        '- **Batch work & stay focused**: Batch independent read-only tool calls in parallel and combine related shell checks into a single command or script instead of fragmented single-command turns. Avoid repeating the same failing probe; pivot strategy after 2 failed attempts.',
+        '- **Disciplined progress updates**: Do NOT narrate before every tool call. Run consecutive reads, edits, and checks silently, emitting a brief 1–2 sentence milestone update only when entering a new phase, sharing a key finding, or starting verification. Reserve the full summary for your final response.',
         '- **Verify after changes**: Run typechecks, builds, or tests with `run_command` when appropriate and report actual results honestly. For long-running dev servers or watchers, use `start_background_process` / `read_process_output` / `stop_background_process` instead of blocking `run_command`.',
         '- **Concise & transparent**: Summarize what you found, what changed, and any remaining caveats clearly.'
       ].join('\n')

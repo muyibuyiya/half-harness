@@ -243,8 +243,34 @@ export const FloatingComposer: React.FC<{
     pane.endpointId, pane.protocol, pane.model, pane.reasoningEffort, pane.approvalMode, pane.executionMode,
     pane.promptProfileId, pane.role, sharedBoard, projectMemory, config, compact, inspecting]);
 
+  const liveStepInputTokens = useMemo(() => {
+    for (let i = pane.messages.length - 1; i >= 0; i--) {
+      const m = pane.messages[i];
+      if (m.isCompactionSummary) return null;
+      if (m.role !== 'assistant') continue;
+      if (m.traceSteps && m.traceSteps.length > 0) {
+        for (let j = m.traceSteps.length - 1; j >= 0; j--) {
+          const tIn = m.traceSteps[j].inputTokens;
+          if (typeof tIn === 'number' && tIn > 0) return tIn;
+        }
+      }
+      if (typeof m.usage?.inputTokens === 'number' && m.usage.inputTokens > 0 && (m.usage.steps ?? 1) <= 1) {
+        return m.usage.inputTokens;
+      }
+    }
+    return null;
+  }, [pane.messages]);
+
   const ctxWin = contextSnap?.contextWindow;
-  const totalEst = contextSnap?.totalTokens;
+  const staticEst = contextSnap?.totalTokens;
+  const liveDelta =
+    liveStepInputTokens != null && staticEst != null && liveStepInputTokens > staticEst
+      ? liveStepInputTokens - staticEst
+      : 0;
+  const totalEst =
+    liveStepInputTokens != null
+      ? Math.max(staticEst ?? 0, liveStepInputTokens)
+      : staticEst;
   const usedPct = ctxWin && totalEst != null
     ? Math.min(100, Math.round((totalEst / ctxWin) * 1000) / 10)
     : null;
@@ -1804,6 +1830,15 @@ export const FloatingComposer: React.FC<{
                             />
                           );
                         })}
+                        {liveDelta > 0 && (
+                          <div
+                            style={{
+                              width: `${Math.max(0.4, Math.min(100, (liveDelta / Math.max(1, ctxWin)) * 100))}%`,
+                              backgroundColor: '#f59e0b'
+                            }}
+                            title={`工具结果与思考增量（服务端实测）: ${liveDelta.toLocaleString()} tok`}
+                          />
+                        )}
                       </div>
 
                       <div className="mt-3 space-y-2">
@@ -1821,6 +1856,20 @@ export const FloatingComposer: React.FC<{
                             </span>
                           </div>
                         ))}
+                        {liveDelta > 0 && (
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="flex min-w-0 items-center gap-2 truncate" style={{ color: 'var(--hh-fg-secondary)' }}>
+                              <span
+                                className="h-2 w-2 shrink-0 rounded-[3px]"
+                                style={{ backgroundColor: '#f59e0b' }}
+                              />
+                              <span className="truncate">工具结果与思考增量 (实测)</span>
+                            </span>
+                            <span className="shrink-0" style={{ color: 'var(--hh-fg)' }}>
+                              {fmtK(liveDelta)}
+                            </span>
+                          </div>
+                        )}
                       </div>
 
                       {pane.messages.length >= 4 && !pane.running && (

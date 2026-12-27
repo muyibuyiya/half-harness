@@ -51,11 +51,11 @@ function safeFileId(id: string): string {
   return id.replace(/[^a-zA-Z0-9._-]+/g, '_');
 }
 
-function writeJsonAtomic(filePath: string, payload: unknown): void {
+function writeJsonAtomic(filePath: string, payload: unknown, compact = false): void {
   mkdirSync(path.dirname(filePath), { recursive: true });
   const tmp = `${filePath}.${process.pid}.${Date.now()}.tmp`;
   try {
-    writeFileSync(tmp, JSON.stringify(payload, null, 2), 'utf8');
+    writeFileSync(tmp, compact ? JSON.stringify(payload) : JSON.stringify(payload, null, 2), 'utf8');
     renameSync(tmp, filePath);
   } catch (error) {
     try { rmSync(tmp, { force: true }); } catch { /* Preserve the original write error. */ }
@@ -196,7 +196,7 @@ export class WorkspaceStore {
   }
 
   private persistConversationFile(conv: ConversationRecord): void {
-    writeJsonAtomic(this.convFilePath(conv.id), this.dehydrateConversation(conv));
+    writeJsonAtomic(this.convFilePath(conv.id), this.dehydrateConversation(conv), true);
   }
 
   private load(): WorkspaceStoreData {

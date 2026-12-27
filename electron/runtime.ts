@@ -4,7 +4,11 @@ import type { LlmMessage } from './core/types';
 
 // Only model inference runs here. Tool calls are proposals until the host
 // evaluates its current policy and returns one result per call.
-type Loop = { controller: AbortController; step: number; resume?: (results: LlmMessage[], systemPrompt?: string) => void };
+type Loop = {
+  controller: AbortController;
+  step: number;
+  resume?: (results: LlmMessage[], systemPrompt?: string, replaceMessages?: boolean) => void;
+};
 const loops = new Map<string, Loop>();
 process.on('disconnect', () => process.exit(0));
 process.on('message', (req: Request) => {
@@ -15,7 +19,8 @@ process.on('message', (req: Request) => {
     return;
   }
   if (req.kind === 'results') {
-    if (active?.resume && active.step + 1 === req.step) active.resume(req.messages, req.systemPrompt);
+    if (active?.resume && active.step + 1 === req.step)
+      active.resume(req.messages, req.systemPrompt, req.replaceMessages);
     return;
   }
   if (active || req.step !== 0) return;
@@ -62,25 +67,34 @@ async function run(req: Extract<Request, { kind: 'start' }>) {
         reasoningContent: turn.reasoningContent,
         toolCalls: turn.toolCalls.length ? turn.toolCalls : undefined
       });
-      const results = await new Promise<LlmMessage[]>((resolve) => {
-        loop.resume = (value, prompt) => {
+      const resumed = await new Promise<{ messages: LlmMessage[]; replace?: boolean }>((resolve) => {
+        loop.resume = (value, prompt, replaceMessages) => {
           if (prompt !== undefined) input.systemPrompt = prompt;
           loop.resume = undefined;
-          resolve(value);
+          resolve({ messages: value, replace: replaceMessages });
         };
         send({ kind: 'turn', turn });
       });
       if (signal.aborted) return;
-      if (
-        !results.length || results.length < turn.toolCalls.length ||
-        results.some((m, i) => i < turn.toolCalls.length
-          ? m.role !== 'tool' || m.toolCallId !== turn.toolCalls[i].id
-          : m.role !== 'user' || !!m.toolCalls || !!m.toolCallId)
-      ) {
-        loop.step++;
-        throw Error('Tool result mismatch');
+      if (resumed.replace) {
+        if (!resumed.messages.length) {
+          loop.step++;
+          throw Error('Tool result mismatch');
+        }
+        input.messages = resumed.messages;
+      } else {
+        const results = resumed.messages;
+        if (
+          !results.length || results.length < turn.toolCalls.length ||
+          results.some((m, i) => i < turn.toolCalls.length
+            ? m.role !== 'tool' || m.toolCallId !== turn.toolCalls[i].id
+            : m.role !== 'user' || !!m.toolCalls || !!m.toolCallId)
+        ) {
+          loop.step++;
+          throw Error('Tool result mismatch');
+        }
+        input.messages.push(...results);
       }
-      input.messages.push(...results);
     }
   } catch (e) {
     send({ kind: 'failure', error: e instanceof Error ? e.message : String(e) });

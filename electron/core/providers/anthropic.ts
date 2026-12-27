@@ -156,7 +156,11 @@ export async function runAnthropicTurn(opts: {
       body.thinking = { type: 'adaptive' };
       body.output_config = { effort: mappedEffort };
       if (mappedEffort === 'xhigh' || mappedEffort === 'max') {
+        body.max_tokens = Math.max(baseMax, 32768);
+      } else if (mappedEffort === 'high') {
         body.max_tokens = Math.max(baseMax, 16384);
+      } else if (mappedEffort === 'medium' || mappedEffort === 'low') {
+        body.max_tokens = Math.max(baseMax, 12288);
       }
     } else if (mode === 'legacy_budget' && reasoningEffort !== 'off') {
       const budget = LEGACY_THINKING_BUDGET[reasoningEffort];
@@ -247,6 +251,7 @@ export async function runAnthropicTurn(opts: {
   let outputTokens = 0;
   let cachedInputTokens = 0;
   let cacheWriteTokens = 0;
+  let stopReason: string | null = null;
   const toolAcc = new Map<number, AnthropicToolAcc>();
 
   while (true) {
@@ -280,7 +285,7 @@ export async function runAnthropicTurn(opts: {
           cache_creation_input_tokens?: number;
         };
         content_block?: { type?: string; id?: string; name?: string };
-        delta?: { type?: string; text?: string; thinking?: string; partial_json?: string };
+        delta?: { type?: string; text?: string; thinking?: string; partial_json?: string; stop_reason?: string | null };
         error?: { message?: string };
       };
       try {
@@ -306,15 +311,20 @@ export async function runAnthropicTurn(opts: {
         if (typeof parsed.message.usage.cache_creation_input_tokens === 'number') {
           cacheWriteTokens = parsed.message.usage.cache_creation_input_tokens;
         }
-      } else if (parsed.type === 'message_delta' && parsed.usage) {
-        if (typeof parsed.usage.output_tokens === 'number') {
-          outputTokens = parsed.usage.output_tokens;
+      } else if (parsed.type === 'message_delta') {
+        if (parsed.delta?.stop_reason) {
+          stopReason = parsed.delta.stop_reason;
         }
-        if (typeof parsed.usage.cache_read_input_tokens === 'number') {
-          cachedInputTokens = parsed.usage.cache_read_input_tokens;
-        }
-        if (typeof parsed.usage.cache_creation_input_tokens === 'number') {
-          cacheWriteTokens = parsed.usage.cache_creation_input_tokens;
+        if (parsed.usage) {
+          if (typeof parsed.usage.output_tokens === 'number') {
+            outputTokens = parsed.usage.output_tokens;
+          }
+          if (typeof parsed.usage.cache_read_input_tokens === 'number') {
+            cachedInputTokens = parsed.usage.cache_read_input_tokens;
+          }
+          if (typeof parsed.usage.cache_creation_input_tokens === 'number') {
+            cacheWriteTokens = parsed.usage.cache_creation_input_tokens;
+          }
         }
       } else if (parsed.type === 'content_block_start' && parsed.content_block?.type === 'tool_use') {
         const idx = parsed.index ?? toolAcc.size;
@@ -350,6 +360,12 @@ export async function runAnthropicTurn(opts: {
       }
       return { id: acc.id, name: acc.name, args };
     });
+
+  if (stopReason === 'max_tokens' && toolCalls.length === 0) {
+    const notice = '\n\n> ⚠️ 本步输出已达到单次长度上限（max_tokens）而被截断；你可以回复「继续」接续生成，或在「设置 → 模型与 API」调大该端点的最大输出 Token。';
+    fullText += notice;
+    onTextDelta(notice);
+  }
 
   if (inputTokens === 0) {
     const promptChars = systemPrompt.length + messages.reduce((s, m) => s + m.content.length, 0);

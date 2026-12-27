@@ -78,6 +78,31 @@ describe('Tools — Atomic Multi-Edit, Ripgrep Search & ToolRegistry', () => {
     expect(readFileSync(filePath, 'utf8')).toBe('const a = 10;\nconst b = 2;\nconst c = 30;\n');
   });
 
+  it('matches LF targets against Windows CRLF files, preserves CRLF, and keeps $&/$1 literals intact', async () => {
+    const ws = makeTempDir('hh-tools-crlf-');
+    const filePath = path.join(ws, 'win.ts');
+    writeFileSync(filePath, 'const a = 1;\r\nconst b = 2;\r\nconst c = 3;\r\n', 'utf8');
+
+    const res = await executeBuiltinOrMcpTool({
+      workspaceDir: ws,
+      paneHandle: 'main',
+      mcpManager: new McpManager(),
+      snapshotStore: new SnapshotStore(),
+      onSnapshotsChanged: () => undefined,
+      name: 'edit_file',
+      args: {
+        path: 'win.ts',
+        target: 'const a = 1;\nconst b = 2;',
+        replacement: 'const a = "$& $1 $$";\nconst b = 20;'
+      }
+    });
+
+    expect(res.output).toContain('Updated win.ts');
+    expect(readFileSync(filePath, 'utf8')).toBe(
+      'const a = "$& $1 $$";\r\nconst b = 20;\r\nconst c = 3;\r\n'
+    );
+  });
+
   it('searches workspace files with grep_files (ripgrep-backed)', async () => {
     const ws = makeTempDir('hh-grep-');
     writeFileSync(path.join(ws, 'alpha.ts'), 'export function findNeedleHere() { return 42; }\n', 'utf8');

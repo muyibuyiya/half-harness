@@ -90,6 +90,16 @@ export async function runOpenAiResponsesTurn(opts: {
     }
   }
 
+  const baseMax = endpoint.maxTokens || 8192;
+  const resolvedMaxOutputTokens =
+    reasoningEffort === 'xhigh' || reasoningEffort === 'max'
+      ? Math.max(baseMax, 32768)
+      : reasoningEffort === 'high'
+        ? Math.max(baseMax, 16384)
+        : reasoningEffort === 'medium' || reasoningEffort === 'low'
+          ? Math.max(baseMax, 12288)
+          : baseMax;
+
   const makeBody = (
     reasoningMode: 'with_summary' | 'effort_only' | 'none',
     includeStore: boolean,
@@ -99,7 +109,7 @@ export async function runOpenAiResponsesTurn(opts: {
       model,
       input: inputItems,
       stream: true,
-      max_output_tokens: endpoint.maxTokens || 8192
+      max_output_tokens: resolvedMaxOutputTokens
     };
     if (includeStore) {
       body.store = false;
@@ -191,6 +201,7 @@ export async function runOpenAiResponsesTurn(opts: {
   let inputTokens = 0;
   let outputTokens = 0;
   let cachedInputTokens = 0;
+  let incompleteReason: string | null = null;
   const toolsByKey = new Map<string, ResponsesToolAcc>();
   const orderedKeys: string[] = [];
 
@@ -297,15 +308,23 @@ export async function runOpenAiResponsesTurn(opts: {
         if (parsed.item.call_id) acc.callId = parsed.item.call_id;
         if (parsed.item.name) acc.name = parsed.item.name;
         if (parsed.item.arguments) acc.argsJson = parsed.item.arguments;
-      } else if (parsed.type === 'response.completed' && parsed.response?.usage) {
-        if (typeof parsed.response.usage.input_tokens === 'number') {
-          inputTokens = parsed.response.usage.input_tokens;
+      } else if (
+        (parsed.type === 'response.completed' || parsed.type === 'response.incomplete') &&
+        parsed.response
+      ) {
+        if (parsed.type === 'response.incomplete') {
+          incompleteReason = 'max_output_tokens';
         }
-        if (typeof parsed.response.usage.output_tokens === 'number') {
-          outputTokens = parsed.response.usage.output_tokens;
+        if (parsed.response.usage) {
+          if (typeof parsed.response.usage.input_tokens === 'number') {
+            inputTokens = parsed.response.usage.input_tokens;
+          }
+          if (typeof parsed.response.usage.output_tokens === 'number') {
+            outputTokens = parsed.response.usage.output_tokens;
+          }
+          const cached = parsed.response.usage.input_tokens_details?.cached_tokens;
+          if (typeof cached === 'number' && cached > 0) cachedInputTokens = cached;
         }
-        const cached = parsed.response.usage.input_tokens_details?.cached_tokens;
-        if (typeof cached === 'number' && cached > 0) cachedInputTokens = cached;
       }
     }
   }
@@ -322,6 +341,12 @@ export async function runOpenAiResponsesTurn(opts: {
       }
       return { id: acc.callId, name: acc.name, args };
     });
+
+  if (incompleteReason && toolCalls.length === 0) {
+    const notice = `\n\n> ⚠️ 本步输出已达到单次长度上限（max_output_tokens=${resolvedMaxOutputTokens}）而被截断；你可以回复「继续」接续生成，或在「设置 → 模型与 API」调大该端点的最大输出 Token。`;
+    fullText += notice;
+    onTextDelta(notice);
+  }
 
   if (inputTokens === 0) {
     const promptChars = systemPrompt.length + messages.reduce((s, m) => s + m.content.length, 0);

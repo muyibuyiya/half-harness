@@ -2,6 +2,7 @@ import {scheduler} from './scheduler';
 import type { CommandResult, ImageAttachment } from './types';
 import { lstatSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { execFileSync, spawn } from 'node:child_process';
+import { StringDecoder } from 'node:string_decoder';
 import os from 'node:os';
 import path from 'node:path';
 import type { EmbeddedBrowserController } from './browserController';
@@ -936,6 +937,32 @@ export function expandFileMentions(workspaceDir: string, rawText: string, isolat
   return `${rawText}\n\n[Attached File References]\n${attached.join('\n\n')}`;
 }
 
+function applyNormalizedEdits(
+  before: string,
+  editPairs: Array<{ target: string; replacement: string }>
+): { after: string; missing: number[] } {
+  const usesCrlf = before.includes('\r\n');
+  const normBefore = usesCrlf ? before.replace(/\r\n/g, '\n') : before;
+  const normalizedPairs = editPairs.map((p) => ({
+    target: p.target.replace(/\r\n/g, '\n'),
+    replacement: p.replacement.replace(/\r\n/g, '\n')
+  }));
+
+  const missing = normalizedPairs
+    .map((p, idx) => (!p.target || !normBefore.includes(p.target) ? idx + 1 : -1))
+    .filter((i) => i !== -1);
+  if (missing.length > 0) {
+    return { after: before, missing };
+  }
+
+  let normAfter = normBefore;
+  for (const pair of normalizedPairs) {
+    normAfter = normAfter.replace(pair.target, () => pair.replacement);
+  }
+  const after = usesCrlf ? normAfter.replace(/\n/g, '\r\n') : normAfter;
+  return { after, missing: [] };
+}
+
 export function previewToolAction(
   workspaceDir: string,
   name: string,
@@ -976,19 +1003,14 @@ export function previewToolAction(
     if (existsSync(full)) {
       const before = readFileSync(full, 'utf8');
       const rawEdits = Array.isArray(args.edits) ? args.edits : null;
-      let after = before;
-      if (rawEdits && rawEdits.length > 0) {
-        for (const e of rawEdits) {
-          const obj = (e && typeof e === 'object' ? e : {}) as Record<string, unknown>;
-          const t = String(obj.target ?? '');
-          const r = String(obj.replacement ?? '');
-          if (t && after.includes(t)) after = after.replace(t, r);
-        }
-      } else {
-        const target = String(args.target ?? '');
-        const replacement = String(args.replacement ?? '');
-        if (target && after.includes(target)) after = after.replace(target, replacement);
-      }
+      const editPairs: Array<{ target: string; replacement: string }> =
+        rawEdits && rawEdits.length > 0
+          ? rawEdits.map((e) => {
+              const obj = (e && typeof e === 'object' ? e : {}) as Record<string, unknown>;
+              return { target: String(obj.target ?? ''), replacement: String(obj.replacement ?? '') };
+            })
+          : [{ target: String(args.target ?? ''), replacement: String(args.replacement ?? '') }];
+      const { after } = applyNormalizedEdits(before, editPairs);
       return {
         summary: `Edit ${rawPath}`,
         filePath: full,
@@ -1468,7 +1490,6 @@ export async function executeBuiltinOrMcpTool(opts: {
     case 'edit_file': {
       const rawPath = String(args.path ?? '');
       const full = resolveWorkspacePath(workspaceDir, rawPath, defaultScratchDir);
-      const target = String(args.target ?? '');
       if (!existsSync(full)) throw new Error(`File not found: ${full}`);
       const before = readFileSync(full, 'utf8');
 
@@ -1485,18 +1506,11 @@ export async function executeBuiltinOrMcpTool(opts: {
             })
           : [{ target: String(args.target ?? ''), replacement: String(args.replacement ?? '') }];
 
-      const missing = editPairs
-        .map((p, idx) => (!p.target || !before.includes(p.target) ? idx + 1 : -1))
-        .filter((i) => i !== -1);
+      const { after, missing } = applyNormalizedEdits(before, editPairs);
       if (missing.length > 0) {
         throw new Error(
           `Target snippet #${missing.join(', #')} not found in ${rawPath}. Read the file again and provide exact text.`
         );
-      }
-
-      let after = before;
-      for (const pair of editPairs) {
-        after = after.replace(pair.target, pair.replacement);
       }
 
       snapshotStore.recordBeforeWrite(effectiveDir, full, paneHandle, turnMessageId);
@@ -1615,7 +1629,7 @@ function startShell(
             '-ExecutionPolicy',
             'Bypass',
             '-Command',
-            `[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; ${command}\nif (-not $?) { if ($LASTEXITCODE) { exit $LASTEXITCODE }; exit 1 }`
+            `[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; $OutputEncoding = [System.Text.Encoding]::UTF8; ${command}\nif (-not $?) { if ($LASTEXITCODE) { exit $LASTEXITCODE }; exit 1 }`
           ]
         : ['-c', command],
       { cwd, env, windowsHide: true, detached: !isWin }
@@ -1624,10 +1638,12 @@ function startShell(
     let combined = '';
     let lastEmitAt = 0;
     let settled = false;
+    const stdoutDecoder = new StringDecoder('utf8');
+    const stderrDecoder = new StringDecoder('utf8');
 
-    const pushChunk = (buf: Buffer) => {
-      if (settled) return;
-      combined += buf.toString('utf8');
+    const appendText = (text: string) => {
+      if (settled || !text) return;
+      combined += text;
       if (combined.length > 200_000) {
         combined = combined.slice(-200_000);
       }
@@ -1638,8 +1654,8 @@ function startShell(
       }
     };
 
-    child.stdout?.on('data', pushChunk);
-    child.stderr?.on('data', pushChunk);
+    child.stdout?.on('data', (buf: Buffer) => appendText(stdoutDecoder.write(buf)));
+    child.stderr?.on('data', (buf: Buffer) => appendText(stderrDecoder.write(buf)));
 
     const stop = () => {
       terminateChildProcess(child);
@@ -1672,6 +1688,8 @@ function startShell(
     });
     child.on('close', code => {
       if (settled) return;
+      appendText(stdoutDecoder.end());
+      appendText(stderrDecoder.end());
       finish();
       const out = combined.trim() || '(Command completed with no output)';
       resolve({

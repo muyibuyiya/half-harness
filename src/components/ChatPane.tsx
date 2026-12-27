@@ -74,22 +74,70 @@ function parseFriendlyApiError(raw: string): {
     }
   }
 
-  let title = '请求失败';
-  if (status === 401) title = '认证失败 (401)';
-  else if (status === 403) title = '访问被拒绝 (403)';
-  else if (status === 400) title = '请求参数或协议不兼容 (400)';
-  else if (status === 404) title = '接口地址或模型不存在 (404)';
-  else if (status === 429) title = '请求过于频繁或额度不足 (429)';
-  else if (status && status >= 500) title = `服务端暂时不可用 (${status})`;
+  const combined = `${jsonCode} ${jsonMsg} ${raw}`;
+  const isInsufficientBalance =
+    status === 402 ||
+    /insufficient[_\s-]*(balance|quota|funds|credit)|billing|arrears|out of credit|余额不足|欠费|额度不足/i.test(
+      combined
+    );
+  const isContextOverflow =
+    /context[_\s-]*length[_\s-]*exceeded|maximum context length|prompt is too long|too many tokens|context window|输入过长|上下文.*超/i.test(
+      combined
+    );
+  const isContentFilter =
+    /content[_\s-]*(policy|filter|management)|safety|sensitive|moderation|inappropriate|内容.*安全|敏感内容/i.test(
+      combined
+    );
+  const isNetworkError =
+    /fetch failed|ECONNREFUSED|ECONNRESET|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|UND_ERR_|socket hang up|network error|timed out|超时|无法连接/i.test(
+      combined
+    );
 
+  let title = '请求失败';
   let hint: string | undefined;
+
   if (jsonCode === 'client_not_allowed' || /仅支持.*官方.*客户端/.test(jsonMsg)) {
+    title = status ? `客户端受限 (${status})` : '客户端受限';
     hint =
       '该服务端限制了第三方客户端直连。你可以切换支持通用 API 的接口，或在「设置 → 模型与 API」中选择「本地 CLI」桥接本机已安装的官方客户端。';
   } else if (jsonCode === 'chat_completions_disabled' || /\/v1\/responses/.test(jsonMsg)) {
+    title = status ? `接口协议不匹配 (${status})` : '接口协议不匹配';
     hint = '请在「设置 → 模型与 API」中将该提供商的连接协议切换为 Responses。';
-  } else if (status === 401) {
-    hint = '请检查 API Key 是否填写正确或已过期。';
+  } else if (isInsufficientBalance) {
+    title = status ? `服务商账户余额不足 (${status})` : '服务商账户余额不足';
+    hint =
+      '当前所选 API 服务商账户余额或额度已耗尽（非软件故障）。请前往服务商后台充值后点击「重试」，或在左下角切换其他可用模型继续。';
+  } else if (isContextOverflow) {
+    title = status ? `对话上下文超出模型上限 (${status})` : '对话上下文超出模型上限';
+    hint =
+      '当前历史消息或附件体积超过该模型的窗口限制。可点击顶部「压缩上下文」精简历史，或新开对话继续。';
+  } else if (isContentFilter) {
+    title = status ? `内容被服务商安全策略拦截 (${status})` : '内容被服务商安全策略拦截';
+    hint = '模型服务商拒绝处理本次请求内容，请调整表述或移除敏感片段后重试。';
+  } else if (status === 401 || /invalid[_\s-]*api[_\s-]*key|authentication[_\s-]*error|unauthorized/i.test(combined)) {
+    title = 'API Key 认证失败 (401)';
+    hint = '请前往「设置 → 模型与 API」检查该端点的 API Key 是否填写正确、未过期或未多出空格。';
+  } else if (status === 403 || /permission[_\s-]*error|forbidden/i.test(combined)) {
+    title = '无权访问该模型或接口 (403)';
+    hint = '请确认你的账号已开通该模型权限、当前地区未被服务商限制，或检查网络代理设置。';
+  } else if (status === 404 || /model[_\s-]*not[_\s-]*found/i.test(combined)) {
+    title = '接口地址或模型不存在 (404)';
+    hint = '请检查「设置 → 模型与 API」中的 Base URL（如是否缺少 /v1）及模型 ID 是否拼写正确。';
+  } else if (status === 429 || /rate[_\s-]*limit|too many requests/i.test(combined)) {
+    title = '触发服务商限流 (429)';
+    hint = '当前请求频率或并发超出服务商限制，请稍等几秒后重试，或在「设置 → 运行环境」适当调低单端点并发上限。';
+  } else if (status === 400) {
+    title = '请求参数或模型能力不兼容 (400)';
+    hint = '当前模型可能不支持该参数（例如视觉图片、工具调用或思考强度档位），可调整参数或更换模型后重试。';
+  } else if (status === 529 || /overloaded/i.test(combined)) {
+    title = status ? `服务商服务器过载 (${status})` : '服务商服务器过载';
+    hint = '当前模型服务商负载过高，请稍后点击「重试」，或临时切换其他备用模型。';
+  } else if (status && status >= 500) {
+    title = `服务商服务器暂时不可用 (${status})`;
+    hint = '模型服务商侧出现临时故障或网关超时，请稍后点击「重试」，或切换其他备用模型。';
+  } else if (isNetworkError) {
+    title = '无法连接到模型服务商';
+    hint = '请检查网络连接与系统代理/VPN 设置；若连接本地模型（如 Ollama），请确认本地服务已启动且端口一致。';
   }
 
   return {
@@ -843,15 +891,21 @@ export const ChatPane: React.FC<{
                             </span>
                           )}
                         </div>
-                        <div className="mt-1 leading-5" style={{ color: 'var(--hh-fg)' }}>
-                          {parsedErr.message}
-                        </div>
-                        {parsedErr.hint && (
-                          <div
-                            className="mt-1.5 text-[11.5px] leading-5"
-                            style={{ color: 'var(--hh-fg-muted)' }}
-                          >
-                            {parsedErr.hint}
+                        {parsedErr.hint ? (
+                          <>
+                            <div className="mt-1 leading-5" style={{ color: 'var(--hh-fg)' }}>
+                              {parsedErr.hint}
+                            </div>
+                            <div
+                              className="mt-1 text-[11.5px] leading-5"
+                              style={{ color: 'var(--hh-fg-muted)' }}
+                            >
+                              {parsedErr.message}
+                            </div>
+                          </>
+                        ) : (
+                          <div className="mt-1 leading-5" style={{ color: 'var(--hh-fg)' }}>
+                            {parsedErr.message}
                           </div>
                         )}
                         {parsedErr.raw !== parsedErr.message && (

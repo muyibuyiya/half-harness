@@ -2,6 +2,19 @@
 
 [README](./README.md) · [路线图 / Roadmap](./ROADMAP.md) · [Downloads / 下载](https://github.com/muyibuyiya/half-harness/releases)
 
+## [1.3.2](https://github.com/muyibuyiya/half-harness/releases/tag/v1.3.2)
+
+- **Codex 风格交错过程时间线**：任务执行中阶段旁白原地保留不再闪现消失，相邻工具自动归并为单行胶囊（如 `已运行 4 条命令`）；任务结束后整段过程自动折叠为一行 `已工作 Xm Xs · N 步 >`，正文仅展示干净的最终结论；同步增强提示词的过程控频与批量探测引导。
+- **上下文进度环接入真实服务端 `inputTokens`**：直接反映长任务中工具结果与思考链的真实上下文占用，悬浮卡片新增「工具结果与思考增量 (实测)」分段。
+- **API 报错卡片一眼可读**：针对余额不足（402）、上下文超限、触发限流（429）、API Key 认证失败（401）、权限/模型不存在（403/404）、网络代理故障与服务端过载（5xx/529）提供直白中文原因标题与下一步操作指引。
+- **长任务与 Windows 底层硬伤修复**：
+  - 修复中途自动压缩（Stage 1 剪枝 / Stage 2 摘要）与独立推理子进程 `runtime.ts` 的消息同步（新增 `replaceMessages` 全量替换协议）；
+  - `edit_file` 兼容 Windows CRLF（`\r\n`）多行匹配并保留原换行符，同时改用安全函数替换彻底杜绝 `$&` / `$1` / `$$` 破坏代码；
+  - Windows `run_command` 补设 `$OutputEncoding = UTF8` 并改用 `StringDecoder('utf8')` 消除跨分片中文乱码；
+  - 三大协议（OpenAI Chat / Responses / Anthropic）在深度思考档位下自动抬升 `max_tokens`（最高 32,768），补齐 `stream_options: { include_usage: true }`、DeepSeek 降级保留开关思考模式、损坏工具 JSON 自愈拦截与单步长度截断提示；
+  - R2 镜像更新器在 1 字节探测阶段自动识别旧缓存字节数偏差（或 SHA-256 不匹配）并立即回退 GitHub；单会话落盘改用紧凑 JSON 降低大对话体积。
+- **Codex-style interleaved process timeline & deep reliability fixes**: live milestone narrations now stay in place interleaved with compact tool-batch pills while running and auto-collapse into a single summary header upon completion; real server-reported `inputTokens` power the context ring; API error cards surface clear root causes & actions; fixed mid-run compaction sync with the child inference runtime, Windows CRLF & `$&` safe replacement in `edit_file`, UTF-8 `StringDecoder` in `run_command`, elevated reasoning `max_tokens` + `stream_options` + length-truncation notices across providers, stale R2 cache auto-fallback in `AppUpdater`, and compact per-conversation JSON persistence.
+
 ## [1.2.7](https://github.com/muyibuyiya/half-harness/releases/tag/v1.2.7)
 
 - 全新统一品牌视觉与多尺寸图标：以 `assets/brand.json` 为单一真相源重构应用图标（`icon.ico` / `icon.png` / 托盘小图标 / 标题栏锁标）与 Windows WPF 安装器矢量徽标，并新增毛玻璃/液态玻璃主题下的自适应品牌强调色（`brandAccent`）。

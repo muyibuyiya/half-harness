@@ -288,11 +288,6 @@ export function useAgentEvents(handlers: AgentEventHandlers): void {
                     messages: p.messages.map((m) => {
                       if (m.id !== ev.messageId) return m;
                       const steps = [...(m.traceSteps ?? [])];
-                      const prevHadTools =
-                        ev.stepIndex > 0 &&
-                        steps.some(
-                          (s) => s.stepIndex < ev.stepIndex && s.toolCallIds.length > 0
-                        );
                       const exists = steps.findIndex((s) => s.stepIndex === ev.stepIndex);
                       const draftStep = {
                         stepIndex: ev.stepIndex,
@@ -301,12 +296,8 @@ export function useAgentEvents(handlers: AgentEventHandlers): void {
                       };
                       if (exists >= 0) steps[exists] = { ...steps[exists], ...draftStep };
                       else steps.push(draftStep);
-                      // Option A: once a tool-calling step finishes and the next step begins,
-                      // previous step narration stays archived inside traceSteps (WorkedForBlock),
-                      // keeping m.content clean for the current/final step.
                       return {
                         ...m,
-                        content: prevHadTools ? '' : m.content,
                         traceSteps: steps
                       };
                     })
@@ -357,11 +348,36 @@ export function useAgentEvents(handlers: AgentEventHandlers): void {
               p.id === ev.paneId
                 ? {
                     ...p,
-                    messages: p.messages.map((m) =>
-                      m.id === ev.messageId
-                        ? { ...m, toolCalls: [...(m.toolCalls ?? []), ev.toolCall] }
-                        : m
-                    )
+                    messages: p.messages.map((m) => {
+                      if (m.id !== ev.messageId) return m;
+                      const steps = [...(m.traceSteps ?? [])];
+                      let nextContent = m.content;
+                      if (steps.length > 0) {
+                        const lastIdx = steps.length - 1;
+                        const last = steps[lastIdx];
+                        const nextIds = last.toolCallIds.includes(ev.toolCall.id)
+                          ? last.toolCallIds
+                          : [...last.toolCallIds, ev.toolCall.id];
+                        const movedNarration =
+                          nextContent.trim()
+                            ? [last.content?.trim(), nextContent.trim()].filter(Boolean).join('\n\n')
+                            : last.content;
+                        steps[lastIdx] = {
+                          ...last,
+                          toolCallIds: nextIds,
+                          content: movedNarration
+                        };
+                        if (nextContent.trim()) {
+                          nextContent = '';
+                        }
+                      }
+                      return {
+                        ...m,
+                        content: nextContent,
+                        traceSteps: steps,
+                        toolCalls: [...(m.toolCalls ?? []), ev.toolCall]
+                      };
+                    })
                   }
                 : p
             )

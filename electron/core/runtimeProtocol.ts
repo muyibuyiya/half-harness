@@ -10,7 +10,7 @@ type Input = Pick<
 >;
 export type Request = { runtimeId: string; runId: string; step: number } & (
   | { kind: 'start'; input: Input; maxSteps?: number }
-  | { kind: 'results'; messages: LlmMessage[]; systemPrompt?: string }
+  | { kind: 'results'; messages: LlmMessage[]; systemPrompt?: string; replaceMessages?: boolean }
   | { kind: 'cancel' }
 );
 export type Payload =

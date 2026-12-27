@@ -286,3 +286,89 @@ it('runs real child inference, exchanges tool results, handles cancellation and 
   expect(requests).toHaveLength(7);
   next.close();
 }, 20000);
+
+it('syncs mid-run compacted messages and elevated reasoning max_tokens through the real child runtime', async ({ onTestFinished }) => {
+  const dir = folder();
+  const entry = path.join(dir, 'runtime.cjs');
+  await build({
+    entryPoints: ['electron/runtime.ts'],
+    outfile: entry,
+    bundle: true,
+    platform: 'node',
+    format: 'cjs',
+    target: 'node22',
+    external: ['electron']
+  });
+  const host = new RuntimeHost();
+  host.configure(entry);
+  const parsedBodies: Array<Record<string, unknown>> = [];
+  const server = createServer(async (req, res) => {
+    let body = '';
+    for await (const chunk of req) body += chunk;
+    const json = JSON.parse(body) as Record<string, unknown>;
+    parsedBodies.push(json);
+    const msgs = Array.isArray(json.messages) ? json.messages : [];
+    const hasCompacted = JSON.stringify(msgs).includes('[Auto-Compacted Earlier Context');
+    const delta = hasCompacted
+      ? { content: 'compacted-ok' }
+      : {
+          tool_calls: [
+            { index: 0, id: 'c1', type: 'function', function: { name: 'read_file', arguments: '{}' } }
+          ]
+        };
+    res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+    res.end('data: ' + JSON.stringify({ choices: [{ delta }] }) + '\n\ndata: [DONE]\n\n');
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  onTestFinished(() => {
+    host.stop();
+    server.closeAllConnections();
+    server.close();
+  });
+  const address = server.address();
+  if (!address || typeof address === 'string') throw Error('No port');
+  const lost = vi.fn();
+  const run = new InferenceRun(randomUUID(), lost, host);
+  const baseOpts: TurnOptions = {
+    endpoint: {
+      id: 'e',
+      protocol: 'openai-chat',
+      apiKey: 'test',
+      name: 'demo',
+      baseUrl: 'http://127.0.0.1:' + address.port,
+      enabled: true,
+      models: [],
+      maxTokens: 8192
+    },
+    model: 'deepseek-flash',
+    tools: [],
+    systemPrompt: 'test',
+    messages: [{ role: 'user', content: 'start long task' }],
+    reasoningEffort: 'high',
+    signal: new AbortController().signal,
+    onTextDelta: vi.fn()
+  };
+
+  // Step 0: verify max_tokens elevated >= 16384 for high effort + stream_options included
+  const step0 = await run.turn({ ...baseOpts, maxSteps: 500 });
+  expect(step0.toolCalls[0].id).toBe('c1');
+  expect(parsedBodies[0].max_tokens).toBeGreaterThanOrEqual(16384);
+  expect(parsedBodies[0].stream_options).toEqual({ include_usage: true });
+
+  // Simulate mid-run Stage 2 compaction shrinking workingMessages dramatically
+  const compactedMessages = [
+    { role: 'user' as const, content: '[Auto-Compacted Earlier Context (20 messages)]\nSummary' },
+    { role: 'assistant' as const, content: '', toolCalls: step0.toolCalls },
+    { role: 'tool' as const, toolCallId: 'c1', toolName: 'read_file', content: 'ok' }
+  ];
+  const step1 = await run.turn({
+    ...baseOpts,
+    messages: compactedMessages,
+    replaceMessages: true,
+    maxSteps: 500
+  });
+  expect(step1.text).toBe('compacted-ok');
+  expect(JSON.stringify(parsedBodies[1].messages)).toContain('[Auto-Compacted Earlier Context');
+  expect(JSON.stringify(parsedBodies[1].messages)).not.toContain('start long task');
+  run.close();
+}, 20000);

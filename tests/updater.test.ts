@@ -406,4 +406,63 @@ describe('installer identity and freshness', () => {
     // Reused the 200 OK response stream directly without a duplicate request!
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
+
+  it('skips stale R2 mirror cache immediately when probed byte size differs from GitHub Release and falls back to GitHub', async () => {
+    const name = 'hh-stale-r2-' + crypto.randomUUID() + '-Setup.exe';
+    const ghUrl = 'https://github.com/muyibuyiya/half-harness/releases/download/v2.0.1/' + name;
+    const file = path.join(os.tmpdir(), 'HalfHarnessUpdates', name);
+    cleanup.push(file);
+
+    const payload = crypto.randomBytes(1100 * 1024);
+    const sha = crypto.createHash('sha256').update(payload).digest('hex');
+    const staleSize = payload.byteLength - 1554; // simulates stale R2 edge cache
+
+    const visited: string[] = [];
+    const fetchMock = vi.fn(async (input: string | URL, init?: RequestInit) => {
+      const target = String(input);
+      visited.push(target);
+      if (target.includes('/releases/latest')) {
+        return Response.json({
+          tag_name: 'v2.0.1',
+          body: `SHA-256: \`${sha}\``,
+          assets: [{ name, size: payload.byteLength, browser_download_url: ghUrl }]
+        });
+      }
+      if (target.startsWith('https://dl.halfharness.cn/')) {
+        // Stale R2 mirror returns 206 with mismatched total size
+        return new Response(new Uint8Array([0]), {
+          status: 206,
+          headers: { 'content-range': `bytes 0-0/${staleSize}` }
+        });
+      }
+      // GitHub fallback serves valid Range slices
+      const rangeHeader = String((init?.headers as Record<string, string> | undefined)?.Range ?? '');
+      const m = /^bytes=(\d+)-(\d+)$/.exec(rangeHeader);
+      if (m) {
+        const start = Number(m[1]);
+        const end = Math.min(payload.byteLength - 1, Number(m[2]));
+        return new Response(payload.subarray(start, end + 1), {
+          status: 206,
+          headers: { 'content-range': `bytes ${start}-${end}/${payload.byteLength}` }
+        });
+      }
+      return new Response(payload, { status: 200 });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const updater = new AppUpdater('1.3.1', () => undefined, 'win32', 'x64');
+    await updater.checkForUpdates();
+    const dlRes = await updater.downloadUpdate({
+      downloadUrl: ghUrl,
+      assetName: name,
+      expectedSha256: sha
+    });
+
+    expect(dlRes.ok).toBe(true);
+    expect(dlRes.sha256).toBe(sha);
+    expect(readFileSync(file).equals(payload)).toBe(true);
+    // R2 was only probed once (1 byte) and skipped immediately without downloading chunks
+    expect(visited.filter((u) => u.startsWith('https://dl.halfharness.cn/'))).toHaveLength(1);
+    expect(visited.some((u) => u.startsWith('https://github.com/'))).toBe(true);
+  });
 });

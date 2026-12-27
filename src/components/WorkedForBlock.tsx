@@ -62,10 +62,19 @@ export const WorkedForBlock: React.FC<{
 }> = ({ toolCalls, traceSteps, isRunning, durationMs, focus, defaultExpanded = false, onInspectTool, onInspectTurn }) => {
   const [override, setExpanded] = useState<boolean>();
   const [showAllEntries, setShowAllEntries] = useState(false);
+  const [expandedNarrations, setExpandedNarrations] = useState<Set<string>>(new Set());
   const [now, tick] = useState(Date.now);
-  // Default collapsed even while running (header already shows live action, count & elapsed time);
-  // users who prefer always-expanded live steps can enable stepDetailLevel === 'detailed'.
-  const expanded = override ?? defaultExpanded;
+  const prevRunningRef = React.useRef(isRunning);
+  // Auto-collapse when a run transitions from running -> completed (Codex behavior)
+  useEffect(() => {
+    if (prevRunningRef.current && !isRunning) {
+      setExpanded(false);
+    }
+    prevRunningRef.current = isRunning;
+  }, [isRunning]);
+  // While running, show the compact live interleaved timeline; once done, collapse by default
+  // unless the user explicitly enabled detailed mode or clicked to expand.
+  const expanded = override ?? (isRunning ? true : defaultExpanded);
   const [openToolId, setOpenToolId] = useState<string | null>(null);
   const [expandedBatches, setExpandedBatches] = useState<Set<string>>(new Set());
 
@@ -75,14 +84,83 @@ export const WorkedForBlock: React.FC<{
     return () => clearInterval(timer);
   }, [isRunning, toolCalls.length > 0]);
 
-  const grouped = useMemo(() => groupConsecutiveTools(toolCalls), [toolCalls]);
-  const stepNarrations = useMemo(
-    () =>
-      (traceSteps ?? []).filter(
-        (s) => s.toolCallIds.length > 0 && Boolean(s.content && s.content.trim())
-      ),
-    [traceSteps]
-  );
+  type TimelineSegment =
+    | { kind: 'narration'; key: string; stepIndex: number; text: string }
+    | { kind: 'tools'; key: string; items: ToolCallRecord[] };
+
+  const timelineSegments = useMemo<TimelineSegment[]>(() => {
+    const toolById = new Map(toolCalls.map((t) => [t.id, t]));
+    const consumed = new Set<string>();
+    const segments: TimelineSegment[] = [];
+    let pendingTools: ToolCallRecord[] = [];
+    let batchIdx = 0;
+
+    const flushTools = () => {
+      if (pendingTools.length === 0) return;
+      segments.push({ kind: 'tools', key: `batch-${batchIdx++}-${pendingTools[0].id}`, items: pendingTools });
+      pendingTools = [];
+    };
+
+    const sortedSteps = [...(traceSteps ?? [])].sort((a, b) => a.stepIndex - b.stepIndex);
+    for (const step of sortedSteps) {
+      const stepTools: ToolCallRecord[] = [];
+      for (const id of step.toolCallIds) {
+        const tc = toolById.get(id);
+        if (tc && !consumed.has(id)) {
+          consumed.add(id);
+          stepTools.push(tc);
+        }
+      }
+      const text = step.content?.trim();
+      if (text && (stepTools.length > 0 || step.toolCallIds.length > 0)) {
+        flushTools();
+        segments.push({ kind: 'narration', key: `narr-${step.stepIndex}`, stepIndex: step.stepIndex, text });
+      }
+      if (stepTools.length > 0) {
+        pendingTools.push(...stepTools);
+      }
+    }
+
+    // Include any live tool calls not yet linked in traceSteps
+    for (const tc of toolCalls) {
+      if (!consumed.has(tc.id)) {
+        pendingTools.push(tc);
+      }
+    }
+    flushTools();
+    return segments;
+  }, [toolCalls, traceSteps]);
+
+  const summarizeToolBatch = (items: ToolCallRecord[]): { label: string; icon: React.ComponentType<{ className?: string; style?: React.CSSProperties }> } => {
+    const groups = groupConsecutiveTools(items);
+    if (groups.length === 1) {
+      const g = groups[0];
+      if (g.kind === 'single') {
+        const tc = g.tc;
+        const icon =
+          tc.name === 'web_search' ? Search : tc.name === 'web_fetch' ? Globe : tc.risk === 'exec' ? Terminal : tc.risk === 'mcp' ? Plug : FileEdit;
+        return { label: groupLabel(tc.name, [tc]), icon };
+      }
+      const first = g.items[0];
+      const icon =
+        first.name === 'web_search' ? Search : first.name === 'web_fetch' ? Globe : first.risk === 'exec' ? Terminal : first.risk === 'mcp' ? Plug : FileEdit;
+      return { label: groupLabel(g.name, g.items), icon };
+    }
+    const cmds = items.filter((t) => t.name === 'run_command').length;
+    const edits = items.filter((t) => t.name === 'edit_file' || t.name === 'write_file').length;
+    const reads = items.filter((t) => t.name === 'read_file' || t.name === 'grep_files' || t.name === 'list_dir').length;
+    const parts: string[] = [];
+    if (cmds > 0) parts.push(`${cmds} 条命令`);
+    if (edits > 0) parts.push(`${edits} 次修改`);
+    if (reads > 0) parts.push(`${reads} 次查阅`);
+    const other = items.length - cmds - edits - reads;
+    if (other > 0) parts.push(`${other} 项操作`);
+    if (cmds === items.length) return { label: `已运行 ${cmds} 条命令`, icon: Terminal };
+    return {
+      label: parts.length > 0 ? `已执行 ${parts.join(' · ')}` : `已执行 ${items.length} 项操作`,
+      icon: cmds >= edits ? Terminal : Layers
+    };
+  };
 
   if (toolCalls.length === 0) return null;
 
@@ -234,10 +312,13 @@ export const WorkedForBlock: React.FC<{
     );
   };
 
-  const RECENT_VISIBLE_LIMIT = 8;
+  const RECENT_VISIBLE_LIMIT = 6;
   const hiddenEarlierCount =
-    !showAllEntries && grouped.length > 12 ? grouped.length - RECENT_VISIBLE_LIMIT : 0;
-  const visibleGrouped = hiddenEarlierCount > 0 ? grouped.slice(-RECENT_VISIBLE_LIMIT) : grouped;
+    !showAllEntries && timelineSegments.length > 8
+      ? timelineSegments.length - RECENT_VISIBLE_LIMIT
+      : 0;
+  const visibleSegments =
+    hiddenEarlierCount > 0 ? timelineSegments.slice(-RECENT_VISIBLE_LIMIT) : timelineSegments;
 
   return (
     <div className="mb-2.5">
@@ -296,36 +377,9 @@ export const WorkedForBlock: React.FC<{
 
       {expanded && (
         <div
-          className="mt-1 space-y-1.5 pl-3"
+          className="mt-1.5 space-y-2 pl-3"
           style={{ borderLeft: '1.5px solid var(--hh-border)' }}
         >
-          {stepNarrations.length > 0 && (
-            <div
-              className="mb-1.5 space-y-1.5 rounded-xl px-3 py-2 text-[12px] leading-[1.65]"
-              style={{
-                backgroundColor: 'var(--hh-well)',
-                border: '1px solid var(--hh-border)',
-                color: 'var(--hh-fg-secondary)'
-              }}
-            >
-              {stepNarrations.map((s) => (
-                <div key={s.stepIndex} className="flex items-start gap-2">
-                  <span
-                    className="hh-code-font mt-0.5 shrink-0 rounded px-1.5 py-0.5 text-[10px]"
-                    style={{
-                      backgroundColor: 'var(--hh-muted)',
-                      color: 'var(--hh-fg-subtle)'
-                    }}
-                  >
-                    步骤 {s.stepIndex + 1}
-                  </span>
-                  <div className="min-w-0 flex-1 whitespace-pre-wrap break-words">
-                    {s.content?.trim()}
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
           {hiddenEarlierCount > 0 && (
             <button
               type="button"
@@ -337,61 +391,102 @@ export const WorkedForBlock: React.FC<{
                 color: 'var(--hh-accent)'
               }}
             >
-              展开更早的 {hiddenEarlierCount} 项步骤（共 {toolCalls.length} 步）
+              展开更早的 {hiddenEarlierCount} 项过程（共 {toolCalls.length} 步）
             </button>
           )}
-          {visibleGrouped.map((entry) => {
-            if (entry.kind === 'single') {
-              return renderToolRow(entry.tc);
+          {visibleSegments.map((seg) => {
+            if (seg.kind === 'narration') {
+              const isLong = seg.text.length > 150 || seg.text.split('\n').length > 3;
+              const isNarrOpen = expandedNarrations.has(seg.key);
+              return (
+                <div
+                  key={seg.key}
+                  onClick={
+                    isLong
+                      ? () =>
+                          setExpandedNarrations((prev) => {
+                            const next = new Set(prev);
+                            if (next.has(seg.key)) next.delete(seg.key);
+                            else next.add(seg.key);
+                            return next;
+                          })
+                      : undefined
+                  }
+                  className={`whitespace-pre-wrap break-words text-[13px] leading-[1.68] ${
+                    isLong ? 'cursor-pointer' : ''
+                  } ${isLong && !isNarrOpen ? 'line-clamp-3' : ''}`}
+                  style={{ color: 'var(--hh-fg)' }}
+                  title={isLong && !isNarrOpen ? '点击展开完整说明' : undefined}
+                >
+                  {seg.text}
+                </div>
+              );
             }
-            const isBatchOpen = expandedBatches.has(entry.key);
-            const batchMs = elapsed(entry.items, now);
-            const firstBrief = extractToolBrief(entry.items[0]);
+
+            const isBatchOpen = expandedBatches.has(seg.key);
+            const batchHasRunning = seg.items.some(
+              (t) => t.status === 'running' || t.status === 'pending_approval'
+            );
+            const batchErrors = seg.items.filter(
+              (t) => t.status === 'error' || t.status === 'rejected'
+            ).length;
+            const { label: batchLabel, icon: BatchIcon } = summarizeToolBatch(seg.items);
+            const runningBrief = batchHasRunning
+              ? extractToolBrief(
+                  seg.items.find((t) => t.status === 'running' || t.status === 'pending_approval')!
+                )
+              : '';
 
             return (
-              <div key={entry.key} className="space-y-1">
+              <div key={seg.key} className="space-y-1">
                 <button
                   type="button"
                   aria-expanded={isBatchOpen}
                   onClick={() =>
                     setExpandedBatches((prev) => {
                       const next = new Set(prev);
-                      if (next.has(entry.key)) next.delete(entry.key);
-                      else next.add(entry.key);
+                      if (next.has(seg.key)) next.delete(seg.key);
+                      else next.add(seg.key);
                       return next;
                     })
                   }
-                  className="flex w-full items-center gap-2 rounded-xl px-2.5 py-1.5 text-left text-[12px] transition"
-                  style={{
-                    backgroundColor: 'var(--hh-well)',
-                    border: '1px solid var(--hh-border)'
-                  }}
+                  className="inline-flex max-w-full items-center gap-1.5 rounded-lg px-2 py-1 text-left text-[12px] transition"
+                  style={{ color: 'var(--hh-fg-muted)' }}
+                  onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = 'var(--hh-muted)')}
+                  onMouseLeave={(e) => (e.currentTarget.style.backgroundColor = 'transparent')}
                 >
-                  <Layers className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--hh-accent)' }} />
-                  <span className="shrink-0 font-medium" style={{ color: 'var(--hh-fg)' }}>
-                    {groupLabel(entry.name, entry.items)}
-                  </span>
-                  {firstBrief && (
-                    <span className="hh-code-font min-w-0 flex-1 truncate text-[11px]" style={{ color: 'var(--hh-fg-muted)' }}>
-                      {firstBrief} 等
+                  {batchHasRunning ? (
+                    <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" style={{ color: 'var(--hh-accent)' }} />
+                  ) : (
+                    <BatchIcon className="h-3.5 w-3.5 shrink-0 opacity-75" />
+                  )}
+                  <span className="shrink-0">{batchLabel}</span>
+                  {runningBrief && (
+                    <span className="hh-code-font min-w-0 truncate text-[11px] opacity-75">
+                      {runningBrief}
                     </span>
                   )}
-                  <span className="tabular-nums shrink-0 text-[11px]" style={{ color: 'var(--hh-fg-subtle)' }}>
-                    {formatDuration(batchMs)}
-                  </span>
+                  {batchErrors > 0 && (
+                    <span
+                      className="inline-flex shrink-0 items-center gap-0.5 rounded-full px-1.5 py-0.5 text-[10px]"
+                      style={{ backgroundColor: 'var(--hh-amber-bg)', color: 'var(--hh-amber)' }}
+                    >
+                      {batchErrors} 项异常
+                    </span>
+                  )}
                   <ChevronRight
-                    className={`h-3.5 w-3.5 shrink-0 opacity-60 transition-transform ${isBatchOpen ? 'rotate-90' : ''}`}
+                    className={`h-3 w-3 shrink-0 opacity-55 transition-transform ${isBatchOpen ? 'rotate-90' : ''}`}
                   />
                 </button>
                 {isBatchOpen && (
                   <div className="space-y-0.5 pl-3" style={{ borderLeft: '1px dashed var(--hh-border-strong)' }}>
-                    {entry.items.map(renderToolRow)}
+                    {seg.items.map(renderToolRow)}
                   </div>
                 )}
               </div>
             );
           })}
-          {visibleGrouped.length >= 8 && (
+          {visibleSegments.length >= 6 && (
             <button
               type="button"
               onClick={() => setExpanded(false)}

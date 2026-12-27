@@ -101,13 +101,30 @@ export async function runOpenAiChatTurn(opts: {
     }
   }
 
-  const makeBody = (includeReasoning: boolean, includeDeepSeekThinking: boolean): Record<string, unknown> => {
+  const baseMax = endpoint.maxTokens || 8192;
+  const resolvedMaxTokens =
+    reasoningEffort === 'xhigh' || reasoningEffort === 'max'
+      ? Math.max(baseMax, 32768)
+      : reasoningEffort === 'high'
+        ? Math.max(baseMax, 16384)
+        : reasoningEffort === 'medium' || reasoningEffort === 'low'
+          ? Math.max(baseMax, 12288)
+          : baseMax;
+
+  const makeBody = (
+    includeReasoning: boolean,
+    includeDeepSeekThinking: boolean,
+    includeStreamUsage: boolean
+  ): Record<string, unknown> => {
     const body: Record<string, unknown> = {
       model,
       messages: apiMessages,
       stream: true,
-      max_tokens: endpoint.maxTokens || 8192
+      max_tokens: resolvedMaxTokens
     };
+    if (includeStreamUsage) {
+      body.stream_options = { include_usage: true };
+    }
     if (includeReasoning && reasoningEffort !== 'off') {
       body.reasoning_effort = reasoningEffort;
     }
@@ -134,35 +151,60 @@ export async function runOpenAiChatTurn(opts: {
     Authorization: `Bearer ${endpoint.apiKey.trim()}`
   };
 
-  const attempts: Array<[boolean, boolean]> =
+  const attempts: Array<[boolean, boolean, boolean]> =
     reasoningEffort === 'off' && !isDeepSeek
-      ? [[false, false]]
-      : [
-          [true, isDeepSeek],
-          [true, false],
-          [false, false]
-        ];
+      ? [
+          [false, false, true],
+          [false, false, false]
+        ]
+      : isDeepSeek
+        ? [
+            [true, true, true],
+            [false, true, true],
+            [true, false, true],
+            [false, false, true],
+            [false, true, false],
+            [false, false, false]
+          ]
+        : [
+            [true, false, true],
+            [false, false, true],
+            [true, false, false],
+            [false, false, false]
+          ];
 
   let res: Response | null = null;
   let lastErr = '';
   for (let i = 0; i < attempts.length; i++) {
-    const [incReason, incDs] = attempts[i];
+    const [incReason, incDs, incUsage] = attempts[i];
     res = await fetchWithRetry(
       url,
       {
         method: 'POST',
         headers,
-        body: JSON.stringify(makeBody(incReason, incDs)),
+        body: JSON.stringify(makeBody(incReason, incDs, incUsage)),
         signal
       },
       { signal, onRetry }
     );
-    if (res.ok) break;
+    if (res.ok) {
+      if (i > 0 && !incReason && reasoningEffort !== 'off') {
+        onRetry?.({
+          attempt: 1,
+          maxRetries: 1,
+          delayMs: 0,
+          reason: incDs
+            ? '服务端不支持思考强度档位，已降级为 DeepSeek 开关思考模式'
+            : '服务端不支持思考参数，已降级为普通推理模式'
+        });
+      }
+      break;
+    }
     lastErr = await res.text().catch(() => '');
     const canFallback =
       res.status === 400 &&
       i < attempts.length - 1 &&
-      /reasoning_effort|thinking|unsupported|unknown|invalid/i.test(lastErr);
+      /reasoning_effort|thinking|stream_options|include_usage|unsupported|unknown|invalid/i.test(lastErr);
     if (!canFallback) {
       throw new Error(`OpenAI Chat API HTTP ${res.status}: ${lastErr.slice(0, 420)}`);
     }
@@ -184,6 +226,7 @@ export async function runOpenAiChatTurn(opts: {
   let inputTokens = 0;
   let outputTokens = 0;
   let cachedInputTokens = 0;
+  let finishReason: string | null = null;
   const toolAcc = new Map<number, OpenAiToolCallAcc>();
 
   while (true) {
@@ -208,6 +251,7 @@ export async function runOpenAiChatTurn(opts: {
           prompt_tokens_details?: { cached_tokens?: number };
         };
         choices?: Array<{
+          finish_reason?: string | null;
           delta?: {
             content?: string | null;
             reasoning_content?: string | null;
@@ -237,7 +281,9 @@ export async function runOpenAiChatTurn(opts: {
         if (typeof cached === 'number' && cached > 0) cachedInputTokens = cached;
       }
 
-      const delta = parsed.choices?.[0]?.delta;
+      const choice0 = parsed.choices?.[0];
+      if (choice0?.finish_reason) finishReason = choice0.finish_reason;
+      const delta = choice0?.delta;
       if (!delta) continue;
 
       const rChunk =
@@ -284,6 +330,12 @@ export async function runOpenAiChatTurn(opts: {
       }
       return { id: acc.id, name: acc.name, args };
     });
+
+  if (finishReason === 'length' && toolCalls.length === 0) {
+    const notice = `\n\n> ⚠️ 本步输出已达到单次长度上限（max_tokens=${resolvedMaxTokens}）而被截断；你可以回复「继续」接续生成，或在「设置 → 模型与 API」调大该端点的最大输出 Token。`;
+    fullText += notice;
+    onTextDelta(notice);
+  }
 
   if (inputTokens === 0) {
     const promptChars = systemPrompt.length + messages.reduce((s, m) => s + m.content.length, 0);

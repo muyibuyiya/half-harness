@@ -574,6 +574,10 @@ export class AppUpdater {
               } catch {
                 // ignore cancel error on 1-byte probe
               }
+              if (hasFallback && expectedTotal > 0 && rangeTotal > 0 && rangeTotal !== expectedTotal) {
+                // Mirror edge cache is serving a stale payload with a different byte size -> skip immediately!
+                continue;
+              }
               if (rangeTotal >= MIN_PARALLEL_BYTES) {
                 totalBytes = rangeTotal;
                 const resolvedUrl =
@@ -592,6 +596,16 @@ export class AppUpdater {
                     emitDownloadTick(downloadedBytes, totalBytes);
                   }
                 });
+                if (hasFallback && opts.expectedSha256) {
+                  const candidateHash = await computeFileSha256(partial);
+                  if (candidateHash !== opts.expectedSha256.toLowerCase()) {
+                    // Mirror SHA-256 mismatch (e.g. same-size stale cache) -> discard and fall back to GitHub
+                    try { unlinkSync(partial); } catch { /* ignore */ }
+                    downloadedBytes = 0;
+                    continue;
+                  }
+                  actualSha256 = candidateHash;
+                }
                 parallelUsed = true;
                 activeDownloadUrl = candidate;
                 break;
