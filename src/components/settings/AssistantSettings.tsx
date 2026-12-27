@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react';
 import type { HarnessConfig } from '../../types';
 import type { AssistantModels, ModelRef } from '../../../shared/assistantModels';
 import { useI18n } from '../../i18n';
@@ -22,24 +23,28 @@ const key = (ref: ModelRef) => JSON.stringify([ref.endpointId,ref.model]);
 const tabHeaders = {
   'zh-CN': {
     title: '智能辅助',
+    descStable: '集中管理输入预测与视觉识图等智能辅助能力。',
     desc: '集中管理输入预测、视觉识图模型以及 HalfSky（桌面观察与操控）的辅助能力。',
     halfskyTitle: 'HalfSky · 桌面操控',
     halfskyDesc: '在 Windows 左侧栏右下角打开 HalfSky，支持观察、指引与执行三种模式，按 Ctrl + Alt + Shift + X 或移动鼠标可随时接管。'
   },
   'zh-TW': {
     title: '智慧輔助',
+    descStable: '集中管理輸入預測與視覺辨識等智慧輔助能力。',
     desc: '集中管理輸入預測、視覺辨識模型以及 HalfSky（桌面觀察與操控）的輔助能力。',
     halfskyTitle: 'HalfSky · 桌面操控',
     halfskyDesc: '在 Windows 左側欄右下角開啟 HalfSky，支援觀察、指引與執行三種模式，按 Ctrl + Alt + Shift + X 或移動滑鼠可隨時接管。'
   },
   'en-US': {
     title: 'AI Assist',
+    descStable: 'Manage input prediction and vision assistant models.',
     desc: 'Manage input prediction, vision models, and HalfSky desktop observation & control.',
     halfskyTitle: 'HalfSky · Computer Use',
     halfskyDesc: 'Open HalfSky from the bottom-left sidebar on Windows. Supports Observe, Guide, and Execute modes with instant takeover via mouse or Ctrl + Alt + Shift + X.'
   },
   'ja-JP': {
     title: 'AI アシスト',
+    descStable: '入力予測と画像認識モデルの補助機能を一元管理します。',
     desc: '入力予測、画像認識モデル、HalfSky（デスクトップ観察・操作）を一元管理します。',
     halfskyTitle: 'HalfSky · デスクトップ操作',
     halfskyDesc: 'Windows の左サイドバー右下から HalfSky を開けます。観察・ガイド・実行の 3 モードに対応し、マウス移動や Ctrl + Alt + Shift + X で即座に中断できます。'
@@ -50,6 +55,10 @@ export function AssistSettingsTab({config, update}: {
   config: HarnessConfig; update: (patch: Partial<HarnessConfig>) => Promise<void>;
 }) {
   const h = tabHeaders[useI18n().locale];
+  const [halfskyAvailable, setHalfskyAvailable] = useState(false);
+  useEffect(() => {
+    void window.halfHarness.computer?.available().then(setHalfskyAvailable).catch(() => setHalfskyAvailable(false));
+  }, []);
   return (
     <div className="space-y-5">
       <div className="pr-10">
@@ -57,16 +66,18 @@ export function AssistSettingsTab({config, update}: {
           {h.title}
         </h2>
         <p className="mt-1 text-[12.5px]" style={{ color: 'var(--hh-fg-muted)' }}>
-          {h.desc}
+          {halfskyAvailable ? h.desc : h.descStable}
         </p>
       </div>
       <AssistantSettings config={config} update={update} />
-      <section className="space-y-2">
-        <h3 className="text-[14px] font-semibold" style={{ color: 'var(--hh-fg)' }}>{h.halfskyTitle}</h3>
-        <div className="rounded-2xl border border-[var(--hh-border)] bg-[var(--hh-card)] px-4 py-3 text-[12.5px] leading-6 text-[var(--hh-fg-muted)]">
-          {h.halfskyDesc}
-        </div>
-      </section>
+      {halfskyAvailable && (
+        <section className="space-y-2">
+          <h3 className="text-[14px] font-semibold" style={{ color: 'var(--hh-fg)' }}>{h.halfskyTitle}</h3>
+          <div className="rounded-2xl border border-[var(--hh-border)] bg-[var(--hh-card)] px-4 py-3 text-[12.5px] leading-6 text-[var(--hh-fg-muted)]">
+            {h.halfskyDesc}
+          </div>
+        </section>
+      )}
     </div>
   );
 }
