@@ -8,8 +8,8 @@ import path from 'node:path';
 import { extractAssetSha256, selectReleaseAsset } from './platform';
 import type { UpdateCheckResult, UpdateProgressEvent } from './types';
 
-const CONCURRENT_DOWNLOAD_THREADS = 4;
-const MIN_PARALLEL_BYTES = 1 * 1024 * 1024; // 1 MiB threshold for 4-thread Range download
+const CONCURRENT_DOWNLOAD_THREADS = 8;
+const MIN_PARALLEL_BYTES = 1 * 1024 * 1024; // 1 MiB threshold for multi-thread Range download
 const MAX_CHUNK_RETRIES = 2;
 
 /**
@@ -58,9 +58,19 @@ export const GITHUB_RELEASE_API =
 
 export const FALLBACK_RELEASE_API = 'https://halfharness.cn/api/latest';
 export const FALLBACK_BETA_RELEASE_API = 'https://halfharness.cn/api/beta';
+export const R2_MIRROR_ORIGIN = 'https://dl.halfharness.cn';
 
 const ALLOWED_DOWNLOAD_URL_RE =
-  /^https:\/\/(github\.com|objects\.githubusercontent\.com|release-assets\.githubusercontent\.com)\//i;
+  /^https:\/\/(github\.com|objects\.githubusercontent\.com|release-assets\.githubusercontent\.com|dl\.halfharness\.cn)\//i;
+
+const GITHUB_ASSET_RE =
+  /^https:\/\/github\.com\/muyibuyiya\/half-harness\/releases\/download\/([^/]+)\/([^/?#]+)$/i;
+
+export function resolveR2MirrorUrl(downloadUrl: string): string | null {
+  const m = GITHUB_ASSET_RE.exec(downloadUrl);
+  if (!m) return null;
+  return `${R2_MIRROR_ORIGIN}/releases/${m[1]}/${m[2]}`;
+}
 
 /**
  * Compare two SemVer strings (e.g. "1.1.0" vs "v1.0.0" or "1.1.0-rc.1").
@@ -505,16 +515,24 @@ export class AppUpdater {
 
       const startedAt = Date.now();
       let lastEmitAt = 0;
+      const speedSamples: Array<{ t: number; b: number }> = [{ t: startedAt, b: 0 }];
       const emitDownloadTick = (downloadedBytes: number, totalBytes: number) => {
         const now = Date.now();
         if (now - lastEmitAt < 180) return;
         lastEmitAt = now;
+        speedSamples.push({ t: now, b: downloadedBytes });
+        while (speedSamples.length > 2 && now - speedSamples[0].t > 2000) {
+          speedSamples.shift();
+        }
+        const oldest = speedSamples[0];
+        const elapsedSec = Math.max(0.15, (now - oldest.t) / 1000);
+        const speedBytesPerSec = Math.round(Math.max(0, downloadedBytes - oldest.b) / elapsedSec);
         this.emitProgress({
           stage: 'downloading',
           downloadedBytes,
           totalBytes,
           percent: totalBytes ? Math.min(99, Math.round((downloadedBytes * 100) / totalBytes)) : 0,
-          speedBytesPerSec: Math.round(downloadedBytes / Math.max(0.1, (now - startedAt) / 1000)),
+          speedBytesPerSec,
           version: resolvedVersion,
           assetName: opts.assetName
         });
@@ -525,64 +543,89 @@ export class AppUpdater {
       let actualSha256: string | null = null;
       let singleStreamResponse: Response | null = null;
 
-      // Try 4-thread concurrent Range download for payloads >= 1 MiB
+      // Prefer Cloudflare R2 mirror (dl.halfharness.cn) for fast downloads with automatic
+      // fallback to GitHub Releases; SHA-256 is always verified against the GitHub Release digest.
+      const mirrorUrl = resolveR2MirrorUrl(opts.downloadUrl);
+      const candidateUrls = mirrorUrl ? [mirrorUrl, opts.downloadUrl] : [opts.downloadUrl];
+      let activeDownloadUrl = opts.downloadUrl;
+
+      // Try 8-thread concurrent Range download for payloads >= 1 MiB
       const shouldTryParallel = expectedTotal === 0 || expectedTotal >= MIN_PARALLEL_BYTES;
       let parallelUsed = false;
 
       if (shouldTryParallel) {
-        const probeRes = await updaterFetch(opts.downloadUrl, {
-          signal: controller.signal,
-          redirect: 'follow',
-          headers: { ...uaHeaders, Range: 'bytes=0-0' }
-        });
-        controller.signal.throwIfAborted();
-
-        if (probeRes.status === 206) {
-          const rangeTotal = parseContentRangeTotal(probeRes.headers?.get?.('content-range') ?? null);
+        for (let ci = 0; ci < candidateUrls.length; ci++) {
+          const candidate = candidateUrls[ci];
+          const hasFallback = ci < candidateUrls.length - 1;
           try {
-            await probeRes.body?.cancel();
-          } catch {
-            // ignore cancel error on 1-byte probe
-          }
-          if (rangeTotal >= MIN_PARALLEL_BYTES) {
-            totalBytes = rangeTotal;
-            const resolvedUrl =
-              probeRes.url && /^https:\/\//i.test(probeRes.url) ? probeRes.url : opts.downloadUrl;
-            downloadedBytes = await this.downloadConcurrentRanges({
-              url: resolvedUrl,
-              totalBytes,
-              partialPath: partial,
-              headers: uaHeaders,
+            const probeRes = await updaterFetch(candidate, {
               signal: controller.signal,
-              onBytes: (delta) => {
-                downloadedBytes += delta;
-                emitDownloadTick(downloadedBytes, totalBytes);
-              }
+              redirect: 'follow',
+              headers: { ...uaHeaders, Range: 'bytes=0-0' }
             });
-            parallelUsed = true;
+            controller.signal.throwIfAborted();
+
+            if (probeRes.status === 206) {
+              const rangeTotal = parseContentRangeTotal(
+                probeRes.headers?.get?.('content-range') ?? null
+              );
+              try {
+                await probeRes.body?.cancel();
+              } catch {
+                // ignore cancel error on 1-byte probe
+              }
+              if (rangeTotal >= MIN_PARALLEL_BYTES) {
+                totalBytes = rangeTotal;
+                const resolvedUrl =
+                  probeRes.url && /^https:\/\//i.test(probeRes.url) ? probeRes.url : candidate;
+                downloadedBytes = 0;
+                speedSamples.length = 0;
+                speedSamples.push({ t: Date.now(), b: 0 });
+                downloadedBytes = await this.downloadConcurrentRanges({
+                  url: resolvedUrl,
+                  totalBytes,
+                  partialPath: partial,
+                  headers: uaHeaders,
+                  signal: controller.signal,
+                  onBytes: (delta) => {
+                    downloadedBytes += delta;
+                    emitDownloadTick(downloadedBytes, totalBytes);
+                  }
+                });
+                parallelUsed = true;
+                activeDownloadUrl = candidate;
+                break;
+              }
+            } else if (probeRes.ok && probeRes.body) {
+              // Server ignored Range and returned 200 OK with full body: reuse stream directly!
+              singleStreamResponse = probeRes;
+              activeDownloadUrl = candidate;
+              break;
+            } else if (!hasFallback) {
+              const error = `下载安装包失败 (HTTP ${probeRes.status})`;
+              this.emitProgress({
+                stage: 'error',
+                downloadedBytes: 0,
+                totalBytes: 0,
+                percent: 0,
+                version: resolvedVersion,
+                assetName: opts.assetName,
+                error
+              });
+              return { ok: false, error };
+            }
+          } catch (err) {
+            if (controller.signal.aborted || !hasFallback) throw err;
+            // Mirror unavailable or transient failure -> transparently fall back to GitHub
+            downloadedBytes = 0;
           }
-        } else if (probeRes.ok && probeRes.body) {
-          // Server ignored Range and returned 200 OK with full body: reuse stream directly!
-          singleStreamResponse = probeRes;
-        } else {
-          const error = `下载安装包失败 (HTTP ${probeRes.status})`;
-          this.emitProgress({
-            stage: 'error',
-            downloadedBytes: 0,
-            totalBytes: 0,
-            percent: 0,
-            version: resolvedVersion,
-            assetName: opts.assetName,
-            error
-          });
-          return { ok: false, error };
         }
       }
 
       if (!parallelUsed) {
         const res =
           singleStreamResponse ??
-          (await updaterFetch(opts.downloadUrl, {
+          (await updaterFetch(activeDownloadUrl, {
             signal: controller.signal,
             redirect: 'follow',
             headers: uaHeaders
