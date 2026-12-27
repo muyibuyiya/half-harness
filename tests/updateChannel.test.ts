@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { rmSync } from 'node:fs';
 import { it, expect, vi, afterEach } from 'vitest';
-import { AppUpdater, GITHUB_RELEASE_API } from '../electron/core/updater';
+import { AppUpdater, FALLBACK_BETA_RELEASE_API, GITHUB_RELEASE_API } from '../electron/core/updater';
 
 function release(tag: string, beta = true) {
   const name = 'Half-Harness-' + tag.slice(1) + (beta ? '-remote-beta' : '') + '-Setup.exe';
@@ -154,4 +154,27 @@ it('checks the V2 digest and invalidates the ready installer on channel change',
   } finally {
     if (dl.filePath) rmSync(dl.filePath, { force: true });
   }
+});
+
+it('falls back to halfharness.cn/api/beta when GitHub Beta API returns HTTP 403', async () => {
+  const v2 = unifiedRelease('v1.3.0-beta.3');
+  const u = new AppUpdater('1.3.0-beta.1', () => {}, 'win32', 'x64');
+  u.setChannel('beta', true);
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (url: string) => {
+      if (url === FALLBACK_BETA_RELEASE_API) {
+        return Response.json({ available: true, tag: 'v1.3.0-beta.3', size: 10, ...v2 });
+      }
+      return new Response('rate limit exceeded', {
+        status: 403,
+        headers: { 'x-ratelimit-remaining': '0' }
+      });
+    })
+  );
+  const result = await u.checkForUpdates();
+  expect(result.status).toBe('available');
+  expect(result.latestVersion).toBe('1.3.0-beta.3');
+  expect(result.assetName).toBe(v2.assets[0].name);
+  expect(result.expectedSha256).toBe('d'.repeat(64));
 });

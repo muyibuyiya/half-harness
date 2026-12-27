@@ -17,6 +17,7 @@ import {
   Loader2,
   MessageSquare,
   MonitorCog,
+  MoreHorizontal,
   Palette,
   Pin,
   Plug,
@@ -34,6 +35,71 @@ import type { SettingsTab } from './SettingsModal';
 type GroupByMode = 'project' | 'time' | 'none';
 type SortByMode = 'updated' | 'created' | 'title';
 type FilterMode = 'all' | 'pinned' | 'liked' | 'running';
+
+const UNASSIGNED_KEY = '__unassigned__';
+const COLLAPSED_STORAGE_KEY = 'hh:sidebar-collapsed';
+
+function loadCollapsedProjects(): Set<string> {
+  try {
+    const raw = window.localStorage.getItem(COLLAPSED_STORAGE_KEY);
+    if (!raw) return new Set();
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? new Set(parsed.filter((v): v is string => typeof v === 'string')) : new Set();
+  } catch {
+    return new Set();
+  }
+}
+
+const confirmCopy = {
+  'zh-CN': {
+    more: '更多操作',
+    copyName: '复制项目名称',
+    deleteConvTitle: '删除对话',
+    deleteConvDesc: (name: string) => `确定要永久删除对话「${name}」吗？此操作无法撤销。`,
+    removeProjTitle: '从列表中移除项目',
+    removeProjDesc: (name: string) => `确定要从侧栏移除项目「${name}」吗？这不会删除你磁盘上的任何本地文件。`,
+    cancel: '取消',
+    confirmDelete: '确认删除',
+    confirmRemove: '确认移除'
+  },
+  'zh-TW': {
+    more: '更多操作',
+    copyName: '複製專案名稱',
+    deleteConvTitle: '刪除對話',
+    deleteConvDesc: (name: string) => `確定要永久刪除對話「${name}」嗎？此操作無法復原。`,
+    removeProjTitle: '從清單中移除專案',
+    removeProjDesc: (name: string) => `確定要從側欄移除專案「${name}」嗎？這不會刪除磁碟上的任何本機檔案。`,
+    cancel: '取消',
+    confirmDelete: '確認刪除',
+    confirmRemove: '確認移除'
+  },
+  'en-US': {
+    more: 'More actions',
+    copyName: 'Copy project name',
+    deleteConvTitle: 'Delete conversation',
+    deleteConvDesc: (name: string) => `Permanently delete "${name}"? This action cannot be undone.`,
+    removeProjTitle: 'Remove project from list',
+    removeProjDesc: (name: string) => `Remove "${name}" from the sidebar? Your local files on disk will not be deleted.`,
+    cancel: 'Cancel',
+    confirmDelete: 'Delete',
+    confirmRemove: 'Remove'
+  },
+  'ja-JP': {
+    more: 'その他の操作',
+    copyName: 'プロジェクト名をコピー',
+    deleteConvTitle: '会話を削除',
+    deleteConvDesc: (name: string) => `会話「${name}」を完全に削除しますか？この操作は元に戻せません。`,
+    removeProjTitle: 'リストからプロジェクトを削除',
+    removeProjDesc: (name: string) => `サイドバーから「${name}」を削除しますか？ディスク上のローカルファイルは削除されません。`,
+    cancel: 'キャンセル',
+    confirmDelete: '削除する',
+    confirmRemove: 'リストから削除'
+  }
+} as const;
+
+type PendingDelete =
+  | { kind: 'conversation'; id: string; name: string }
+  | { kind: 'project'; id: string; name: string };
 
 function formatRelativeTime(ts: number): string {
   const diff = Math.max(0, Date.now() - ts);
@@ -112,9 +178,11 @@ export const Sidebar: React.FC<{
   onComputer,
   onCycleTheme
 }) => {
-  const { t } = useI18n();
-  const { openContextMenu } = useContextMenu();
-  const [collapsedProjects, setCollapsedProjects] = useState<Set<string>>(new Set());
+  const { t, locale } = useI18n();
+  const c = confirmCopy[locale];
+  const { openContextMenu, openContextMenuAt } = useContextMenu();
+  const [collapsedProjects, setCollapsedProjects] = useState<Set<string>>(() => loadCollapsedProjects());
+  const [pendingDelete, setPendingDelete] = useState<PendingDelete | null>(null);
   const [expandedLimits, setExpandedLimits] = useState<Record<string, number>>({});
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [renameText, setRenameText] = useState('');
@@ -166,9 +234,23 @@ export const Sidebar: React.FC<{
       const next = new Set(prev);
       if (next.has(id)) next.delete(id);
       else next.add(id);
+      try {
+        window.localStorage.setItem(COLLAPSED_STORAGE_KEY, JSON.stringify(Array.from(next)));
+      } catch {
+        // Ignore storage quota errors
+      }
       return next;
     });
   };
+
+  useEffect(() => {
+    if (!pendingDelete) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setPendingDelete(null);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [pendingDelete]);
 
   const commitRename = () => {
     if (renamingId && renameText.trim()) {
@@ -208,48 +290,53 @@ export const Sidebar: React.FC<{
     const isAwaitingApproval = Boolean(approvalConversationIds?.has(conv.id));
     const isRenaming = renamingId === conv.id;
 
+    const convMenuItems = [
+      {
+        id: 'rename',
+        label: t('side.rename'),
+        icon: <Edit3 className="h-3.5 w-3.5" />,
+        onClick: () => {
+          setRenamingId(conv.id);
+          setRenameText(conv.title || t('top.newChat'));
+        }
+      },
+      {
+        id: 'pin',
+        label: conv.pinned ? t('side.unpin') : t('side.pin'),
+        icon: <Pin className="h-3.5 w-3.5" />,
+        onClick: () => onTogglePinConversation(conv.id)
+      },
+      {
+        id: 'archive',
+        label: conv.archived ? '取消归档' : '归档对话',
+        icon: <Archive className="h-3.5 w-3.5" />,
+        onClick: () => onToggleArchiveConversation(conv.id)
+      },
+      {
+        id: 'export-md',
+        label: t('side.exportMd'),
+        icon: <Download className="h-3.5 w-3.5" />,
+        onClick: () => onExportConversation(conv)
+      },
+      {
+        id: 'delete',
+        label: t('side.delete'),
+        icon: <Trash2 className="h-3.5 w-3.5" />,
+        danger: true,
+        dividerBefore: true,
+        onClick: () =>
+          setPendingDelete({
+            kind: 'conversation',
+            id: conv.id,
+            name: conv.title || t('top.newChat')
+          })
+      }
+    ];
+
     return (
       <div
         key={conv.id}
-        onContextMenu={(e) =>
-          openContextMenu(e, [
-            {
-              id: 'rename',
-              label: t('side.rename'),
-              icon: <Edit3 className="h-3.5 w-3.5" />,
-              onClick: () => {
-                setRenamingId(conv.id);
-                setRenameText(conv.title || t('top.newChat'));
-              }
-            },
-            {
-              id: 'pin',
-              label: conv.pinned ? t('side.unpin') : t('side.pin'),
-              icon: <Pin className="h-3.5 w-3.5" />,
-              onClick: () => onTogglePinConversation(conv.id)
-            },
-            {
-              id: 'archive',
-              label: conv.archived ? '取消归档' : '归档对话',
-              icon: <Archive className="h-3.5 w-3.5" />,
-              onClick: () => onToggleArchiveConversation(conv.id)
-            },
-            {
-              id: 'export-md',
-              label: t('side.exportMd'),
-              icon: <Download className="h-3.5 w-3.5" />,
-              onClick: () => onExportConversation(conv)
-            },
-            {
-              id: 'delete',
-              label: t('side.delete'),
-              icon: <Trash2 className="h-3.5 w-3.5" />,
-              danger: true,
-              dividerBefore: true,
-              onClick: () => onDeleteConversation(conv.id)
-            }
-          ])
-        }
+        onContextMenu={(e) => openContextMenu(e, convMenuItems)}
         className="group flex items-center justify-between gap-1.5 rounded-xl px-2.5 py-1.5 text-[12.5px] transition"
         style={{
           backgroundColor: isActive ? 'var(--hh-selected)' : 'transparent',
@@ -315,14 +402,16 @@ export const Sidebar: React.FC<{
               )}
               <button
                 type="button"
-                title={t('side.delete')}
+                title={c.more}
+                aria-label={c.more}
                 onClick={(e) => {
                   e.stopPropagation();
-                  onDeleteConversation(conv.id);
+                  openContextMenuAt(e.currentTarget, convMenuItems);
                 }}
-                className="hidden rounded p-0.5 text-red-500/80 hover:bg-red-500/10 group-hover:block"
+                className="hidden rounded-md p-0.5 transition hover:bg-black/10 dark:hover:bg-white/10 group-hover:block"
+                style={{ color: 'var(--hh-fg-muted)' }}
               >
-                <Trash2 className="h-3 w-3" />
+                <MoreHorizontal className="h-3.5 w-3.5" />
               </button>
             </div>
           </>
@@ -630,39 +719,50 @@ export const Sidebar: React.FC<{
                     const visibleConvs = projConvs.slice(0, limit);
                     const hiddenCount = Math.max(0, projConvs.length - visibleConvs.length);
 
+                    const projectMenuItems = [
+                      {
+                        id: 'new-in-proj',
+                        label: '在此项目中新建对话',
+                        icon: <Plus className="h-3.5 w-3.5" />,
+                        onClick: () => onNewConversation(proj.id)
+                      },
+                      {
+                        id: 'open-folder',
+                        label: '在资源管理器中打开',
+                        icon: <ExternalLink className="h-3.5 w-3.5" />,
+                        onClick: () => onOpenProjectFolder(proj.path)
+                      },
+                      {
+                        id: 'copy-name',
+                        label: c.copyName,
+                        icon: <Copy className="h-3.5 w-3.5" />,
+                        onClick: () => void navigator.clipboard.writeText(proj.name)
+                      },
+                      {
+                        id: 'copy-path',
+                        label: '复制项目路径',
+                        icon: <Copy className="h-3.5 w-3.5" />,
+                        onClick: () => void navigator.clipboard.writeText(proj.path)
+                      },
+                      {
+                        id: 'remove-proj',
+                        label: '从列表中移除项目',
+                        icon: <Trash2 className="h-3.5 w-3.5" />,
+                        danger: true,
+                        dividerBefore: true,
+                        onClick: () =>
+                          setPendingDelete({
+                            kind: 'project',
+                            id: proj.id,
+                            name: proj.name
+                          })
+                      }
+                    ];
+
                     return (
                       <div key={proj.id}>
                         <div
-                          onContextMenu={(e) =>
-                            openContextMenu(e, [
-                              {
-                                id: 'new-in-proj',
-                                label: '在此项目中新建对话',
-                                icon: <Plus className="h-3.5 w-3.5" />,
-                                onClick: () => onNewConversation(proj.id)
-                              },
-                              {
-                                id: 'open-folder',
-                                label: '在资源管理器中打开',
-                                icon: <ExternalLink className="h-3.5 w-3.5" />,
-                                onClick: () => onOpenProjectFolder(proj.path)
-                              },
-                              {
-                                id: 'copy-path',
-                                label: '复制项目路径',
-                                icon: <Copy className="h-3.5 w-3.5" />,
-                                onClick: () => void navigator.clipboard.writeText(proj.path)
-                              },
-                              {
-                                id: 'remove-proj',
-                                label: '从列表中移除项目',
-                                icon: <Trash2 className="h-3.5 w-3.5" />,
-                                danger: true,
-                                dividerBefore: true,
-                                onClick: () => onDeleteProject(proj.id)
-                              }
-                            ])
-                          }
+                          onContextMenu={(e) => openContextMenu(e, projectMenuItems)}
                           className="group flex items-center justify-between rounded-xl px-2 py-1.5 text-[12.5px] font-medium transition"
                           style={{
                             color:
@@ -688,19 +788,28 @@ export const Sidebar: React.FC<{
                           <div className="flex items-center gap-0.5 opacity-0 transition group-hover:opacity-100">
                             <button
                               type="button"
-                              title="在此项目中新建对话"
-                              onClick={() => onNewConversation(proj.id)}
-                              className="rounded p-0.5 hover:bg-black/5"
+                              title={c.more}
+                              aria-label={c.more}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                openContextMenuAt(e.currentTarget, projectMenuItems);
+                              }}
+                              className="rounded-md p-0.5 transition hover:bg-black/10 dark:hover:bg-white/10"
+                              style={{ color: 'var(--hh-fg-muted)' }}
                             >
-                              <Plus className="h-3.5 w-3.5" />
+                              <MoreHorizontal className="h-3.5 w-3.5" />
                             </button>
                             <button
                               type="button"
-                              title="从列表中移除项目"
-                              onClick={() => onDeleteProject(proj.id)}
-                              className="rounded p-0.5 hover:text-red-500"
+                              title="在此项目中新建对话"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                onNewConversation(proj.id);
+                              }}
+                              className="rounded-md p-0.5 transition hover:bg-black/10 dark:hover:bg-white/10"
+                              style={{ color: 'var(--hh-fg-muted)' }}
                             >
-                              <Trash2 className="h-3.5 w-3.5" />
+                              <Plus className="h-3.5 w-3.5" />
                             </button>
                           </div>
                         </div>
@@ -728,25 +837,55 @@ export const Sidebar: React.FC<{
                 </div>
               )}
 
-              {unassociatedConvs.length > 0 && (
-                <div className="mt-4">
-                  <div className="mb-1 flex items-center justify-between px-2">
-                    <span className="text-[11.5px] font-medium" style={{ color: 'var(--hh-fg-muted)' }}>
-                      {t('side.unassociated')}
-                    </span>
-                    <button
-                      type="button"
-                      title="新建自由对话"
-                      onClick={() => onNewConversation(null)}
-                      className="rounded p-0.5"
-                      style={{ color: 'var(--hh-fg-muted)' }}
+              {unassociatedConvs.length > 0 && (() => {
+                const isUnassignedCollapsed = collapsedProjects.has(UNASSIGNED_KEY);
+                return (
+                  <div className="mt-4">
+                    <div
+                      className="group mb-1 flex items-center justify-between rounded-xl px-2 py-1 transition"
+                      onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = 'var(--hh-muted)')}
+                      onMouseLeave={(e) => (e.currentTarget.style.backgroundColor = 'transparent')}
                     >
-                      <Plus className="h-3.5 w-3.5" />
-                    </button>
+                      <button
+                        type="button"
+                        onClick={() => toggleProject(UNASSIGNED_KEY)}
+                        className="flex min-w-0 flex-1 items-center gap-1.5 text-left text-[11.5px] font-medium"
+                        style={{ color: 'var(--hh-fg-muted)' }}
+                      >
+                        {isUnassignedCollapsed ? (
+                          <ChevronRight className="h-3.5 w-3.5 shrink-0 opacity-75" />
+                        ) : (
+                          <ChevronDown className="h-3.5 w-3.5 shrink-0 opacity-75" />
+                        )}
+                        <span className="truncate">{t('side.unassociated')}</span>
+                        {isUnassignedCollapsed && (
+                          <span
+                            className="tabular-nums rounded-full px-1.5 py-0.2 text-[10px]"
+                            style={{ backgroundColor: 'var(--hh-well)', color: 'var(--hh-fg-subtle)' }}
+                          >
+                            {unassociatedConvs.length}
+                          </span>
+                        )}
+                      </button>
+                      <button
+                        type="button"
+                        title="新建自由对话"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onNewConversation(null);
+                        }}
+                        className="rounded-md p-0.5 transition hover:bg-black/10 dark:hover:bg-white/10"
+                        style={{ color: 'var(--hh-fg-muted)' }}
+                      >
+                        <Plus className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                    {!isUnassignedCollapsed && (
+                      <div className="space-y-0.5">{unassociatedConvs.map(renderConvRow)}</div>
+                    )}
                   </div>
-                  <div className="space-y-0.5">{unassociatedConvs.map(renderConvRow)}</div>
-                </div>
-              )}
+                );
+              })()}
             </>
           )}
 
@@ -869,6 +1008,52 @@ export const Sidebar: React.FC<{
           )}
         </div>
       </div>
+      {pendingDelete &&
+        createPortal(
+          <div
+            role="dialog"
+            aria-modal="true"
+            className="fixed inset-0 z-[10020] flex items-center justify-center bg-black/30 p-4 backdrop-blur-xs"
+            onClick={() => setPendingDelete(null)}
+          >
+            <div
+              className="hh-popover-surface w-full max-w-[360px] rounded-2xl p-5 shadow-2xl"
+              style={{ color: 'var(--hh-fg)' }}
+              onClick={(e) => e.stopPropagation()}
+            >
+              <h3 className="text-[15px] font-semibold">
+                {pendingDelete.kind === 'conversation' ? c.deleteConvTitle : c.removeProjTitle}
+              </h3>
+              <p className="mt-2 text-[13px] leading-relaxed" style={{ color: 'var(--hh-fg-secondary)' }}>
+                {pendingDelete.kind === 'conversation'
+                  ? c.deleteConvDesc(pendingDelete.name)
+                  : c.removeProjDesc(pendingDelete.name)}
+              </p>
+              <div className="mt-5 flex items-center justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setPendingDelete(null)}
+                  className="hh-btn-secondary px-3.5 py-1.5 text-[12.5px]"
+                >
+                  {c.cancel}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const target = pendingDelete;
+                    setPendingDelete(null);
+                    if (target.kind === 'conversation') onDeleteConversation(target.id);
+                    else onDeleteProject(target.id);
+                  }}
+                  className="rounded-full bg-red-600 px-4 py-1.5 text-[12.5px] font-medium text-white transition hover:bg-red-700"
+                >
+                  {pendingDelete.kind === 'conversation' ? c.confirmDelete : c.confirmRemove}
+                </button>
+              </div>
+            </div>
+          </div>,
+          document.body
+        )}
     </aside>
   );
 };

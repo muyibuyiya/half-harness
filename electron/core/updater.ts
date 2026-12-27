@@ -57,6 +57,7 @@ export const GITHUB_RELEASE_API =
   'https://api.github.com/repos/muyibuyiya/half-harness/releases/latest';
 
 export const FALLBACK_RELEASE_API = 'https://halfharness.cn/api/latest';
+export const FALLBACK_BETA_RELEASE_API = 'https://halfharness.cn/api/beta';
 
 const ALLOWED_DOWNLOAD_URL_RE =
   /^https:\/\/(github\.com|objects\.githubusercontent\.com|release-assets\.githubusercontent\.com)\//i;
@@ -248,11 +249,11 @@ export class AppUpdater {
     this.emitProgress({ stage: 'idle', downloadedBytes: 0, totalBytes: 0, percent: 0 });
   }
 
-  private async fetchFallbackRelease(): Promise<GitHubReleaseResponse | null> {
+  private async fetchFallbackRelease(beta = false): Promise<GitHubReleaseResponse | null> {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 10_000);
     try {
-      const res = await updaterFetch(FALLBACK_RELEASE_API, {
+      const res = await updaterFetch(beta ? FALLBACK_BETA_RELEASE_API : FALLBACK_RELEASE_API, {
         signal: controller.signal,
         headers: {
           Accept: 'application/json',
@@ -262,13 +263,16 @@ export class AppUpdater {
       if (!res?.ok) return null;
       const raw = (await res.json()) as GitHubReleaseResponse & {
         ok?: boolean;
+        available?: boolean;
+        tag?: string;
         releaseUrl?: string;
         publishedAt?: string;
         assetName?: string;
         assetSize?: number;
         downloadUrl?: string;
       };
-      if (!raw || raw.ok === false || !raw.tag_name) return null;
+      const tagName = raw?.tag_name || (beta ? raw?.tag : undefined);
+      if (!raw || raw.ok === false || (beta && raw.available === false) || !tagName) return null;
       const rawAssets = Array.isArray(raw.assets)
         ? raw.assets
         : raw.assetName && raw.downloadUrl
@@ -278,8 +282,10 @@ export class AppUpdater {
         (a) => a && typeof a.name === 'string' && typeof a.browser_download_url === 'string' && ALLOWED_DOWNLOAD_URL_RE.test(a.browser_download_url)
       );
       return {
-        tag_name: raw.tag_name,
-        name: raw.name || raw.tag_name,
+        tag_name: tagName,
+        name: raw.name || tagName,
+        prerelease: beta ? raw.prerelease !== false : Boolean(raw.prerelease),
+        draft: Boolean(raw.draft),
         body: typeof raw.body === 'string' ? raw.body : '',
         published_at: raw.published_at || raw.publishedAt,
         html_url: raw.html_url || raw.releaseUrl,
@@ -301,6 +307,7 @@ export class AppUpdater {
     let data: GitHubReleaseResponse | null = null;
     let primaryError: string | null = null;
     let primaryRateLimited = false;
+    let primaryFailed = false;
 
     try {
       const headers: Record<string, string> = {
@@ -331,6 +338,7 @@ export class AppUpdater {
           this.lastRawRelease = null;
         }
       } else {
+        primaryFailed = true;
         const remaining = res.headers?.get?.('x-ratelimit-remaining');
         primaryRateLimited =
           res.status === 429 ||
@@ -338,6 +346,7 @@ export class AppUpdater {
         primaryError = `检查更新失败 (HTTP ${res.status})`;
       }
     } catch (err) {
+      primaryFailed = true;
       const msg = err instanceof Error ? err.message : String(err);
       primaryError = msg.includes('abort') ? '连接 GitHub Releases 超时，请检查网络或代理设置' : msg;
     } finally {
@@ -345,14 +354,14 @@ export class AppUpdater {
     }
 
     if (generation !== this.generation) return stale;
-    if (!data && !beta) data = await this.fetchFallbackRelease();
+    if (!data && (!beta || primaryFailed)) data = await this.fetchFallbackRelease(beta);
     if (generation !== this.generation) return stale;
 
     if (!data) {
       return {
         status: 'error',
         currentVersion: this.currentVersion,
-        error: primaryRateLimited && !beta
+        error: primaryRateLimited
           ? 'GitHub API 当前出口 IP 已达匿名限流上限 (HTTP 403)，且备用镜像暂不可达，请稍后重试或切换代理节点'
           : (primaryError ?? '检查更新失败')
       };

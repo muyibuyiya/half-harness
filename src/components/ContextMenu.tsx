@@ -19,11 +19,13 @@ interface ContextMenuState {
 
 interface ContextMenuApi {
   openContextMenu: (e: React.MouseEvent, items: ContextMenuItem[]) => void;
+  openContextMenuAt: (anchor: HTMLElement, items: ContextMenuItem[]) => void;
   closeContextMenu: () => void;
 }
 
 const Ctx = createContext<ContextMenuApi>({
   openContextMenu: () => {},
+  openContextMenuAt: () => {},
   closeContextMenu: () => {}
 });
 
@@ -48,6 +50,20 @@ export const ContextMenuProvider: React.FC<{ children: React.ReactNode }> = ({ c
     setMenu({ x: Math.max(8, x), y: Math.max(8, y), items: visible });
   }, []);
 
+  const openContextMenuAt = useCallback((anchor: HTMLElement, items: ContextMenuItem[]) => {
+    const visible = items.filter(Boolean);
+    if (visible.length === 0) return;
+    const rect = anchor.getBoundingClientRect();
+    const estW = 210;
+    const estH = visible.length * 34 + 16;
+    const x = Math.min(rect.left, window.innerWidth - estW - 10);
+    const y =
+      rect.bottom + 6 + estH > window.innerHeight - 10
+        ? Math.max(8, rect.top - estH - 6)
+        : rect.bottom + 6;
+    setMenu({ x: Math.max(8, x), y, items: visible });
+  }, []);
+
   useEffect(() => {
     if (!menu) return;
     const onDown = (e: MouseEvent) => {
@@ -70,7 +86,7 @@ export const ContextMenuProvider: React.FC<{ children: React.ReactNode }> = ({ c
   }, [menu]);
 
   return (
-    <Ctx.Provider value={{ openContextMenu, closeContextMenu }}>
+    <Ctx.Provider value={{ openContextMenu, openContextMenuAt, closeContextMenu }}>
       <div
         className="h-full w-full"
         onContextMenu={(e) => {
