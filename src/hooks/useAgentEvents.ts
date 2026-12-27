@@ -319,7 +319,14 @@ export function useAgentEvents(handlers: AgentEventHandlers): void {
                       const idx = steps.findIndex((s) => s.stepIndex === ev.step.stepIndex);
                       if (idx >= 0) steps[idx] = ev.step;
                       else steps.push(ev.step);
-                      return { ...m, traceSteps: steps };
+                      // If this step has tool calls, its narration now lives inside traceSteps[idx].content
+                      const archivedToTimeline =
+                        ev.step.toolCallIds.length > 0 && Boolean(ev.step.content?.trim());
+                      return {
+                        ...m,
+                        content: archivedToTimeline ? '' : m.content,
+                        traceSteps: steps
+                      };
                     })
                   }
                 : p
@@ -358,10 +365,13 @@ export function useAgentEvents(handlers: AgentEventHandlers): void {
                         const nextIds = last.toolCallIds.includes(ev.toolCall.id)
                           ? last.toolCallIds
                           : [...last.toolCallIds, ev.toolCall.id];
-                        const movedNarration =
-                          nextContent.trim()
-                            ? [last.content?.trim(), nextContent.trim()].filter(Boolean).join('\n\n')
-                            : last.content;
+                        const existingText = last.content?.trim() ?? '';
+                        const pendingText = nextContent.trim();
+                        const movedNarration = pendingText
+                          ? !existingText || existingText === pendingText
+                            ? pendingText
+                            : `${existingText}\n\n${pendingText}`
+                          : last.content;
                         steps[lastIdx] = {
                           ...last,
                           toolCallIds: nextIds,
