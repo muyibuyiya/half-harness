@@ -13,6 +13,7 @@ import {
   Copy,
   Crown,
   Database,
+  Download,
   Eraser,
   FileCode2,
   FileText,
@@ -35,8 +36,11 @@ import {
   SlidersHorizontal,
   Sparkles,
   Square,
-  X
+  Trash2,
+  X,
+  ZoomIn
 } from 'lucide-react';
+import { copyImageDataUrl, downloadImageDataUrl } from '../utils/imageActions';
 import { useI18n } from '../i18n';
 import type {
   ApprovalDecision,
@@ -927,7 +931,37 @@ export const FloatingComposer: React.FC<{
                 <div
                   key={img.id}
                   onClick={() => onPreviewImages(images, imgIdx)}
-                  title="点击查看大图"
+                  onContextMenu={(e) => {
+                    e.stopPropagation();
+                    openContextMenu(e, [
+                      {
+                        id: 'copy-img',
+                        label: '复制图片',
+                        icon: <Copy className="h-3.5 w-3.5" />,
+                        onClick: () => void copyImageDataUrl(img.dataUrl)
+                      },
+                      {
+                        id: 'save-img',
+                        label: '保存图片',
+                        icon: <Download className="h-3.5 w-3.5" />,
+                        onClick: () => downloadImageDataUrl(img.dataUrl, img.name)
+                      },
+                      {
+                        id: 'preview-img',
+                        label: '查看大图',
+                        icon: <ZoomIn className="h-3.5 w-3.5" />,
+                        dividerBefore: true,
+                        onClick: () => onPreviewImages(images, imgIdx)
+                      },
+                      {
+                        id: 'remove-img',
+                        label: '移除图片',
+                        icon: <Trash2 className="h-3.5 w-3.5" />,
+                        onClick: () => setImages((prev) => prev.filter((item) => item.id !== img.id))
+                      }
+                    ]);
+                  }}
+                  title="点击查看大图 · 右键复制或保存"
                   className="group relative h-14 w-14 cursor-zoom-in overflow-hidden rounded-xl transition hover:opacity-95"
                   style={{ border: '1px solid var(--hh-border-strong)' }}
                 >
@@ -1041,10 +1075,53 @@ export const FloatingComposer: React.FC<{
                   label: '粘贴',
                   icon: <Clipboard className="h-3.5 w-3.5" />,
                   shortcut: 'Ctrl+V',
-                  onClick: () =>
-                    void navigator.clipboard.readText().then((clip) => {
-                      if (clip) setText((prev) => prev + clip);
-                    })
+                  onClick: () => {
+                    void (async () => {
+                      try {
+                        if (navigator.clipboard?.read) {
+                          const clipItems = await navigator.clipboard.read();
+                          const imgFiles: File[] = [];
+                          for (const item of clipItems) {
+                            const imgType = item.types.find((tp) => tp.startsWith('image/'));
+                            if (imgType) {
+                              const blob = await item.getType(imgType);
+                              const ext = imgType.split('/')[1]?.replace('jpeg', 'jpg') || 'png';
+                              imgFiles.push(
+                                new File([blob], `pasted-${Date.now()}-${imgFiles.length + 1}.${ext}`, {
+                                  type: imgType
+                                })
+                              );
+                            }
+                          }
+                          if (imgFiles.length > 0) {
+                            appendImageFiles(imgFiles);
+                            textareaRef.current?.focus();
+                            return;
+                          }
+                        }
+                      } catch {
+                        // fall back to readText below
+                      }
+                      try {
+                        const clip = await navigator.clipboard.readText();
+                        if (!clip) return;
+                        const el = textareaRef.current;
+                        if (el && typeof el.selectionStart === 'number' && typeof el.selectionEnd === 'number') {
+                          const start = el.selectionStart;
+                          const end = el.selectionEnd;
+                          setText((prev) => prev.slice(0, start) + clip + prev.slice(end));
+                          requestAnimationFrame(() => {
+                            el.focus();
+                            el.setSelectionRange(start + clip.length, start + clip.length);
+                          });
+                        } else {
+                          setText((prev) => prev + clip);
+                        }
+                      } catch {
+                        // ignore clipboard read failure
+                      }
+                    })();
+                  }
                 },
                 {
                   id: 'insert-at',

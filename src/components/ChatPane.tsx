@@ -7,6 +7,7 @@ import {
   Check,
   Copy,
   Crown,
+  Download,
   FolderPlus,
   GitFork,
   Layers,
@@ -17,8 +18,10 @@ import {
   Send,
   ThumbsDown,
   ThumbsUp,
-  X
+  X,
+  ZoomIn
 } from 'lucide-react';
+import { copyImageDataUrl, downloadImageDataUrl } from '../utils/imageActions';
 import { useI18n } from '../i18n';
 import type {
   ApprovalDecision,
@@ -719,8 +722,32 @@ export const ChatPane: React.FC<{
                               key={img.id}
                               src={img.dataUrl}
                               alt={img.name}
-                              title="点击查看大图"
+                              title="点击查看大图 · 右键复制或保存"
                               onClick={() => onPreviewImages(msg.images!, imgIdx)}
+                              onContextMenu={(e) => {
+                                e.stopPropagation();
+                                openContextMenu(e, [
+                                  {
+                                    id: 'copy-msg-img',
+                                    label: '复制图片',
+                                    icon: <Copy className="h-3.5 w-3.5" />,
+                                    onClick: () => void copyImageDataUrl(img.dataUrl)
+                                  },
+                                  {
+                                    id: 'save-msg-img',
+                                    label: '保存图片',
+                                    icon: <Download className="h-3.5 w-3.5" />,
+                                    onClick: () => downloadImageDataUrl(img.dataUrl, img.name)
+                                  },
+                                  {
+                                    id: 'preview-msg-img',
+                                    label: '查看大图',
+                                    icon: <ZoomIn className="h-3.5 w-3.5" />,
+                                    dividerBefore: true,
+                                    onClick: () => onPreviewImages(msg.images!, imgIdx)
+                                  }
+                                ]);
+                              }}
                               className="max-h-44 max-w-[220px] cursor-zoom-in rounded-xl object-cover transition hover:opacity-90"
                               style={{ border: '1px solid var(--hh-border)' }}
                             />
