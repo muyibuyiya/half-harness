@@ -721,7 +721,7 @@ export const UsageTab: React.FC<{
         className="rounded-2xl p-4"
         style={{ backgroundColor: 'var(--hh-card)', border: '1px solid var(--hh-border)' }}
       >
-        <div className="mb-3 flex flex-wrap items-center justify-between gap-2 text-[12px]">
+        <div className="flex flex-wrap items-center justify-between gap-2 text-[12px]">
           <div className="flex flex-wrap items-center gap-2.5">
             <span className="inline-flex items-center gap-1.5 font-medium" style={{ color: 'var(--hh-fg)' }}>
               <BarChart3 className="h-3.5 w-3.5" style={{ color: 'var(--hh-accent)' }} />
@@ -746,48 +746,53 @@ export const UsageTab: React.FC<{
                 </button>
               ))}
             </div>
-            {chartMetric === 'tokens' && (
-              <div className="flex items-center gap-2 text-[10.5px]" style={{ color: 'var(--hh-fg-subtle)' }}>
-                <span className="inline-flex items-center gap-1">
-                  <span className="h-2 w-2 rounded-xs" style={{ backgroundColor: '#10b981' }} />
-                  缓存
-                </span>
-                <span className="inline-flex items-center gap-1">
-                  <span className="h-2 w-2 rounded-xs" style={{ backgroundColor: 'var(--hh-accent)' }} />
-                  输入
-                </span>
-                <span className="inline-flex items-center gap-1">
-                  <span className="h-2 w-2 rounded-xs" style={{ backgroundColor: '#0ea5e9' }} />
-                  输出
-                </span>
-              </div>
-            )}
           </div>
 
-          <div className="tabular-nums text-[11px]" style={{ color: 'var(--hh-fg-muted)' }}>
-            {hoveredBucket ? (
-              <span>
-                <strong style={{ color: 'var(--hh-fg)' }}>{hoveredBucket.title}</strong> · 总计{' '}
-                {formatTokens(hoveredBucket.total)}
-                {hoveredBucket.cacheHitPct != null ? ` · 缓存 ${hoveredBucket.cacheHitPct}%` : ''} ·{' '}
-                {hoveredBucket.turns} 轮
-                {hoveredBucket.costUsd > 0 ? ` · ${formatMoney(hoveredBucket.costUsd, currency)}` : ''}
+          {chartMetric === 'tokens' && (
+            <div className="flex items-center gap-2.5 text-[10.5px]" style={{ color: 'var(--hh-fg-subtle)' }}>
+              <span className="inline-flex items-center gap-1">
+                <span className="h-2 w-2 rounded-xs" style={{ backgroundColor: '#10b981' }} />
+                缓存
               </span>
-            ) : (
-              <span style={{ color: 'var(--hh-fg-subtle)' }}>
-                峰值{' '}
-                {chartMetric === 'tokens'
-                  ? `${formatTokens(stats.maxBucketTokens)} tok`
-                  : chartMetric === 'cost'
-                    ? formatMoney(stats.maxBucketCost, currency)
-                    : `${stats.maxBucketTurns} 轮`}
-                （悬停查看明细）
+              <span className="inline-flex items-center gap-1">
+                <span className="h-2 w-2 rounded-xs" style={{ backgroundColor: 'var(--hh-accent)' }} />
+                输入
               </span>
-            )}
-          </div>
+              <span className="inline-flex items-center gap-1">
+                <span className="h-2 w-2 rounded-xs" style={{ backgroundColor: '#0ea5e9' }} />
+                输出
+              </span>
+            </div>
+          )}
         </div>
 
-        <div className="flex h-28 items-end gap-1">
+        {/* Fixed-height single-line detail strip prevents vertical layout jitter on hover */}
+        <div
+          className="tabular-nums mb-2.5 mt-1.5 h-4 truncate text-[11px] leading-4"
+          style={{ color: 'var(--hh-fg-muted)' }}
+        >
+          {hoveredBucket ? (
+            <span>
+              <strong style={{ color: 'var(--hh-fg)' }}>{hoveredBucket.title}</strong> · 总计{' '}
+              {formatTokens(hoveredBucket.total)}
+              {hoveredBucket.cacheHitPct != null ? ` · 缓存 ${hoveredBucket.cacheHitPct}%` : ''} ·{' '}
+              {hoveredBucket.turns} 轮
+              {hoveredBucket.costUsd > 0 ? ` · ${formatMoney(hoveredBucket.costUsd, currency)}` : ''}
+            </span>
+          ) : (
+            <span style={{ color: 'var(--hh-fg-subtle)' }}>
+              峰值{' '}
+              {chartMetric === 'tokens'
+                ? `${formatTokens(stats.maxBucketTokens)} tok`
+                : chartMetric === 'cost'
+                  ? formatMoney(stats.maxBucketCost, currency)
+                  : `${stats.maxBucketTurns} 轮`}
+              （悬停柱条查看明细）
+            </span>
+          )}
+        </div>
+
+        <div className="flex h-28 w-full items-end gap-[3px]">
           {stats.buckets.map((b, idx) => {
             const val =
               chartMetric === 'tokens' ? b.total : chartMetric === 'cost' ? b.costUsd : b.turns;
@@ -810,7 +815,7 @@ export const UsageTab: React.FC<{
                 key={b.key}
                 onMouseEnter={() => setHoveredBucketKey(b.key)}
                 onMouseLeave={() => setHoveredBucketKey(null)}
-                className="flex flex-1 cursor-pointer flex-col items-center gap-1"
+                className="flex min-w-0 flex-1 cursor-pointer flex-col items-center gap-1"
               >
                 <div className="flex h-[88px] w-full items-end">
                   <div
@@ -849,13 +854,10 @@ export const UsageTab: React.FC<{
                   </div>
                 </div>
                 <span
-                  className="tabular-nums text-[9.5px]"
-                  style={{
-                    color: isHovered ? 'var(--hh-fg)' : 'var(--hh-fg-subtle)',
-                    visibility: showLabel ? 'visible' : 'hidden'
-                  }}
+                  className="tabular-nums h-3.5 whitespace-nowrap text-[9.5px] leading-3.5"
+                  style={{ color: isHovered ? 'var(--hh-fg)' : 'var(--hh-fg-subtle)' }}
                 >
-                  {b.label}
+                  {showLabel ? b.label : ''}
                 </span>
               </div>
             );
@@ -868,7 +870,7 @@ export const UsageTab: React.FC<{
         className="rounded-2xl p-4"
         style={{ backgroundColor: 'var(--hh-card)', border: '1px solid var(--hh-border)' }}
       >
-        <div className="mb-3 flex flex-wrap items-center justify-between gap-2 text-[12px]">
+        <div className="mb-1.5 flex items-center justify-between gap-2 text-[12px]">
           <div className="flex items-center gap-2">
             <Flame className="h-3.5 w-3.5" style={{ color: 'var(--hh-accent)' }} />
             <span className="font-medium" style={{ color: 'var(--hh-fg)' }}>
@@ -879,37 +881,42 @@ export const UsageTab: React.FC<{
             </span>
           </div>
 
-          <div className="flex items-center gap-3 text-[11px]">
-            {hoveredHeatmapInfo ? (
-              <span className="tabular-nums" style={{ color: 'var(--hh-fg-muted)' }}>
-                <strong style={{ color: 'var(--hh-fg)' }}>{hoveredHeatmapInfo.key}</strong> ·{' '}
-                {hoveredHeatmapInfo.entry
-                  ? `${formatTokens(hoveredHeatmapInfo.entry.tokens)} tok · ${hoveredHeatmapInfo.entry.turns} 轮${
-                      hoveredHeatmapInfo.entry.input > 0 && hoveredHeatmapInfo.entry.cached > 0
-                        ? ` · 缓存 ${Math.round((hoveredHeatmapInfo.entry.cached / hoveredHeatmapInfo.entry.input) * 1000) / 10}%`
-                        : ''
-                    }`
-                  : '无用量记录'}
-              </span>
-            ) : (
-              <div className="flex items-center gap-1" style={{ color: 'var(--hh-fg-subtle)' }}>
-                <span>少</span>
-                {[0, 0.22, 0.45, 0.72, 1].map((lvl, idx) => (
-                  <span
-                    key={idx}
-                    className="h-2.5 w-2.5 rounded-[3px]"
-                    style={{
-                      backgroundColor:
-                        lvl === 0
-                          ? 'var(--hh-well)'
-                          : `color-mix(in srgb, var(--hh-accent) ${Math.round(lvl * 100)}%, var(--hh-well))`
-                    }}
-                  />
-                ))}
-                <span>多</span>
-              </div>
-            )}
+          <div className="flex shrink-0 items-center gap-1 text-[11px]" style={{ color: 'var(--hh-fg-subtle)' }}>
+            <span>少</span>
+            {[0, 0.25, 0.48, 0.74, 1].map((lvl, idx) => (
+              <span
+                key={idx}
+                className="h-2.5 w-2.5 rounded-[3px]"
+                style={{
+                  backgroundColor:
+                    lvl === 0
+                      ? 'color-mix(in srgb, var(--hh-fg) 8%, transparent)'
+                      : `color-mix(in srgb, var(--hh-accent) ${Math.round(lvl * 100)}%, color-mix(in srgb, var(--hh-fg) 8%, transparent))`
+                }}
+              />
+            ))}
+            <span>多</span>
           </div>
+        </div>
+
+        <div
+          className="tabular-nums mb-2.5 h-4 truncate text-[11px] leading-4"
+          style={{ color: 'var(--hh-fg-muted)' }}
+        >
+          {hoveredHeatmapInfo ? (
+            <span>
+              <strong style={{ color: 'var(--hh-fg)' }}>{hoveredHeatmapInfo.key}</strong> ·{' '}
+              {hoveredHeatmapInfo.entry
+                ? `${formatTokens(hoveredHeatmapInfo.entry.tokens)} tok · ${hoveredHeatmapInfo.entry.turns} 轮${
+                    hoveredHeatmapInfo.entry.input > 0 && hoveredHeatmapInfo.entry.cached > 0
+                      ? ` · 缓存 ${Math.round((hoveredHeatmapInfo.entry.cached / hoveredHeatmapInfo.entry.input) * 1000) / 10}%`
+                      : ''
+                  }`
+                : '无用量记录'}
+            </span>
+          ) : (
+            <span style={{ color: 'var(--hh-fg-subtle)' }}>悬停日期方块查看当日用量明细</span>
+          )}
         </div>
 
         <div className="overflow-x-auto pb-1">
@@ -920,7 +927,7 @@ export const UsageTab: React.FC<{
                 {heatmap.columns.map((_, colIdx) => {
                   const found = heatmap.monthLabels.find((m) => m.colIndex === colIdx);
                   return (
-                    <span key={colIdx} className="truncate leading-none">
+                    <span key={colIdx} className="overflow-visible whitespace-nowrap leading-none">
                       {found ? found.label : ''}
                     </span>
                   );
@@ -976,8 +983,8 @@ export const UsageTab: React.FC<{
                             transform: isHov ? 'scale(1.18)' : undefined,
                             backgroundColor:
                               levelPct === 0
-                                ? 'var(--hh-well)'
-                                : `color-mix(in srgb, var(--hh-accent) ${levelPct}%, var(--hh-well))`,
+                                ? 'color-mix(in srgb, var(--hh-fg) 8%, transparent)'
+                                : `color-mix(in srgb, var(--hh-accent) ${levelPct}%, color-mix(in srgb, var(--hh-fg) 8%, transparent))`,
                             outline: isHov ? '1.5px solid var(--hh-accent)' : undefined
                           }}
                         />
