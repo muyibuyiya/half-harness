@@ -316,7 +316,7 @@ export interface HalfHarnessApi {
   verifyTask: (id: string, request: VerifyRequest) => Promise<void>;
   taskAction: (id: string, action: TaskAction) => Promise<string>;
   getSharedBoard: (conversationId?: string | null) => Promise<string>;
-  setSharedBoard: (content: string, conversationId: string | null) => Promise<{ ok: boolean }>;
+  setSharedBoard: (content: string, conversationId: string | null, silent?: boolean) => Promise<{ ok: boolean }>;
   listSnapshots: () => Promise<FileSnapshotItem[]>;
   undoSnapshot: (snapshotId?: string) => Promise<{ ok: boolean; message: string }>;
   previewTurnRevert: (turnMessageIds: string[]) => Promise<TurnRevertPreview>;

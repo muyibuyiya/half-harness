@@ -528,8 +528,8 @@ export function registerPaneIpc(deps: PaneIpcDeps): AssistantService {
     )
   );
 
-  ipcMain.handle('board:set', (_event, content: string, id: string | null) => {
-    sessionManager.setSharedBoard(content, id);
+  ipcMain.handle('board:set', (_event, content: string, id: string | null, silent?: boolean) => {
+    sessionManager.setSharedBoard(content, id, Boolean(silent));
     return { ok: true };
   });
   return assistant;

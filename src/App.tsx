@@ -758,8 +758,9 @@ export const App: React.FC = () => {
     }
     panesRef.current = hydrated;
     setPanes(hydrated);
+    sharedBoardRef.current = conv.sharedBoard || '';
     setSharedBoard(conv.sharedBoard || '');
-    await window.halfHarness.setSharedBoard(conv.sharedBoard || '', conv.id);
+    await window.halfHarness.setSharedBoard(conv.sharedBoard || '', conv.id, true);
     for (const p of hydrated) {
       await window.halfHarness.syncPane(toDescriptor(p), conv.id, existingLive?.length ? undefined : paneHistory(p));
     }
@@ -849,6 +850,7 @@ export const App: React.FC = () => {
     activeConvIdRef.current = null;
     panesRef.current = nextPanes;
     setPanes(nextPanes);
+    sharedBoardRef.current = '';
     setSharedBoard('');
     setBusMessages([]);
     setArtifacts([]);
@@ -859,7 +861,7 @@ export const App: React.FC = () => {
     storeRef.current = updatedStore;
     const updatedCfg = await window.halfHarness.getConfig();
     setConfig(updatedCfg);
-    await window.halfHarness.setSharedBoard('', null);
+    await window.halfHarness.setSharedBoard('', null, true);
     for (const p of nextPanes) {
       await window.halfHarness.syncPane(toDescriptor(p), null);
     }
@@ -1537,7 +1539,7 @@ export const App: React.FC = () => {
       setStore(updatedStore);
       storeRef.current = updatedStore;
       if(!livePanesByConvRef.current.has(newConvId))livePanesByConvRef.current.set(newConvId, nextPanes);
-      await window.halfHarness.setSharedBoard(newConv.sharedBoard || '', newConvId);
+      await window.halfHarness.setSharedBoard(newConv.sharedBoard || '', newConvId, true);
       if (activeConvIdRef.current === newConvId) {
         await window.halfHarness.setActive(newConv.projectId, newConvId);
       }

@@ -736,10 +736,12 @@ export class SessionManager {
     return conversationId ? this.sharedBoardsByConv.get(conversationId) ?? '' : this.sharedBoard;
   }
 
-  setSharedBoard(content: string, conversationId?: string | null): void {
+  setSharedBoard(content: string, conversationId?: string | null, silent = false): void {
     if (conversationId) this.sharedBoardsByConv.set(conversationId, content);
     else this.sharedBoard = content;
-    this.emit({ type: 'board_updated', conversationId: conversationId ?? undefined, content });
+    if (!silent) {
+      this.emit({ type: 'board_updated', conversationId: conversationId ?? undefined, content });
+    }
   }
 
   async runPane(

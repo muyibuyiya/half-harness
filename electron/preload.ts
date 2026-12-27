@@ -281,7 +281,7 @@ export interface HalfHarnessApi {
   verifyTask: (id: string, request: VerifyRequest) => Promise<void>;
   taskAction: (id: string, action: TaskAction) => Promise<string>;
   getSharedBoard: (conversationId?: string | null) => Promise<string>;
-  setSharedBoard: (content: string, conversationId: string | null) => Promise<{ ok: boolean }>;
+  setSharedBoard: (content: string, conversationId: string | null, silent?: boolean) => Promise<{ ok: boolean }>;
   listSnapshots: () => Promise<FileSnapshotItem[]>;
   undoSnapshot: (snapshotId?: string) => Promise<{ ok: boolean; message: string }>;
   previewTurnRevert: (turnMessageIds: string[]) => Promise<TurnRevertPreview>;
@@ -455,7 +455,7 @@ const api: HalfHarnessApi = {
   verifyTask: (id, request) => ipcRenderer.invoke('tasks:verify', id, request),
   taskAction: (id, action) => ipcRenderer.invoke('tasks:act', id, action),
   getSharedBoard: (id) => ipcRenderer.invoke('board:get', id),
-  setSharedBoard: (content, id) => ipcRenderer.invoke('board:set', content, id),
+  setSharedBoard: (content, id, silent) => ipcRenderer.invoke('board:set', content, id, silent),
   listSnapshots: () => ipcRenderer.invoke('snapshots:list'),
   undoSnapshot: (snapshotId) => ipcRenderer.invoke('snapshots:undo', snapshotId),
   previewTurnRevert: (turnMessageIds) => ipcRenderer.invoke('snapshots:previewTurnRevert', turnMessageIds),
