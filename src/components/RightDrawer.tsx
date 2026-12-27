@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   ArrowRightLeft,
   AtSign,
@@ -252,19 +253,28 @@ export const RightDrawer: React.FC<{
   const startResize = (e: React.MouseEvent) => {
     e.preventDefault();
     setIsResizing(true);
+    const prevCursor = document.body.style.cursor;
+    const prevUserSelect = document.body.style.userSelect;
+    document.body.style.cursor = 'col-resize';
+    document.body.style.userSelect = 'none';
     const startX = e.clientX;
     const startW = width;
+    const maxW = Math.max(720, Math.floor(window.innerWidth * 0.65));
     const onMove = (ev: MouseEvent) => {
-      const next = Math.min(720, Math.max(320, startW + (startX - ev.clientX)));
+      const next = Math.min(maxW, Math.max(320, startW + (startX - ev.clientX)));
       setWidth(next);
     };
     const onUp = () => {
       setIsResizing(false);
+      document.body.style.cursor = prevCursor;
+      document.body.style.userSelect = prevUserSelect;
       window.removeEventListener('mousemove', onMove);
       window.removeEventListener('mouseup', onUp);
+      window.removeEventListener('blur', onUp);
     };
     window.addEventListener('mousemove', onMove);
     window.addEventListener('mouseup', onUp);
+    window.addEventListener('blur', onUp);
   };
 
   const filteredFiles = useMemo(() => {
@@ -389,7 +399,7 @@ export const RightDrawer: React.FC<{
 
   return (
     <div
-      className="relative flex h-full shrink-0 overflow-hidden"
+      className={`relative flex h-full shrink-0 ${isOpen ? 'overflow-visible' : 'overflow-hidden'}`}
       aria-hidden={!isOpen}
       style={{
         width: isOpen ? width : 0,
@@ -401,6 +411,14 @@ export const RightDrawer: React.FC<{
           : 'width 220ms cubic-bezier(0.22, 1, 0.36, 1), opacity 180ms ease, margin-left 220ms cubic-bezier(0.22, 1, 0.36, 1)'
       }}
     >
+      {isResizing &&
+        createPortal(
+          <div
+            className="fixed inset-0 z-[9999] cursor-col-resize select-none"
+            style={{ background: 'transparent' }}
+          />,
+          document.body
+        )}
       {/* Invisible Resizable Left Handle */}
       {isOpen && (
         <div
@@ -409,7 +427,9 @@ export const RightDrawer: React.FC<{
           className="group absolute -left-1.5 bottom-3 top-3 z-20 flex w-3 cursor-col-resize items-center justify-center"
         >
           <div
-            className="h-10 w-[3px] rounded-full opacity-0 transition group-hover:opacity-100"
+            className={`h-10 w-[3px] rounded-full transition-opacity ${
+              isResizing ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'
+            }`}
             style={{ backgroundColor: 'var(--hh-accent)' }}
           />
         </div>
