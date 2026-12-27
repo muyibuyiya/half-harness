@@ -84,6 +84,16 @@ export async function extractDocumentText(
   }
 
   const st = statSync(filePath);
+  if (!st.isFile()) {
+    return {
+      ok: false,
+      format: 'text',
+      fileName,
+      content: '',
+      summary: `路径不是文件: ${fileName}`,
+      error: `Path is a directory, not a file: ${filePath}`
+    };
+  }
   if (st.size > MAX_DOCUMENT_BYTES) {
     return {
       ok: false,

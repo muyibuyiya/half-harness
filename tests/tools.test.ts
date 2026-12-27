@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { McpManager } from '../electron/core/mcp';
 import { SnapshotStore } from '../electron/core/snapshots';
 import { toolRegistry } from '../electron/core/toolRegistry';
-import { executeBuiltinOrMcpTool } from '../electron/core/tools';
+import { executeBuiltinOrMcpTool, previewToolAction } from '../electron/core/tools';
 
 const tempDirs: string[] = [];
 
@@ -101,6 +101,14 @@ describe('Tools — Atomic Multi-Edit, Ripgrep Search & ToolRegistry', () => {
     expect(readFileSync(filePath, 'utf8')).toBe(
       'const a = "$& $1 $$";\r\nconst b = 20;\r\nconst c = 3;\r\n'
     );
+  });
+
+  it('never throws EISDIR in previewToolAction when edit_file/write_file receives an empty or directory path', () => {
+    const ws = makeTempDir('hh-tools-eisdir-');
+    expect(() => previewToolAction(ws, 'edit_file', { _raw: '{"path": "broken' })).not.toThrow();
+    expect(() => previewToolAction(ws, 'write_file', { _raw: '{"path": "broken' })).not.toThrow();
+    expect(() => previewToolAction(ws, 'edit_file', { path: '.' })).not.toThrow();
+    expect(() => previewToolAction(ws, 'write_file', { path: '.' })).not.toThrow();
   });
 
   it('searches workspace files with grep_files (ripgrep-backed)', async () => {

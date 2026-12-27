@@ -1361,8 +1361,13 @@ export class AgentRunner {
             const nextRepeats = candSig === probeLastSig ? probeRepeats + 1 : 1;
             if (nextRepeats >= 5) break; // let serial path handle loop guard cleanly
 
-            if (ctx.workspaceId && candidate.args.path !== undefined)
-              checkWorktreePath(pinnedWorkspaceDir, candidate.args.path);
+            if (ctx.workspaceId && candidate.args.path !== undefined) {
+              try {
+                checkWorktreePath(pinnedWorkspaceDir, candidate.args.path);
+              } catch {
+                break; // let serial path surface a clean per-tool error
+              }
+            }
             const candPreview = previewToolAction(
               pinnedWorkspaceDir,
               candidate.name,
@@ -1501,8 +1506,31 @@ export class AgentRunner {
             break;
           }
 
-          if (ctx.workspaceId && tc.args.path !== undefined)
-            checkWorktreePath(effectiveWorkspaceDir, tc.args.path);
+          if (ctx.workspaceId && tc.args.path !== undefined) {
+            try {
+              checkWorktreePath(effectiveWorkspaceDir, tc.args.path);
+            } catch (wtErr) {
+              const wtMsg = wtErr instanceof Error ? wtErr.message : String(wtErr);
+              const errRecord: ToolCallRecord = {
+                id: tc.id,
+                name: tc.name,
+                args: tc.args,
+                status: 'error',
+                risk,
+                result: wtMsg,
+                startedAt: Date.now(),
+                finishedAt: Date.now()
+              };
+              this.emit({ type: 'tool_start', paneId: ctx.paneId, messageId, toolCall: { ...errRecord } });
+              workingMessages.push({
+                role: 'tool',
+                toolCallId: tc.id,
+                toolName: tc.name,
+                content: `Error: ${wtMsg}`
+              });
+              continue;
+            }
+          }
           const preview = previewToolAction(
             effectiveWorkspaceDir,
             tc.name,

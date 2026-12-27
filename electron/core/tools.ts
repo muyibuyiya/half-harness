@@ -963,7 +963,28 @@ function applyNormalizedEdits(
   return { after, missing: [] };
 }
 
+function isRegularFile(full: string): boolean {
+  try {
+    return existsSync(full) && statSync(full).isFile();
+  } catch {
+    return false;
+  }
+}
+
 export function previewToolAction(
+  workspaceDir: string,
+  name: string,
+  args: Record<string, unknown>,
+  scratchDir?: string
+): { summary: string; diff?: string; filePath?: string } {
+  try {
+    return previewToolActionUnsafe(workspaceDir, name, args, scratchDir);
+  } catch {
+    return { summary: `${name}` };
+  }
+}
+
+function previewToolActionUnsafe(
   workspaceDir: string,
   name: string,
   args: Record<string, unknown>,
@@ -999,8 +1020,9 @@ export function previewToolAction(
 
   if (name === 'edit_file') {
     const rawPath = String(args.path ?? '');
+    if (!rawPath.trim()) return { summary: 'Edit (missing path)' };
     const full = resolveWorkspacePath(workspaceDir, rawPath, scratchDir);
-    if (existsSync(full)) {
+    if (isRegularFile(full)) {
       const before = readFileSync(full, 'utf8');
       const rawEdits = Array.isArray(args.edits) ? args.edits : null;
       const editPairs: Array<{ target: string; replacement: string }> =
@@ -1022,11 +1044,13 @@ export function previewToolAction(
 
   if (name === 'write_file') {
     const rawPath = String(args.path ?? '');
+    if (!rawPath.trim()) return { summary: 'Write (missing path)' };
     const full = resolveWorkspacePath(workspaceDir, rawPath, scratchDir);
     const content = String(args.content ?? '');
-    const before = existsSync(full) ? readFileSync(full, 'utf8') : '';
+    const existed = isRegularFile(full);
+    const before = existed ? readFileSync(full, 'utf8') : '';
     return {
-      summary: `${existsSync(full) ? 'Overwrite' : 'Create'} ${rawPath}`,
+      summary: `${existed ? 'Overwrite' : 'Create'} ${rawPath}`,
       filePath: full,
       diff: buildUnifiedDiff(rawPath, before, content)
     };
@@ -1314,8 +1338,13 @@ export async function executeBuiltinOrMcpTool(opts: {
 
   switch (name) {
     case 'read_file': {
-      const full = resolveWorkspacePath(workspaceDir, String(args.path ?? ''), defaultScratchDir);
+      const rawPath = String(args.path ?? '').trim();
+      if (!rawPath) throw new Error('Missing required "path" argument for read_file.');
+      const full = resolveWorkspacePath(workspaceDir, rawPath, defaultScratchDir);
       if (!existsSync(full)) throw new Error(`File not found: ${full}`);
+      if (statSync(full).isDirectory()) {
+        throw new Error(`Path "${rawPath}" is a directory, not a file. Use list_dir instead.`);
+      }
       if (isSupportedDocumentPath(full)) {
         const doc = await extractDocumentText(full);
         if (!doc.ok) throw new Error(doc.error ?? `Failed to read document ${full}`);
@@ -1397,8 +1426,12 @@ export async function executeBuiltinOrMcpTool(opts: {
     }
 
     case 'list_dir': {
-      const full = resolveWorkspacePath(workspaceDir, String(args.path ?? '.'), defaultScratchDir);
+      const rawPath = String(args.path ?? '.');
+      const full = resolveWorkspacePath(workspaceDir, rawPath, defaultScratchDir);
       if (!existsSync(full)) throw new Error(`Directory not found: ${full}`);
+      if (!statSync(full).isDirectory()) {
+        throw new Error(`Path "${rawPath}" is a file, not a directory. Use read_file instead.`);
+      }
       const entries = readdirSync(full, { withFileTypes: true })
         .filter((e) => e.name !== 'node_modules' && e.name !== '.git')
         .sort((a, b) => Number(b.isDirectory()) - Number(a.isDirectory()) || a.name.localeCompare(b.name))
@@ -1488,9 +1521,11 @@ export async function executeBuiltinOrMcpTool(opts: {
     }
 
     case 'edit_file': {
-      const rawPath = String(args.path ?? '');
+      const rawPath = String(args.path ?? '').trim();
+      if (!rawPath) throw new Error('Missing required "path" argument for edit_file.');
       const full = resolveWorkspacePath(workspaceDir, rawPath, defaultScratchDir);
       if (!existsSync(full)) throw new Error(`File not found: ${full}`);
+      if (!statSync(full).isFile()) throw new Error(`Path is a directory, not a file: ${rawPath}`);
       const before = readFileSync(full, 'utf8');
 
       // Support both atomic multi-edit (`edits: [{ target, replacement }]`) and single edit
@@ -1525,10 +1560,14 @@ export async function executeBuiltinOrMcpTool(opts: {
     }
 
     case 'write_file': {
-      const rawPath = String(args.path ?? '');
+      const rawPath = String(args.path ?? '').trim();
+      if (!rawPath) throw new Error('Missing required "path" argument for write_file.');
       const full = resolveWorkspacePath(workspaceDir, rawPath, defaultScratchDir);
+      if (existsSync(full) && statSync(full).isDirectory()) {
+        throw new Error(`Path is a directory, not a file: ${rawPath}`);
+      }
       const content = String(args.content ?? '');
-      const before = existsSync(full) ? readFileSync(full, 'utf8') : '';
+      const before = isRegularFile(full) ? readFileSync(full, 'utf8') : '';
       snapshotStore.recordBeforeWrite(effectiveDir, full, paneHandle, turnMessageId);
       onSnapshotsChanged();
       mkdirSync(path.dirname(full), { recursive: true });
