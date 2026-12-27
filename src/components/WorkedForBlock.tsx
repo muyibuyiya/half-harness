@@ -312,9 +312,9 @@ export const WorkedForBlock: React.FC<{
     );
   };
 
-  const RECENT_VISIBLE_LIMIT = 6;
+  const RECENT_VISIBLE_LIMIT = 12;
   const hiddenEarlierCount =
-    !showAllEntries && timelineSegments.length > 8
+    !showAllEntries && timelineSegments.length > RECENT_VISIBLE_LIMIT
       ? timelineSegments.length - RECENT_VISIBLE_LIMIT
       : 0;
   const visibleSegments =

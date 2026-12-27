@@ -4,20 +4,24 @@ import {
   BarChart3,
   Check,
   Coins,
+  Database,
   Download,
+  Flame,
   Folder,
   Gauge,
   RefreshCw,
   Search,
+  Server,
   Sparkles,
   Trash2,
   X
 } from 'lucide-react';
 import type { CustomModelPrice, HarnessConfig, UsageRecord } from '../types';
 import { ModelBrandIcon } from './ModelBrandIcon';
-import { usageRange, type TimeRange } from '../utils/usageRange';
+import { buildHeatmapCalendar, usageRange, type TimeRange } from '../utils/usageRange';
 
-type DistView = 'model' | 'project';
+type DistView = 'model' | 'provider' | 'project';
+type ChartMetric = 'tokens' | 'cost' | 'turns';
 
 const USD_TO_CNY = 7.25;
 
@@ -68,8 +72,10 @@ export const UsageTab: React.FC<{
   const [range, setRange] = useState<TimeRange>('all');
   const [projectFilter, setProjectFilter] = useState<string>('all');
   const [distView, setDistView] = useState<DistView>('model');
+  const [chartMetric, setChartMetric] = useState<ChartMetric>('tokens');
   const [historyQuery, setHistoryQuery] = useState('');
-  const [hoveredDayKey, setHoveredDayKey] = useState<string | null>(null);
+  const [hoveredBucketKey, setHoveredBucketKey] = useState<string | null>(null);
+  const [hoveredHeatmapKey, setHoveredHeatmapKey] = useState<string | null>(null);
   const [editingPriceModel, setEditingPriceModel] = useState<string | null>(null);
   const [priceInputDraft, setPriceInputDraft] = useState('');
   const [priceOutputDraft, setPriceOutputDraft] = useState('');
@@ -115,29 +121,48 @@ export const UsageTab: React.FC<{
   const stats = useMemo(() => {
     let totalInput = 0;
     let totalOutput = 0;
+    let totalCached = 0;
+    let totalSteps = 0;
+    let ttftSumMs = 0;
+    let ttftCount = 0;
     let totalCostUsd = 0;
-    let unpricedModels = new Set<string>();
+    const unpricedModels = new Set<string>();
     let speedSum = 0;
     let speedCount = 0;
     let durationSum = 0;
 
     const byModel = new Map<
       string,
-      { input: number; output: number; turns: number; costUsd: number; speedSum: number; speedCount: number; hasPrice: boolean }
+      { input: number; output: number; cached: number; turns: number; costUsd: number; speedSum: number; speedCount: number; hasPrice: boolean }
+    >();
+    const byProvider = new Map<
+      string,
+      { input: number; output: number; cached: number; turns: number; costUsd: number; speedSum: number; speedCount: number }
     >();
     const byProject = new Map<
       string,
-      { name: string; input: number; output: number; turns: number; costUsd: number }
+      { name: string; input: number; output: number; cached: number; turns: number; costUsd: number }
     >();
     const byDay = new Map<
       string,
-      { input: number; output: number; turns: number; costUsd: number }
+      { input: number; output: number; cached: number; turns: number; costUsd: number }
+    >();
+    const byHour = new Map<
+      number,
+      { input: number; output: number; cached: number; turns: number; costUsd: number }
     >();
 
     for (const r of filteredRecords) {
+      const cached = r.cachedInputTokens ?? 0;
       totalInput += r.inputTokens;
       totalOutput += r.outputTokens;
+      totalCached += cached;
+      totalSteps += r.steps ?? 0;
       durationSum += r.durationMs || 0;
+      if (typeof r.ttftMs === 'number' && r.ttftMs > 0) {
+        ttftSumMs += r.ttftMs;
+        ttftCount++;
+      }
       if (r.tokPerSec > 0) {
         speedSum += r.tokPerSec;
         speedCount++;
@@ -148,16 +173,29 @@ export const UsageTab: React.FC<{
       if (costInfo.source === 'none') unpricedModels.add(r.model);
 
       const d = dayKey(r.timestamp);
-      const prevDay = byDay.get(d) ?? { input: 0, output: 0, turns: 0, costUsd: 0 };
+      const prevDay = byDay.get(d) ?? { input: 0, output: 0, cached: 0, turns: 0, costUsd: 0 };
       prevDay.input += r.inputTokens;
       prevDay.output += r.outputTokens;
+      prevDay.cached += cached;
       prevDay.turns += 1;
       prevDay.costUsd += costInfo.usd;
       byDay.set(d, prevDay);
 
+      if (range === 'today') {
+        const hr = new Date(r.timestamp).getHours();
+        const prevHr = byHour.get(hr) ?? { input: 0, output: 0, cached: 0, turns: 0, costUsd: 0 };
+        prevHr.input += r.inputTokens;
+        prevHr.output += r.outputTokens;
+        prevHr.cached += cached;
+        prevHr.turns += 1;
+        prevHr.costUsd += costInfo.usd;
+        byHour.set(hr, prevHr);
+      }
+
       const prevM = byModel.get(r.model) ?? {
         input: 0,
         output: 0,
+        cached: 0,
         turns: 0,
         costUsd: 0,
         speedSum: 0,
@@ -166,6 +204,7 @@ export const UsageTab: React.FC<{
       };
       prevM.input += r.inputTokens;
       prevM.output += r.outputTokens;
+      prevM.cached += cached;
       prevM.turns += 1;
       prevM.costUsd += costInfo.usd;
       if (costInfo.source !== 'none') prevM.hasPrice = true;
@@ -175,47 +214,107 @@ export const UsageTab: React.FC<{
       }
       byModel.set(r.model, prevM);
 
+      const providerKey = r.endpointName || '未知提供商';
+      const prevProv = byProvider.get(providerKey) ?? {
+        input: 0,
+        output: 0,
+        cached: 0,
+        turns: 0,
+        costUsd: 0,
+        speedSum: 0,
+        speedCount: 0
+      };
+      prevProv.input += r.inputTokens;
+      prevProv.output += r.outputTokens;
+      prevProv.cached += cached;
+      prevProv.turns += 1;
+      prevProv.costUsd += costInfo.usd;
+      if (r.tokPerSec > 0) {
+        prevProv.speedSum += r.tokPerSec;
+        prevProv.speedCount += 1;
+      }
+      byProvider.set(providerKey, prevProv);
+
       const projKey = r.projectId ?? '__unbound__';
       const prevP = byProject.get(projKey) ?? {
         name: r.projectName || '未关联项目',
         input: 0,
         output: 0,
+        cached: 0,
         turns: 0,
         costUsd: 0
       };
       prevP.input += r.inputTokens;
       prevP.output += r.outputTokens;
+      prevP.cached += cached;
       prevP.turns += 1;
       prevP.costUsd += costInfo.usd;
       byProject.set(projKey, prevP);
     }
 
-    const days: Array<{
+    type ChartBucket = {
       key: string;
       label: string;
+      title: string;
       input: number;
+      cached: number;
+      uncached: number;
       output: number;
       total: number;
       turns: number;
       costUsd: number;
-    }> = [];
-    for (const ts of period.days) {
-      const k = dayKey(ts);
-      const d = new Date(ts);
-      const bucket = byDay.get(k);
-      const input = bucket?.input ?? 0;
-      const output = bucket?.output ?? 0;
-      days.push({
-        key: k,
-        label: `${d.getMonth() + 1}/${d.getDate()}`,
-        input,
-        output,
-        total: input + output,
-        turns: bucket?.turns ?? 0,
-        costUsd: bucket?.costUsd ?? 0
-      });
+      cacheHitPct: number | null;
+    };
+
+    const buckets: ChartBucket[] = [];
+    if (range === 'today') {
+      for (let h = 0; h < 24; h++) {
+        const b = byHour.get(h);
+        const input = b?.input ?? 0;
+        const cached = b?.cached ?? 0;
+        const output = b?.output ?? 0;
+        const label = `${String(h).padStart(2, '0')}:00`;
+        buckets.push({
+          key: `h-${h}`,
+          label,
+          title: `今日 ${label}–${String(h).padStart(2, '0')}:59`,
+          input,
+          cached,
+          uncached: Math.max(0, input - cached),
+          output,
+          total: input + output,
+          turns: b?.turns ?? 0,
+          costUsd: b?.costUsd ?? 0,
+          cacheHitPct: input > 0 && cached > 0 ? Math.round((cached / input) * 1000) / 10 : null
+        });
+      }
+    } else {
+      for (const ts of period.days) {
+        const k = dayKey(ts);
+        const d = new Date(ts);
+        const bucket = byDay.get(k);
+        const input = bucket?.input ?? 0;
+        const cached = bucket?.cached ?? 0;
+        const output = bucket?.output ?? 0;
+        buckets.push({
+          key: k,
+          label: `${d.getMonth() + 1}/${d.getDate()}`,
+          title: k,
+          input,
+          cached,
+          uncached: Math.max(0, input - cached),
+          output,
+          total: input + output,
+          turns: bucket?.turns ?? 0,
+          costUsd: bucket?.costUsd ?? 0,
+          cacheHitPct: input > 0 && cached > 0 ? Math.round((cached / input) * 1000) / 10 : null
+        });
+      }
     }
-    const maxDayTokens = Math.max(1, ...days.map((d) => d.total));
+
+    const maxBucketTokens = Math.max(1, ...buckets.map((d) => d.total));
+    const maxBucketCost = Math.max(0.0001, ...buckets.map((d) => d.costUsd));
+    const maxBucketTurns = Math.max(1, ...buckets.map((d) => d.turns));
 
     const modelList = Array.from(byModel.entries())
       .map(([model, info]) => ({
@@ -223,10 +322,27 @@ export const UsageTab: React.FC<{
         tokens: info.input + info.output,
         input: info.input,
         output: info.output,
+        cached: info.cached,
+        cacheHitPct: info.input > 0 && info.cached > 0 ? Math.round((info.cached / info.input) * 1000) / 10 : null,
         turns: info.turns,
         costUsd: info.costUsd,
         avgTokPerSec: info.speedCount > 0 ? Math.round((info.speedSum / info.speedCount) * 10) / 10 : 0,
         hasPrice: info.hasPrice
+      }))
+      .sort((a, b) => b.tokens - a.tokens)
+      .slice(0, 12);
+
+    const providerList = Array.from(byProvider.entries())
+      .map(([name, info]) => ({
+        name,
+        tokens: info.input + info.output,
+        input: info.input,
+        output: info.output,
+        cached: info.cached,
+        cacheHitPct: info.input > 0 && info.cached > 0 ? Math.round((info.cached / info.input) * 1000) / 10 : null,
+        turns: info.turns,
+        costUsd: info.costUsd,
+        avgTokPerSec: info.speedCount > 0 ? Math.round((info.speedSum / info.speedCount) * 10) / 10 : 0
       }))
       .sort((a, b) => b.tokens - a.tokens)
       .slice(0, 12);
@@ -238,6 +354,8 @@ export const UsageTab: React.FC<{
         tokens: info.input + info.output,
         input: info.input,
         output: info.output,
+        cached: info.cached,
+        cacheHitPct: info.input > 0 && info.cached > 0 ? Math.round((info.cached / info.input) * 1000) / 10 : null,
         turns: info.turns,
         costUsd: info.costUsd
       }))
@@ -245,10 +363,18 @@ export const UsageTab: React.FC<{
       .slice(0, 12);
 
     const totalTokens = totalInput + totalOutput;
+    const totalUncached = Math.max(0, totalInput - totalCached);
+    const cacheHitPct =
+      totalInput > 0 && totalCached > 0 ? Math.round((totalCached / totalInput) * 1000) / 10 : null;
     return {
       totalTokens,
       totalInput,
       totalOutput,
+      totalCached,
+      totalUncached,
+      cacheHitPct,
+      totalSteps,
+      avgTtftSec: ttftCount > 0 ? Math.round((ttftSumMs / ttftCount / 1000) * 10) / 10 : 0,
       turns: filteredRecords.length,
       totalCostUsd,
       unpricedCount: unpricedModels.size,
@@ -257,12 +383,47 @@ export const UsageTab: React.FC<{
         filteredRecords.length > 0
           ? Math.round((durationSum / filteredRecords.length / 1000) * 10) / 10
           : 0,
-      days,
-      maxDayTokens,
+      buckets,
+      maxBucketTokens,
+      maxBucketCost,
+      maxBucketTurns,
       modelList,
+      providerList,
       projectList
     };
-  }, [filteredRecords, customPricing, period]);
+  }, [filteredRecords, customPricing, period, range]);
+
+  const heatmap = useMemo(() => {
+    const cal = buildHeatmapCalendar(Date.now(), 26);
+    const byDate = new Map<
+      string,
+      { tokens: number; input: number; cached: number; turns: number; costUsd: number }
+    >();
+    for (const r of records) {
+      if (projectFilter !== 'all') {
+        const key = r.projectId ?? '__unbound__';
+        if (key !== projectFilter) continue;
+      }
+      const k = dayKey(r.timestamp);
+      const prev = byDate.get(k) ?? { tokens: 0, input: 0, cached: 0, turns: 0, costUsd: 0 };
+      prev.tokens += r.inputTokens + r.outputTokens;
+      prev.input += r.inputTokens;
+      prev.cached += r.cachedInputTokens ?? 0;
+      prev.turns += 1;
+      prev.costUsd += computeRecordCostUsd(r, customPricing).usd;
+      byDate.set(k, prev);
+    }
+    let maxDaily = 0;
+    let activeDays = 0;
+    for (const col of cal.columns) {
+      for (const cell of col) {
+        const v = byDate.get(cell.key)?.tokens ?? 0;
+        if (v > 0) activeDays++;
+        if (v > maxDaily) maxDaily = v;
+      }
+    }
+    return { ...cal, byDate, maxDaily, activeDays };
+  }, [records, projectFilter, customPricing]);
 
   const visibleHistory = useMemo(() => {
     const q = historyQuery.trim().toLowerCase();
@@ -277,10 +438,16 @@ export const UsageTab: React.FC<{
     return list.slice(0, 40);
   }, [filteredRecords, historyQuery]);
 
-  const hoveredDay = useMemo(
-    () => stats.days.find((d) => d.key === hoveredDayKey) ?? null,
-    [stats.days, hoveredDayKey]
+  const hoveredBucket = useMemo(
+    () => stats.buckets.find((d) => d.key === hoveredBucketKey) ?? null,
+    [stats.buckets, hoveredBucketKey]
   );
+
+  const hoveredHeatmapInfo = useMemo(() => {
+    if (!hoveredHeatmapKey) return null;
+    const entry = heatmap.byDate.get(hoveredHeatmapKey);
+    return { key: hoveredHeatmapKey, entry };
+  }, [heatmap.byDate, hoveredHeatmapKey]);
 
   const openPriceEditor = (model: string) => {
     const existing = customPricing[model];
@@ -323,8 +490,11 @@ export const UsageTab: React.FC<{
     onNotice('已清空本地历史用量记录。');
   };
 
-  const inputRatio =
-    stats.totalTokens > 0 ? Math.round((stats.totalInput / stats.totalTokens) * 100) : 0;
+  const cachedRatio =
+    stats.totalTokens > 0 ? Math.round((stats.totalCached / stats.totalTokens) * 100) : 0;
+  const uncachedRatio =
+    stats.totalTokens > 0 ? Math.round((stats.totalUncached / stats.totalTokens) * 100) : 0;
+  const outputRatio = Math.max(0, 100 - cachedRatio - uncachedRatio);
 
   return (
     <div className="space-y-4">
@@ -435,8 +605,8 @@ export const UsageTab: React.FC<{
         </div>
       </div>
 
-      {/* 3 Upgraded KPI Cards */}
-      <div className="grid grid-cols-3 gap-3">
+      {/* 4 Upgraded KPI Cards */}
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         <div
           className="rounded-2xl p-3.5"
           style={{
@@ -459,8 +629,34 @@ export const UsageTab: React.FC<{
             className="mt-2 flex h-1 w-full overflow-hidden rounded-full"
             style={{ backgroundColor: 'var(--hh-well)' }}
           >
-            <div style={{ width: `${inputRatio}%`, backgroundColor: 'var(--hh-accent)' }} />
-            <div style={{ width: `${100 - inputRatio}%`, backgroundColor: '#0ea5e9' }} />
+            {cachedRatio > 0 && <div style={{ width: `${cachedRatio}%`, backgroundColor: '#10b981' }} />}
+            {uncachedRatio > 0 && <div style={{ width: `${uncachedRatio}%`, backgroundColor: 'var(--hh-accent)' }} />}
+            {outputRatio > 0 && <div style={{ width: `${outputRatio}%`, backgroundColor: '#0ea5e9' }} />}
+          </div>
+        </div>
+
+        <div
+          className="rounded-2xl p-3.5"
+          style={{
+            backgroundColor: 'var(--hh-card)',
+            border: '1px solid var(--hh-border)',
+            boxShadow: 'var(--hh-bevel)'
+          }}
+        >
+          <div className="flex items-center justify-between text-[11.5px] font-medium" style={{ color: 'var(--hh-fg-muted)' }}>
+            <span>缓存命中率</span>
+            <Database className="h-3.5 w-3.5 opacity-60" />
+          </div>
+          <div
+            className="tabular-nums mt-1 text-[18px] font-semibold"
+            style={{ color: stats.cacheHitPct != null ? '#10b981' : 'var(--hh-fg)' }}
+          >
+            {stats.cacheHitPct != null ? `${stats.cacheHitPct}%` : '—'}
+          </div>
+          <div className="tabular-nums mt-1 text-[11px]" style={{ color: 'var(--hh-fg-subtle)' }}>
+            {stats.totalCached > 0
+              ? `缓存 ${formatTokens(stats.totalCached)} · 未命中 ${formatTokens(stats.totalUncached)}`
+              : '占提示词（新请求起统计）'}
           </div>
         </div>
 
@@ -478,10 +674,15 @@ export const UsageTab: React.FC<{
           </div>
           <div className="tabular-nums mt-1 text-[18px] font-semibold" style={{ color: 'var(--hh-fg)' }}>
             {stats.turns} 轮
+            {stats.totalSteps > 0 && (
+              <span className="ml-1.5 text-[12px] font-normal" style={{ color: 'var(--hh-fg-muted)' }}>
+                · {stats.totalSteps} 步
+              </span>
+            )}
           </div>
           <div className="tabular-nums mt-1 text-[11px]" style={{ color: 'var(--hh-fg-subtle)' }}>
             {stats.avgTokPerSec > 0
-              ? `均速 ${stats.avgTokPerSec} tok/s · 均 ${stats.avgDurationSec}s`
+              ? `均速 ${stats.avgTokPerSec} t/s${stats.avgTtftSec > 0 ? ` · 首字 ${stats.avgTtftSec}s` : ` · 均 ${stats.avgDurationSec}s`}`
               : stats.avgDurationSec > 0
                 ? `平均耗时 ${stats.avgDurationSec}s`
                 : '暂无速度记录'}
@@ -505,7 +706,7 @@ export const UsageTab: React.FC<{
           </div>
           <div className="mt-1 text-[11px]" style={{ color: 'var(--hh-fg-subtle)' }}>
             {stats.unpricedCount > 0
-              ? `${stats.unpricedCount} 个模型未匹配单价，可在下方配置`
+              ? `${stats.unpricedCount} 个模型未匹配单价`
               : stats.turns > 0
                 ? currency === 'CNY'
                   ? `按汇率 1:${USD_TO_CNY} 折算`
@@ -515,82 +716,136 @@ export const UsageTab: React.FC<{
         </div>
       </div>
 
-      {/* Stacked Input/Output Trend Chart with Custom Hover Banner */}
+      {/* Hourly (Today) / Daily Trend Chart with Metric Switcher */}
       <div
         className="rounded-2xl p-4"
         style={{ backgroundColor: 'var(--hh-card)', border: '1px solid var(--hh-border)' }}
       >
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2 text-[12px]">
-          <div className="flex items-center gap-3">
+          <div className="flex flex-wrap items-center gap-2.5">
             <span className="inline-flex items-center gap-1.5 font-medium" style={{ color: 'var(--hh-fg)' }}>
               <BarChart3 className="h-3.5 w-3.5" style={{ color: 'var(--hh-accent)' }} />
-              近 {stats.days.length} 天 Token 趋势
+              {range === 'today' ? '今日 24 小时分时趋势' : `近 ${stats.buckets.length} 天趋势`}
             </span>
-            <span className="inline-flex items-center gap-1 text-[10.5px]" style={{ color: 'var(--hh-fg-subtle)' }}>
-              <span className="h-2 w-2 rounded-xs" style={{ backgroundColor: 'var(--hh-accent)' }} />
-              输入
-            </span>
-            <span className="inline-flex items-center gap-1 text-[10.5px]" style={{ color: 'var(--hh-fg-subtle)' }}>
-              <span className="h-2 w-2 rounded-xs" style={{ backgroundColor: '#0ea5e9' }} />
-              输出
-            </span>
+            <div className="hh-segmented text-[10.5px]">
+              {(
+                [
+                  ['tokens', 'Token'],
+                  ['cost', '费用'],
+                  ['turns', '轮次']
+                ] as const
+              ).map(([m, lbl]) => (
+                <button
+                  key={m}
+                  type="button"
+                  data-active={chartMetric === m}
+                  onClick={() => setChartMetric(m)}
+                  className="hh-segmented-item px-2 py-0.5"
+                >
+                  {lbl}
+                </button>
+              ))}
+            </div>
+            {chartMetric === 'tokens' && (
+              <div className="flex items-center gap-2 text-[10.5px]" style={{ color: 'var(--hh-fg-subtle)' }}>
+                <span className="inline-flex items-center gap-1">
+                  <span className="h-2 w-2 rounded-xs" style={{ backgroundColor: '#10b981' }} />
+                  缓存
+                </span>
+                <span className="inline-flex items-center gap-1">
+                  <span className="h-2 w-2 rounded-xs" style={{ backgroundColor: 'var(--hh-accent)' }} />
+                  输入
+                </span>
+                <span className="inline-flex items-center gap-1">
+                  <span className="h-2 w-2 rounded-xs" style={{ backgroundColor: '#0ea5e9' }} />
+                  输出
+                </span>
+              </div>
+            )}
           </div>
 
           <div className="tabular-nums text-[11px]" style={{ color: 'var(--hh-fg-muted)' }}>
-            {hoveredDay ? (
+            {hoveredBucket ? (
               <span>
-                <strong style={{ color: 'var(--hh-fg)' }}>{hoveredDay.key}</strong> · 输入{' '}
-                {formatTokens(hoveredDay.input)} / 输出 {formatTokens(hoveredDay.output)} ·{' '}
-                {hoveredDay.turns} 轮
-                {hoveredDay.costUsd > 0 ? ` · ${formatMoney(hoveredDay.costUsd, currency)}` : ''}
+                <strong style={{ color: 'var(--hh-fg)' }}>{hoveredBucket.title}</strong> · 总计{' '}
+                {formatTokens(hoveredBucket.total)}
+                {hoveredBucket.cacheHitPct != null ? ` · 缓存 ${hoveredBucket.cacheHitPct}%` : ''} ·{' '}
+                {hoveredBucket.turns} 轮
+                {hoveredBucket.costUsd > 0 ? ` · ${formatMoney(hoveredBucket.costUsd, currency)}` : ''}
               </span>
             ) : (
               <span style={{ color: 'var(--hh-fg-subtle)' }}>
-                峰值 {formatTokens(stats.maxDayTokens)} tok（悬停查看每日明细）
+                峰值{' '}
+                {chartMetric === 'tokens'
+                  ? `${formatTokens(stats.maxBucketTokens)} tok`
+                  : chartMetric === 'cost'
+                    ? formatMoney(stats.maxBucketCost, currency)
+                    : `${stats.maxBucketTurns} 轮`}
+                （悬停查看明细）
               </span>
             )}
           </div>
         </div>
 
-        <div className="flex h-24 items-end gap-1">
-          {stats.days.map((d, idx) => {
-            const totalPct =
-              d.total > 0 ? Math.max(8, Math.round((d.total / stats.maxDayTokens) * 100)) : 3;
-            const outShare = d.total > 0 ? Math.round((d.output / d.total) * 100) : 0;
-            const isHovered = hoveredDayKey === d.key;
-            const showLabel = stats.days.length <= 14 || idx % 5 === 0 || idx === stats.days.length - 1;
+        <div className="flex h-28 items-end gap-1">
+          {stats.buckets.map((b, idx) => {
+            const val =
+              chartMetric === 'tokens' ? b.total : chartMetric === 'cost' ? b.costUsd : b.turns;
+            const maxVal =
+              chartMetric === 'tokens'
+                ? stats.maxBucketTokens
+                : chartMetric === 'cost'
+                  ? stats.maxBucketCost
+                  : stats.maxBucketTurns;
+            const totalPct = val > 0 ? Math.max(8, Math.round((val / maxVal) * 100)) : 3;
+            const outShare = b.total > 0 ? Math.round((b.output / b.total) * 100) : 0;
+            const cacheShare = b.total > 0 ? Math.round((b.cached / b.total) * 100) : 0;
+            const isHovered = hoveredBucketKey === b.key;
+            const showLabel =
+              range === 'today'
+                ? idx % 4 === 0
+                : stats.buckets.length <= 14 || idx % 5 === 0 || idx === stats.buckets.length - 1;
             return (
               <div
-                key={d.key}
-                onMouseEnter={() => setHoveredDayKey(d.key)}
-                onMouseLeave={() => setHoveredDayKey(null)}
+                key={b.key}
+                onMouseEnter={() => setHoveredBucketKey(b.key)}
+                onMouseLeave={() => setHoveredBucketKey(null)}
                 className="flex flex-1 cursor-pointer flex-col items-center gap-1"
               >
-                <div className="flex h-[74px] w-full items-end">
+                <div className="flex h-[88px] w-full items-end">
                   <div
                     className="flex w-full flex-col justify-end overflow-hidden rounded-t-md transition-all"
                     style={{
                       height: `${totalPct}%`,
-                      opacity: d.total > 0 ? (isHovered ? 1 : 0.85) : 0.5,
-                      backgroundColor: d.total > 0 ? 'transparent' : 'var(--hh-muted)'
+                      opacity: val > 0 ? (isHovered ? 1 : 0.88) : 0.45,
+                      backgroundColor: val > 0 ? 'transparent' : 'var(--hh-muted)'
                     }}
                   >
-                    {d.total > 0 && (
+                    {val > 0 && chartMetric === 'tokens' ? (
                       <>
                         {outShare > 0 && (
+                          <div style={{ height: `${Math.max(5, outShare)}%`, backgroundColor: '#0ea5e9' }} />
+                        )}
+                        {b.uncached > 0 && (
                           <div
                             style={{
-                              height: `${Math.max(6, outShare)}%`,
-                              backgroundColor: '#0ea5e9'
+                              height: `${Math.max(5, 100 - outShare - cacheShare)}%`,
+                              backgroundColor: 'var(--hh-accent)'
                             }}
                           />
                         )}
-                        <div
-                          className="flex-1"
-                          style={{ backgroundColor: 'var(--hh-accent)' }}
-                        />
+                        {cacheShare > 0 && (
+                          <div className="flex-1" style={{ backgroundColor: '#10b981' }} />
+                        )}
                       </>
-                    )}
+                    ) : val > 0 ? (
+                      <div
+                        className="h-full w-full"
+                        style={{
+                          backgroundColor: chartMetric === 'cost' ? '#10b981' : 'var(--hh-accent)'
+                        }}
+                      />
+                    ) : null}
                   </div>
                 </div>
                 <span
@@ -600,7 +855,7 @@ export const UsageTab: React.FC<{
                     visibility: showLabel ? 'visible' : 'hidden'
                   }}
                 >
-                  {d.label}
+                  {b.label}
                 </span>
               </div>
             );
@@ -608,15 +863,147 @@ export const UsageTab: React.FC<{
         </div>
       </div>
 
-      {/* Distribution: By Model (with inline Custom Pricing) / By Project */}
-      {(stats.modelList.length > 0 || stats.projectList.length > 0) && (
+      {/* 6-Month Usage Heatmap (GitHub Contribution Calendar Style) */}
+      <div
+        className="rounded-2xl p-4"
+        style={{ backgroundColor: 'var(--hh-card)', border: '1px solid var(--hh-border)' }}
+      >
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2 text-[12px]">
+          <div className="flex items-center gap-2">
+            <Flame className="h-3.5 w-3.5" style={{ color: 'var(--hh-accent)' }} />
+            <span className="font-medium" style={{ color: 'var(--hh-fg)' }}>
+              用量热力图
+            </span>
+            <span className="text-[11px]" style={{ color: 'var(--hh-fg-subtle)' }}>
+              近 6 个月活跃 {heatmap.activeDays} 天
+            </span>
+          </div>
+
+          <div className="flex items-center gap-3 text-[11px]">
+            {hoveredHeatmapInfo ? (
+              <span className="tabular-nums" style={{ color: 'var(--hh-fg-muted)' }}>
+                <strong style={{ color: 'var(--hh-fg)' }}>{hoveredHeatmapInfo.key}</strong> ·{' '}
+                {hoveredHeatmapInfo.entry
+                  ? `${formatTokens(hoveredHeatmapInfo.entry.tokens)} tok · ${hoveredHeatmapInfo.entry.turns} 轮${
+                      hoveredHeatmapInfo.entry.input > 0 && hoveredHeatmapInfo.entry.cached > 0
+                        ? ` · 缓存 ${Math.round((hoveredHeatmapInfo.entry.cached / hoveredHeatmapInfo.entry.input) * 1000) / 10}%`
+                        : ''
+                    }`
+                  : '无用量记录'}
+              </span>
+            ) : (
+              <div className="flex items-center gap-1" style={{ color: 'var(--hh-fg-subtle)' }}>
+                <span>少</span>
+                {[0, 0.22, 0.45, 0.72, 1].map((lvl, idx) => (
+                  <span
+                    key={idx}
+                    className="h-2.5 w-2.5 rounded-[3px]"
+                    style={{
+                      backgroundColor:
+                        lvl === 0
+                          ? 'var(--hh-well)'
+                          : `color-mix(in srgb, var(--hh-accent) ${Math.round(lvl * 100)}%, var(--hh-well))`
+                    }}
+                  />
+                ))}
+                <span>多</span>
+              </div>
+            )}
+          </div>
+        </div>
+
+        <div className="overflow-x-auto pb-1">
+          <div className="inline-flex min-w-full flex-col gap-1">
+            {/* Month labels row */}
+            <div className="flex items-center pl-7 text-[10px]" style={{ color: 'var(--hh-fg-subtle)' }}>
+              <div className="grid flex-1 gap-1" style={{ gridTemplateColumns: `repeat(${heatmap.columns.length}, minmax(10px, 1fr))` }}>
+                {heatmap.columns.map((_, colIdx) => {
+                  const found = heatmap.monthLabels.find((m) => m.colIndex === colIdx);
+                  return (
+                    <span key={colIdx} className="truncate leading-none">
+                      {found ? found.label : ''}
+                    </span>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* 7 weekday rows × 26 week columns */}
+            <div className="flex items-stretch gap-1.5">
+              <div
+                className="grid w-6 shrink-0 grid-rows-7 gap-1 text-[9.5px] leading-none"
+                style={{ color: 'var(--hh-fg-subtle)' }}
+              >
+                <span className="flex items-center">周一</span>
+                <span />
+                <span className="flex items-center">周三</span>
+                <span />
+                <span className="flex items-center">周五</span>
+                <span />
+                <span className="flex items-center">周日</span>
+              </div>
+
+              <div
+                className="grid flex-1 gap-1"
+                style={{ gridTemplateColumns: `repeat(${heatmap.columns.length}, minmax(10px, 1fr))` }}
+              >
+                {heatmap.columns.map((col, colIdx) => (
+                  <div key={colIdx} className="grid grid-rows-7 gap-1">
+                    {col.map((cell) => {
+                      const entry = heatmap.byDate.get(cell.key);
+                      const tokens = entry?.tokens ?? 0;
+                      const ratio =
+                        tokens > 0 && heatmap.maxDaily > 0 ? tokens / heatmap.maxDaily : 0;
+                      const levelPct =
+                        tokens === 0
+                          ? 0
+                          : ratio < 0.2
+                            ? 24
+                            : ratio < 0.45
+                              ? 48
+                              : ratio < 0.75
+                                ? 74
+                                : 100;
+                      const isHov = hoveredHeatmapKey === cell.key;
+                      return (
+                        <div
+                          key={cell.key}
+                          onMouseEnter={() => !cell.isFuture && setHoveredHeatmapKey(cell.key)}
+                          onMouseLeave={() => setHoveredHeatmapKey(null)}
+                          className="aspect-square w-full rounded-[3px] transition-transform"
+                          style={{
+                            opacity: cell.isFuture ? 0.22 : 1,
+                            transform: isHov ? 'scale(1.18)' : undefined,
+                            backgroundColor:
+                              levelPct === 0
+                                ? 'var(--hh-well)'
+                                : `color-mix(in srgb, var(--hh-accent) ${levelPct}%, var(--hh-well))`,
+                            outline: isHov ? '1.5px solid var(--hh-accent)' : undefined
+                          }}
+                        />
+                      );
+                    })}
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* Distribution: By Model / By Provider / By Project */}
+      {(stats.modelList.length > 0 || stats.providerList.length > 0 || stats.projectList.length > 0) && (
         <div
           className="rounded-2xl p-4"
           style={{ backgroundColor: 'var(--hh-card)', border: '1px solid var(--hh-border)' }}
         >
           <div className="mb-3 flex items-center justify-between">
             <span className="text-[12.5px] font-medium" style={{ color: 'var(--hh-fg)' }}>
-              {distView === 'model' ? '按模型分布与单价' : '按项目分布'}
+              {distView === 'model'
+                ? '按模型分布与单价'
+                : distView === 'provider'
+                  ? '按提供商分布'
+                  : '按项目分布'}
             </span>
             <div className="hh-segmented text-[11px]">
               <button
@@ -626,6 +1013,14 @@ export const UsageTab: React.FC<{
                 className="hh-segmented-item px-2.5 py-0.5"
               >
                 按模型
+              </button>
+              <button
+                type="button"
+                data-active={distView === 'provider'}
+                onClick={() => setDistView('provider')}
+                className="hh-segmented-item px-2.5 py-0.5"
+              >
+                按提供商
               </button>
               <button
                 type="button"
@@ -672,6 +1067,7 @@ export const UsageTab: React.FC<{
                           style={{ color: 'var(--hh-fg-muted)' }}
                         >
                           {formatTokens(m.tokens)} tok · {m.turns} 轮
+                          {m.cacheHitPct != null ? ` · 缓存 ${m.cacheHitPct}%` : ''}
                           {m.avgTokPerSec > 0 ? ` · ${m.avgTokPerSec} t/s` : ''}
                           {m.costUsd > 0 ? ` · ${formatMoney(m.costUsd, currency)}` : ''}
                         </span>
@@ -771,6 +1167,47 @@ export const UsageTab: React.FC<{
                 );
               })}
             </div>
+          ) : distView === 'provider' ? (
+            <div className="space-y-2.5">
+              {stats.providerList.map((prov) => {
+                const ratio =
+                  stats.totalTokens > 0 ? Math.round((prov.tokens / stats.totalTokens) * 100) : 0;
+                return (
+                  <div key={prov.name} className="space-y-1">
+                    <div className="flex items-center justify-between text-[12px]">
+                      <span
+                        className="flex min-w-0 items-center gap-1.5 truncate font-medium"
+                        style={{ color: 'var(--hh-fg)' }}
+                      >
+                        <Server className="h-3.5 w-3.5 shrink-0 opacity-70" />
+                        <span className="truncate">{prov.name}</span>
+                      </span>
+                      <span
+                        className="tabular-nums shrink-0 text-[11.5px]"
+                        style={{ color: 'var(--hh-fg-muted)' }}
+                      >
+                        {formatTokens(prov.tokens)} tok · {prov.turns} 轮
+                        {prov.cacheHitPct != null ? ` · 缓存 ${prov.cacheHitPct}%` : ''}
+                        {prov.avgTokPerSec > 0 ? ` · ${prov.avgTokPerSec} t/s` : ''}
+                        {prov.costUsd > 0 ? ` · ${formatMoney(prov.costUsd, currency)}` : ''}
+                      </span>
+                    </div>
+                    <div
+                      className="h-1.5 w-full overflow-hidden rounded-full"
+                      style={{ backgroundColor: 'var(--hh-well)' }}
+                    >
+                      <div
+                        className="h-full rounded-full"
+                        style={{
+                          width: `${Math.max(2, ratio)}%`,
+                          backgroundColor: '#10b981'
+                        }}
+                      />
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
           ) : (
             <div className="space-y-2.5">
               {stats.projectList.map((p) => {
@@ -791,6 +1228,7 @@ export const UsageTab: React.FC<{
                         style={{ color: 'var(--hh-fg-muted)' }}
                       >
                         {formatTokens(p.tokens)} tok · {p.turns} 轮
+                        {p.cacheHitPct != null ? ` · 缓存 ${p.cacheHitPct}%` : ''}
                         {p.costUsd > 0 ? ` · ${formatMoney(p.costUsd, currency)}` : ''}
                       </span>
                     </div>

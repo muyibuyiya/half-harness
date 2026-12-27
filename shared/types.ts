@@ -574,6 +574,10 @@ export interface UsageRecord {
   model: string;
   inputTokens: number;
   outputTokens: number;
+  cachedInputTokens?: number;
+  cacheWriteTokens?: number;
+  steps?: number;
+  ttftMs?: number;
   durationMs: number;
   tokPerSec: number;
   estimatedCostUsd?: number;

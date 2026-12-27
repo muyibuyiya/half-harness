@@ -1691,6 +1691,10 @@ export class AgentRunner {
           model: activeModel,
           inputTokens: totalInputTokens,
           outputTokens: totalOutputTokens,
+          cachedInputTokens: totalCachedInputTokens || undefined,
+          cacheWriteTokens: totalCacheWriteTokens || undefined,
+          steps: totalSteps || undefined,
+          ttftMs,
           durationMs,
           tokPerSec,
           estimatedCostUsd
