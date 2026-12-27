@@ -1,7 +1,9 @@
 import React, { useEffect, useState } from 'react';
 import {
   ArrowLeft,
+  ArrowLeftFromLine,
   ArrowRight,
+  ArrowRightFromLine,
   Briefcase,
   Check,
   Code2,
@@ -12,8 +14,7 @@ import {
   Layers,
   Puzzle,
   Shield,
-  Sparkles,
-  Terminal
+  Sparkles
 } from 'lucide-react';
 import type {
   ApprovalMode,
@@ -24,6 +25,7 @@ import type {
   ThemeMode
 } from '../types';
 import { BrandLogo } from './BrandLogo';
+import { HalfSkyIcon } from './HalfSkyIcon';
 
 const THEMES: Array<{ id: ThemeMode; name: string; desc: string; bg: string }> = [
   { id: 'light', name: '浅色', desc: '简洁明亮，适合日间使用', bg: '#f5f6f8' },
@@ -54,26 +56,26 @@ const FEATURES = [
   {
     icon: Cpu,
     color: '#2f75c3',
-    title: '全协议多模型一等公民',
-    desc: '原生兼容 OpenAI Responses / Chat、Anthropic 缓存与本机 CLI，自动识别思考档位与上下文容量。'
+    title: '全协议模型与本地 CLI 桥接',
+    desc: '原生兼容 OpenAI / Anthropic / DeepSeek 与 Codex、Claude、Gemini、OpenCode、dsh 等本机 CLI，自动记忆主力模型。'
   },
   {
     icon: Layers,
     color: '#7c3aed',
     title: '编排器与协奏多屏协作',
-    desc: '既可主力规划 + 轻量执行自动分派，也可同屏开启多个模型通过共享黑板与总线自由讨论。'
+    desc: '支持单窗无头子代理并行派发与多屏协奏互审，共享黑板与隔离 Git Worktree 让长任务井然有序。'
   },
   {
-    icon: Terminal,
+    icon: HalfSkyIcon,
     color: '#0d9488',
-    title: '持久化检查点与真 PTY 终端',
-    desc: '支持跨重启回溯任意轮次的文件改动（不污染 Git 历史），内置 ConPTY 真终端与内置浏览器。'
+    title: 'HalfSky 桌面操控与动态工作区',
+    desc: '支持观察/指引/执行三模式控屏；右侧动态多标签工作区默认向右外扩窗口，内置多页签浏览器、终端与 Diff 批注。'
   },
   {
     icon: Puzzle,
     color: '#d97706',
-    title: '跨端插件兼容与共创模式',
-    desc: '一键导入 AGY / Claude / Codex / Cursor 技能，还可用自然语言现场编写自定义工具与 UI 面板。'
+    title: '持久化回滚与 IDE 伴侣联动',
+    desc: '支持按轮次安全回滚文件改动，配套 VS Code / Cursor / Windsurf / Antigravity 轻桥接扩展与可编程插件生态。'
   }
 ];
 
@@ -261,7 +263,7 @@ export const OnboardingModal: React.FC<{
 
               <div>
                 <div className="mb-2 text-[12px] font-medium" style={{ color: 'var(--hh-fg-muted)' }}>
-                  默认工作布局
+                  默认工作布局与右侧栏展开方式
                 </div>
                 <div className="grid grid-cols-2 gap-2.5">
                   {(
@@ -290,6 +292,43 @@ export const OnboardingModal: React.FC<{
                         />
                         <div>
                           <div className="text-[12.5px] font-medium" style={{ color: 'var(--hh-fg)' }}>
+                            {label}
+                          </div>
+                          <div className="text-[10.5px]" style={{ color: 'var(--hh-fg-muted)' }}>
+                            {desc}
+                          </div>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+                <div className="mt-2 grid grid-cols-2 gap-2.5">
+                  {(
+                    [
+                      ['outward', ArrowRightFromLine, '向右外扩窗口（推荐）', '打开右侧栏不挤占对话区'],
+                      ['inward', ArrowLeftFromLine, '向左挤占对话', '保持应用窗口总宽不变']
+                    ] as const
+                  ).map(([mode, Icon, label, desc]) => {
+                    const active = (config.rightDrawerExpandMode ?? 'outward') === mode;
+                    return (
+                      <button
+                        key={mode}
+                        type="button"
+                        onClick={() => void onUpdateConfig({ rightDrawerExpandMode: mode })}
+                        className="flex items-center gap-2.5 rounded-2xl p-2.5 text-left transition"
+                        style={{
+                          backgroundColor: active ? 'var(--hh-accent-soft)' : 'var(--hh-card)',
+                          border: active
+                            ? '1.5px solid var(--hh-accent)'
+                            : '1px solid var(--hh-border)'
+                        }}
+                      >
+                        <Icon
+                          className="h-4 w-4 shrink-0"
+                          style={{ color: active ? 'var(--hh-accent)' : 'var(--hh-fg-muted)' }}
+                        />
+                        <div>
+                          <div className="text-[12px] font-medium" style={{ color: 'var(--hh-fg)' }}>
                             {label}
                           </div>
                           <div className="text-[10.5px]" style={{ color: 'var(--hh-fg-muted)' }}>
@@ -377,6 +416,51 @@ export const OnboardingModal: React.FC<{
                   })}
                 </div>
               </div>
+
+              <div
+                className="rounded-2xl px-4 py-3"
+                style={{ backgroundColor: 'var(--hh-card)', border: '1px solid var(--hh-border)' }}
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <div className="text-[12.5px] font-medium" style={{ color: 'var(--hh-fg)' }}>
+                      单轮最大执行步数
+                    </div>
+                    <div className="mt-0.5 text-[11px]" style={{ color: 'var(--hh-fg-muted)' }}>
+                      达到上限后柔和暂停并可一键继续（重复死循环仍受安全拦截保护）
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {(
+                      [
+                        [60, '60 步'],
+                        [200, '200 步（推荐）'],
+                        [500, '500 步'],
+                        [0, '无限制']
+                      ] as const
+                    ).map(([val, label]) => {
+                      const active = (config.maxStepsPerTurn ?? 200) === val;
+                      return (
+                        <button
+                          key={val}
+                          type="button"
+                          onClick={() => void onUpdateConfig({ maxStepsPerTurn: val })}
+                          className="rounded-full px-2.5 py-1 text-[11.5px] font-medium transition"
+                          style={{
+                            backgroundColor: active ? 'var(--hh-accent-soft)' : 'var(--hh-well)',
+                            color: active ? 'var(--hh-accent)' : 'var(--hh-fg-secondary)',
+                            border: active
+                              ? '1px solid var(--hh-accent)'
+                              : '1px solid var(--hh-border)'
+                          }}
+                        >
+                          {label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
             </div>
           )}
 
@@ -405,7 +489,7 @@ export const OnboardingModal: React.FC<{
                     <div className="mt-0.5 text-[11.5px]" style={{ color: 'var(--hh-fg-muted)' }}>
                       {config.endpoints.length > 0
                         ? `已配置 ${config.endpoints.length} 个提供商，点击管理或继续添加`
-                        : '支持 OpenAI / Anthropic / DeepSeek / 本地模型，密钥经系统安全存储加密'}
+                        : '支持 OpenAI / Anthropic / DeepSeek 与 Codex / Claude / Gemini / OpenCode / dsh 本机 CLI'}
                     </div>
                   </div>
                 </div>
@@ -445,7 +529,7 @@ export const OnboardingModal: React.FC<{
                       {projectCount > 0 ? `已挂载 ${projectCount} 个本地项目` : '挂载第一个本地项目文件夹（可选）'}
                     </div>
                     <div className="mt-0.5 text-[11.5px]" style={{ color: 'var(--hh-fg-muted)' }}>
-                      不选择也可直接对话，写入文件时会自动在默认项目目录下按日期创建
+                      不选择也可直接自由对话，仅在需要写文件时按会话独立保存，不会自动生成杂乱项目
                     </div>
                   </div>
                 </div>

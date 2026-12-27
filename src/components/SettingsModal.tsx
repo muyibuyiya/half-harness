@@ -37,6 +37,8 @@ import { UsageTab } from './UsageTab';
 import { AppearanceSettingsTab } from './settings/AppearanceSettingsTab';
 import { EnsembleSettingsTab, OrchestratorSettingsTab } from './settings/CollabSettingsTabs';
 import { RemoteSettingsTab } from './settings/RemoteSettingsTab';
+import { RuntimeSettings } from './RuntimeControls';
+import { ToggleSwitch } from './settings/shared';
 import { HalfSkyIcon } from './HalfSkyIcon';
 import { GeneralSettingsTab } from './settings/GeneralSettingsTab';
 import { AssistSettingsTab } from './settings/AssistantSettings';
@@ -182,7 +184,12 @@ export const SettingsModal: React.FC<{
       {
         title: t('set.groupSystem'),
         items: [
-          ...(remote ? [{ id:'environment' as SettingsTab,label:'运行环境',icon:SquareTerminal,keywords:'remote beta 手机 远程控制 扫码 设备 配对 网络' }] : []),
+          {
+            id: 'environment' as SettingsTab,
+            label: '运行环境',
+            icon: SquareTerminal,
+            keywords: '运行环境 并发 上限 分屏 调度 后台 remote beta 手机 远程控制 扫码 设备 配对 网络'
+          },
           { id: 'mcp' as SettingsTab, label: t('set.mcp'), icon: Plug, keywords: 'gdbox claude codex mcp stdio 导入' }
         ]
       }
@@ -398,7 +405,32 @@ export const SettingsModal: React.FC<{
                 </div>
               )}
 
-              {remote && tab === 'environment' && <RemoteSettingsTab/>}
+              {tab === 'environment' && (
+                <div className="space-y-6">
+                  <div className="pr-10">
+                    <h2 className="text-[18px] font-semibold" style={{ color: 'var(--hh-fg)' }}>
+                      运行环境
+                    </h2>
+                    <p className="mt-1 text-[12.5px]" style={{ color: 'var(--hh-fg-muted)' }}>
+                      管理后台推理调度并发上限、关闭提醒及本机运行态扩展能力。
+                    </p>
+                  </div>
+                  <div
+                    className="overflow-hidden rounded-2xl"
+                    style={{
+                      backgroundColor: 'var(--hh-card)',
+                      border: '1px solid var(--hh-border)'
+                    }}
+                  >
+                    <RuntimeSettings
+                      Toggle={ToggleSwitch}
+                      config={config}
+                      update={onUpdateConfig}
+                    />
+                  </div>
+                  {remote && <RemoteSettingsTab />}
+                </div>
+              )}
               {tab === 'general' && (
                 <GeneralSettingsTab
                   config={config}

@@ -2,7 +2,6 @@ import React from 'react';
 import { Briefcase, Code2 } from 'lucide-react';
 import type { HarnessConfig, UpdateCheckResult } from '../../types';
 import { useI18n } from '../../i18n';
-import { RuntimeSettings } from '../RuntimeControls';
 import { UpdateCard } from '../UpdateCard';
 import { SegmentedPill, ToggleSwitch } from './shared';
 
@@ -193,7 +192,6 @@ export const GeneralSettingsTab: React.FC<{
               onChange={(v) => void onUpdateConfig({ minimizeToTray: v })}
             />
           </div>
-          <RuntimeSettings Toggle={ToggleSwitch} config={config} update={onUpdateConfig} />
 
           <div
             className="flex flex-wrap items-center justify-between gap-3 px-4 py-3.5"
