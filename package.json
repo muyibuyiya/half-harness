@@ -2,7 +2,7 @@
   "name": "half-harness",
   "productName": "Half Harness",
   "version": "1.2.8",
-  "remoteBetaVersion": "1.3.0-beta.3",
+  "remoteBetaVersion": "1.3.0-beta.4",
   "description": "Half Harness — Modern Local AI Coding & Knowledge Workbench with Multi-Protocol Engines, Orchestrator & Ensemble Split Panes, Persistent Checkpoints, ConPTY Terminal, Ripgrep Search, Programmable Plugins (Creator Mode), and Document Parsing.",
   "main": "dist-electron/main.cjs",
   "scripts": {
