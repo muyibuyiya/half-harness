@@ -51,6 +51,7 @@ export interface HalfHarnessApi {
   toggleMaximizeWindow: () => Promise<{ maximized: boolean }>;
   closeWindow: () => Promise<{ ok: boolean }>;
   isWindowMaximized: () => Promise<boolean>;
+  adjustRightDrawer: (action: 'open' | 'close', drawerWidth: number) => Promise<{ adjusted: boolean; expandedBy?: number }>;
   onWindowMaximizedChange: (handler: (maximized: boolean) => void) => () => void;
   getConfig: () => Promise<HarnessConfig>;
   updateConfig: (next: Partial<HarnessConfig>) => Promise<HarnessConfig>;
@@ -116,7 +117,11 @@ export interface HalfHarnessApi {
   listBrowserCookies: () => Promise<BrowserSiteCookieSummary[]>;
   clearBrowserDomainCookies: (domain: string) => Promise<BrowserSiteCookieSummary[]>;
   clearBrowserAllData: () => Promise<{ ok: boolean }>;
+  setActiveBrowserWebContents: (webContentsId: number) => Promise<{ ok: boolean }>;
+  captureBrowserDataUrl: () => Promise<{ ok: boolean; dataUrl?: string; url?: string; title?: string; error?: string }>;
   listWorkspaceFiles: () => Promise<string[]>;
+  openInIde: (targetPath: string, line?: number) => Promise<{ ok: boolean; ide?: string; error?: string }>;
+  openExternalTerminal: (dirPath: string) => Promise<{ ok: boolean; error?: string }>;
   readWorkspaceFile: (relPath: string) => Promise<{ ok: boolean; content?: string; fullPath?: string; error?: string }>;
   getMcpStatus: () => Promise<McpStatusItem[]>;
   reconnectMcp: () => Promise<McpStatusItem[]>;
@@ -295,6 +300,8 @@ const api: HalfHarnessApi = {
   toggleMaximizeWindow: () => ipcRenderer.invoke('window:toggleMaximize'),
   closeWindow: () => ipcRenderer.invoke('window:close'),
   isWindowMaximized: () => ipcRenderer.invoke('window:isMaximized'),
+  adjustRightDrawer: (action, drawerWidth) =>
+    ipcRenderer.invoke('window:adjustRightDrawer', action, drawerWidth),
   onWindowMaximizedChange: (handler) => {
     const listener = (_event: Electron.IpcRendererEvent, maximized: boolean) => handler(maximized);
     ipcRenderer.on('window:maximized', listener);
@@ -347,7 +354,12 @@ const api: HalfHarnessApi = {
   listBrowserCookies: () => ipcRenderer.invoke('browser:listCookies'),
   clearBrowserDomainCookies: (domain) => ipcRenderer.invoke('browser:clearDomainCookies', domain),
   clearBrowserAllData: () => ipcRenderer.invoke('browser:clearAllData'),
+  setActiveBrowserWebContents: (webContentsId) =>
+    ipcRenderer.invoke('browser:setActiveWebContents', webContentsId),
+  captureBrowserDataUrl: () => ipcRenderer.invoke('browser:captureDataUrl'),
   listWorkspaceFiles: () => ipcRenderer.invoke('workspace:listFiles'),
+  openInIde: (targetPath, line) => ipcRenderer.invoke('workspace:openInIde', targetPath, line),
+  openExternalTerminal: (dirPath) => ipcRenderer.invoke('workspace:openExternalTerminal', dirPath),
   readWorkspaceFile: (relPath) => ipcRenderer.invoke('workspace:readFile', relPath),
   getMcpStatus: () => ipcRenderer.invoke('mcp:status'),
   reconnectMcp: () => ipcRenderer.invoke('mcp:reconnect'),

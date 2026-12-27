@@ -927,6 +927,14 @@ export const App: React.FC = () => {
     setActivePluginPanelId,
     setAutomations,
     setBrowserUrl,
+    onIdeSendToChat: (text: string) => {
+      const targetPane = panesRef.current[0];
+      if (targetPane) {
+        setCenterView('chat');
+        pushDraftToPane(targetPane.id, text + '\n');
+        showToast('已接收来自 IDE 的代码/诊断引用');
+      }
+    },
     setRightTab,
     setRightDrawerOpen,
     setArtifacts,
@@ -2329,6 +2337,44 @@ export const App: React.FC = () => {
             <RightDrawer
               conversationId={activeConvId}
               isOpen={rightDrawerOpen}
+              expandMode={config.rightDrawerExpandMode ?? 'outward'}
+              onToggleExpandMode={() => {
+                const nextMode =
+                  (config.rightDrawerExpandMode ?? 'outward') === 'outward' ? 'inward' : 'outward';
+                void updatePartialConfig({ rightDrawerExpandMode: nextMode });
+                showToast(
+                  nextMode === 'outward'
+                    ? '右侧栏展开模式已切换为：向右外扩窗口'
+                    : '右侧栏展开模式已切换为：向左挤占对话'
+                );
+              }}
+              onCloseDrawer={() => setRightDrawerOpen(false)}
+              onAttachBrowserScreenshot={(dataUrl) => {
+                const targetPane = panesRef.current[0];
+                if (!targetPane) return;
+                const key = getDraftKey(activeConvIdRef.current, targetPane);
+                updateComposerDraft(key, (cur) => ({
+                  ...cur,
+                  images: [
+                    ...cur.images,
+                    {
+                      id: 'img-' + crypto.randomUUID(),
+                      name: `browser-${Date.now()}.png`,
+                      mimeType: 'image/png',
+                      dataUrl,
+                      size: Math.round((dataUrl.length * 3) / 4)
+                    }
+                  ]
+                }));
+                showToast('已将网页截图添加到对话输入框');
+              }}
+              onSendBrowserRef={(text) => {
+                const targetPane = panesRef.current[0];
+                if (targetPane) {
+                  pushDraftToPane(targetPane.id, text + '\n');
+                  showToast('已将网页元素引用插入对话输入框');
+                }
+              }}
               activeTab={rightTab}
               onTabChange={setRightTab}
               focusedFile={focusedFile}

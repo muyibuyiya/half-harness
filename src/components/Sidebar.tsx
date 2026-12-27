@@ -24,6 +24,7 @@ import {
   RotateCw,
   Settings,
   SlidersHorizontal,
+  SquareTerminal,
   Trash2
 } from 'lucide-react';
 import { useI18n } from '../i18n';
@@ -725,6 +726,18 @@ export const Sidebar: React.FC<{
                         label: '在此项目中新建对话',
                         icon: <Plus className="h-3.5 w-3.5" />,
                         onClick: () => onNewConversation(proj.id)
+                      },
+                      {
+                        id: 'open-ide',
+                        label: '在外部 IDE 中打开',
+                        icon: <ExternalLink className="h-3.5 w-3.5" />,
+                        onClick: () => void window.halfHarness.openInIde(proj.path)
+                      },
+                      {
+                        id: 'open-ext-term',
+                        label: '在外部终端中打开',
+                        icon: <SquareTerminal className="h-3.5 w-3.5" />,
+                        onClick: () => void window.halfHarness.openExternalTerminal(proj.path)
                       },
                       {
                         id: 'open-folder',

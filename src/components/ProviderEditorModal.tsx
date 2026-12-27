@@ -85,6 +85,7 @@ export const ProviderEditorModal: React.FC<{
   const [apiKey, setApiKey] = useState(initial?.apiKey ?? '');
   const [cliKind, setCliKind] = useState<LocalCliKind>(initial?.cliKind ?? 'dsh');
   const [cliBinaryPath, setCliBinaryPath] = useState(initial?.cliBinaryPath ?? '');
+  const [cliArgsTemplate, setCliArgsTemplate] = useState(initial?.cliArgsTemplate ?? '');
   const [detectedClis, setDetectedClis] = useState<DetectedCliInfo[]>([]);
   const [maxTokens, setMaxTokens] = useState(initial?.maxTokens ?? 8192);
   const [models, setModels] = useState<ModelConfigItem[]>(initial?.models ?? []);
@@ -247,7 +248,13 @@ export const ProviderEditorModal: React.FC<{
                     ? 'codex-cli'
                     : cliKind === 'claude'
                       ? 'claude-code-cli'
-                      : 'local-cli',
+                      : cliKind === 'gemini'
+                        ? 'gemini-cli'
+                        : cliKind === 'opencode'
+                          ? 'opencode-cli'
+                          : cliKind === 'custom'
+                            ? 'custom-cli'
+                            : 'local-cli',
               enabled: true,
               reasoningProfile: 'none' as ReasoningProfileKind
             }
@@ -263,7 +270,11 @@ export const ProviderEditorModal: React.FC<{
       models: finalModels,
       enabled: initial?.enabled ?? true,
       cliKind: protocol === 'local-cli' ? cliKind : undefined,
-      cliBinaryPath: protocol === 'local-cli' ? cliBinaryPath.trim() : undefined
+      cliBinaryPath: protocol === 'local-cli' ? cliBinaryPath.trim() : undefined,
+      cliArgsTemplate:
+        protocol === 'local-cli' && cliKind === 'custom'
+          ? cliArgsTemplate.trim() || undefined
+          : undefined
     };
     onSave(endpoint);
   };
@@ -342,7 +353,7 @@ export const ProviderEditorModal: React.FC<{
                   ['openai-responses', 'Responses', '/v1/responses'],
                   ['openai-chat', 'OpenAI Chat', '/v1/chat/completions'],
                   ['anthropic', 'Anthropic', '/v1/messages'],
-                  ['local-cli', '本地 CLI', 'Codex / Claude / dsh']
+                  ['local-cli', '本地 CLI', 'Codex / Claude / Gemini / OpenCode / dsh']
                 ] as const
               ).map(([id, title, pathHint]) => {
                 const active = protocol === id;
@@ -444,6 +455,20 @@ export const ProviderEditorModal: React.FC<{
                     style={inputStyle}
                   />
                 </label>
+                {cliKind === 'custom' && (
+                  <label className="col-span-2 space-y-1">
+                    <span style={{ color: 'var(--hh-fg-muted)' }}>
+                      自定义参数模板（可选，支持 {'{{prompt}}'} / {'{{model}}'}；留空则通过 stdin 传入）
+                    </span>
+                    <input
+                      value={cliArgsTemplate}
+                      onChange={(e) => setCliArgsTemplate(e.target.value)}
+                      placeholder="例如：run --format json --prompt {{prompt}}"
+                      className="hh-code-font w-full rounded-xl px-3 py-2 outline-none"
+                      style={inputStyle}
+                    />
+                  </label>
+                )}
               </div>
             </div>
           ) : (

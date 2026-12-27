@@ -3,6 +3,21 @@ import { Folder, MessageSquare, Plus, Search, Settings } from 'lucide-react';
 import type { ConversationRecord, ProjectRecord } from '../types';
 import type { SettingsTab } from './SettingsModal';
 
+interface ConvSearchHit {
+  conv: ConversationRecord;
+  snippet?: string;
+  matchedInBody: boolean;
+}
+
+function extractSnippet(text: string, queryLower: string): string {
+  const idx = text.toLowerCase().indexOf(queryLower);
+  if (idx < 0) return '';
+  const start = Math.max(0, idx - 28);
+  const end = Math.min(text.length, idx + queryLower.length + 64);
+  const raw = text.slice(start, end).replace(/\s+/g, ' ').trim();
+  return `${start > 0 ? '…' : ''}${raw}${end < text.length ? '…' : ''}`;
+}
+
 export const CommandPalette: React.FC<{
   projects: ProjectRecord[];
   conversations: ConversationRecord[];
@@ -30,14 +45,36 @@ export const CommandPalette: React.FC<{
 
   const q = query.trim().toLowerCase();
 
-  const matchedConvs = useMemo(
-    () =>
-      conversations
-        .filter((c) => !q || c.title.toLowerCase().includes(q))
-        .sort((a, b) => b.updatedAt - a.updatedAt)
-        .slice(0, 8),
-    [conversations, q]
-  );
+  const matchedConvs = useMemo<ConvSearchHit[]>(() => {
+    const sorted = [...conversations].sort((a, b) => b.updatedAt - a.updatedAt);
+    if (!q) {
+      return sorted.slice(0, 8).map((conv) => ({ conv, matchedInBody: false }));
+    }
+    const hits: ConvSearchHit[] = [];
+    for (const conv of sorted) {
+      const titleHit = conv.title.toLowerCase().includes(q);
+      let bodySnippet = '';
+      if (!titleHit) {
+        outer: for (const pane of conv.panes ?? []) {
+          for (const msg of pane.messages ?? []) {
+            if (typeof msg.content === 'string' && msg.content.toLowerCase().includes(q)) {
+              bodySnippet = extractSnippet(msg.content, q);
+              break outer;
+            }
+          }
+        }
+      }
+      if (titleHit || bodySnippet) {
+        hits.push({
+          conv,
+          snippet: bodySnippet || undefined,
+          matchedInBody: Boolean(bodySnippet)
+        });
+      }
+      if (hits.length >= 16) break;
+    }
+    return hits;
+  }, [conversations, q]);
 
   const matchedProjects = useMemo(
     () => projects.filter((p) => !q || p.name.toLowerCase().includes(q) || p.path.toLowerCase().includes(q)),
@@ -61,7 +98,7 @@ export const CommandPalette: React.FC<{
             autoFocus
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="搜索历史对话、项目文件夹或快速跳转设置…"
+            placeholder="全文搜索历史对话内容、项目文件夹或快速跳转设置…"
             className="w-full bg-transparent text-[14px] outline-none"
             style={{ color: 'var(--hh-fg)' }}
           />
@@ -73,7 +110,7 @@ export const CommandPalette: React.FC<{
           </kbd>
         </div>
 
-        <div className="max-h-[420px] overflow-y-auto p-2 text-[13px]">
+        <div className="max-h-[440px] overflow-y-auto p-2 text-[13px]">
           <div className="mb-2">
             <div className="px-2.5 py-1 text-[10.5px] font-medium" style={{ color: 'var(--hh-fg-subtle)' }}>
               快捷操作
@@ -109,9 +146,9 @@ export const CommandPalette: React.FC<{
           {matchedConvs.length > 0 && (
             <div className="mb-2">
               <div className="px-2.5 py-1 text-[10.5px] font-medium" style={{ color: 'var(--hh-fg-subtle)' }}>
-                历史对话
+                {q ? `历史对话（标题与正文匹配 ${matchedConvs.length}）` : '最近对话'}
               </div>
-              {matchedConvs.map((c) => (
+              {matchedConvs.map(({ conv: c, snippet, matchedInBody }) => (
                 <button
                   key={c.id}
                   type="button"
@@ -119,12 +156,22 @@ export const CommandPalette: React.FC<{
                     onSelectConversation(c);
                     onClose();
                   }}
-                  className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left transition"
+                  className="flex w-full flex-col gap-0.5 rounded-xl px-2.5 py-2 text-left transition"
                   onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = 'var(--hh-muted)')}
                   onMouseLeave={(e) => (e.currentTarget.style.backgroundColor = 'transparent')}
                 >
-                  <MessageSquare className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--hh-fg-muted)' }} />
-                  <span className="truncate">{c.title}</span>
+                  <div className="flex w-full items-center gap-2.5">
+                    <MessageSquare className="h-3.5 w-3.5 shrink-0" style={{ color: matchedInBody ? 'var(--hh-accent)' : 'var(--hh-fg-muted)' }} />
+                    <span className="truncate font-medium">{c.title}</span>
+                  </div>
+                  {snippet && (
+                    <div
+                      className="truncate pl-6 text-[11.5px]"
+                      style={{ color: 'var(--hh-fg-muted)' }}
+                    >
+                      {snippet}
+                    </div>
+                  )}
                 </button>
               ))}
             </div>
@@ -156,6 +203,12 @@ export const CommandPalette: React.FC<{
                   </span>
                 </button>
               ))}
+            </div>
+          )}
+
+          {matchedConvs.length === 0 && matchedProjects.length === 0 && (
+            <div className="px-3 py-6 text-center text-[12px]" style={{ color: 'var(--hh-fg-subtle)' }}>
+              没有找到匹配的对话、正文内容或项目
             </div>
           )}
         </div>

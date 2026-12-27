@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
-import { Columns2, Rows2 } from 'lucide-react';
+import { Columns2, MessageSquarePlus, Rows2, Send } from 'lucide-react';
+import { parseDiffHunks } from '../utils/diffHunks';
 
 interface SplitRow {
   leftNum?: number;
@@ -89,11 +90,25 @@ function buildSplitRows(diff: string): SplitRow[] {
 
 export const DiffView: React.FC<{
   diff: string;
+  filePath?: string;
   maxHeightClass?: string;
   defaultMode?: 'unified' | 'split';
-}> = ({ diff, maxHeightClass = 'max-h-72', defaultMode = 'unified' }) => {
+  onCommentHunk?: (payload: {
+    filePath?: string;
+    header: string;
+    patch: string;
+    comment: string;
+  }) => void;
+}> = ({ diff, filePath, maxHeightClass = 'max-h-72', defaultMode = 'unified', onCommentHunk }) => {
   const [mode, setMode] = useState<'unified' | 'split'>(defaultMode);
+  const [commentingLine, setCommentingLine] = useState<number | null>(null);
+  const [commentDraft, setCommentDraft] = useState('');
   const lines = useMemo(() => diff.split('\n'), [diff]);
+  const hunksByHeaderLine = useMemo(() => {
+    const map = new Map<number, ReturnType<typeof parseDiffHunks>[number]>();
+    for (const h of parseDiffHunks(diff)) map.set(h.headerLineIndex, h);
+    return map;
+  }, [diff]);
   const splitRows = useMemo(() => (mode === 'split' ? buildSplitRows(diff) : []), [diff, mode]);
 
   return (
@@ -161,14 +176,77 @@ export const DiffView: React.FC<{
               bg = 'var(--hh-red-bg)';
               color = 'var(--hh-red)';
             }
+            const hunk = hunksByHeaderLine.get(i);
             return (
-              <div
-                key={i}
-                className="whitespace-pre px-3"
-                style={{ backgroundColor: bg, color, fontWeight: weight }}
-              >
-                {line || ' '}
-              </div>
+              <React.Fragment key={i}>
+                <div
+                  className="flex items-center justify-between gap-2 whitespace-pre px-3"
+                  style={{ backgroundColor: bg, color, fontWeight: weight }}
+                >
+                  <span className="min-w-0 flex-1 overflow-x-auto">{line || ' '}</span>
+                  {hunk && onCommentHunk && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setCommentingLine(commentingLine === i ? null : i);
+                        setCommentDraft('');
+                      }}
+                      className="inline-flex shrink-0 items-center gap-1 rounded-md px-1.5 py-0.5 text-[10.5px] font-medium transition hover:opacity-90"
+                      style={{
+                        backgroundColor: 'var(--hh-card)',
+                        color: 'var(--hh-accent)',
+                        border: '1px solid var(--hh-border)'
+                      }}
+                    >
+                      <MessageSquarePlus className="h-3 w-3" />
+                      批注给 Agent
+                    </button>
+                  )}
+                </div>
+                {hunk && onCommentHunk && commentingLine === i && (
+                  <form
+                    className="flex items-center gap-1.5 px-3 py-1.5"
+                    style={{
+                      backgroundColor: 'var(--hh-card)',
+                      borderTop: '1px solid var(--hh-divider)',
+                      borderBottom: '1px solid var(--hh-divider)'
+                    }}
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      const text = commentDraft.trim();
+                      if (!text) return;
+                      onCommentHunk({
+                        filePath,
+                        header: hunk.header,
+                        patch: hunk.patch,
+                        comment: text
+                      });
+                      setCommentingLine(null);
+                      setCommentDraft('');
+                    }}
+                  >
+                    <input
+                      autoFocus
+                      value={commentDraft}
+                      onChange={(e) => setCommentDraft(e.target.value)}
+                      placeholder="输入针对此代码块的修改意见，回车发送到对话输入框…"
+                      className="flex-1 rounded-lg px-2.5 py-1 font-sans text-[12px] outline-none"
+                      style={{
+                        backgroundColor: 'var(--hh-well)',
+                        border: '1px solid var(--hh-border)',
+                        color: 'var(--hh-fg)'
+                      }}
+                    />
+                    <button
+                      type="submit"
+                      className="hh-btn-primary inline-flex items-center gap-1 px-2.5 py-1 font-sans text-[11.5px]"
+                    >
+                      <Send className="h-3 w-3" />
+                      发送
+                    </button>
+                  </form>
+                )}
+              </React.Fragment>
             );
           })}
         </div>

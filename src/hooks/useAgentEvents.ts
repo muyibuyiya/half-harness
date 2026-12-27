@@ -61,6 +61,7 @@ export interface AgentEventHandlers {
   setActivePluginPanelId: React.Dispatch<React.SetStateAction<string | null>>;
   setAutomations: React.Dispatch<React.SetStateAction<AutomationTask[]>>;
   setBrowserUrl: React.Dispatch<React.SetStateAction<string>>;
+  onIdeSendToChat?: (text: string) => void;
   setRightTab: React.Dispatch<React.SetStateAction<RightDrawerTab>>;
   setRightDrawerOpen: React.Dispatch<React.SetStateAction<boolean>>;
   setArtifacts: React.Dispatch<React.SetStateAction<ArtifactItem[]>>;
@@ -272,6 +273,10 @@ export function useAgentEvents(handlers: AgentEventHandlers): void {
           h.setBrowserUrl(ev.url);
           h.setRightTab('browser');
           h.setRightDrawerOpen(true);
+          break;
+
+        case 'ide_send_to_chat':
+          h.onIdeSendToChat?.(ev.text);
           break;
 
         case 'step_start':

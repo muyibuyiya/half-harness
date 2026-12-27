@@ -1,4 +1,4 @@
-import { BrowserWindow, dialog, ipcMain, Notification, shell } from 'electron';
+import { BrowserWindow, dialog, ipcMain, Notification, screen, shell, webContents } from 'electron';
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { validWorkerPool } from '../../shared/team';
@@ -7,6 +7,7 @@ import type { EmbeddedBrowserController } from '../core/browserController';
 import type { ModelCatalog } from '../core/catalog';
 import { cliSessionStore } from '../core/cliSessionStore';
 import { extractDocumentText, isSupportedDocumentPath } from '../core/documents';
+import { openInExternalIde, openInExternalTerminal } from '../core/externalTools';
 import {
   createGitWorktree,
   generateAiCommitMessage,
@@ -18,6 +19,11 @@ import {
 import type { McpManager } from '../core/mcp';
 import type { PluginManager } from '../core/plugins';
 import type { PresetStore } from '../core/presetStore';
+import {
+  computeOutwardCollapseBounds,
+  computeOutwardExpandBounds,
+  type SavedWindowExpansion
+} from '../core/windowLayout';
 import { loadProjectContext, saveProjectMemory } from '../core/projectContext';
 import { detectLocalClis } from '../core/providers/localCli';
 import { discoverProviderModels } from '../core/providers/models';
@@ -110,6 +116,38 @@ export function registerWorkspaceIpc(deps: WorkspaceIpcDeps): void {
   });
 
   ipcMain.handle('window:isMaximized', () => getMainWindow()?.isMaximized() ?? false);
+
+  let savedDrawerExpansion: SavedWindowExpansion | null = null;
+  ipcMain.handle(
+    'window:adjustRightDrawer',
+    (_event, action: 'open' | 'close', drawerWidth: number) => {
+      const win = getMainWindow();
+      if (!win || win.isDestroyed() || win.isMaximized() || win.isFullScreen()) {
+        if (action === 'close') savedDrawerExpansion = null;
+        return { adjusted: false };
+      }
+      if (action === 'open') {
+        const before = win.getBounds();
+        const display = screen.getDisplayMatching(before);
+        const { next, expandedBy } = computeOutwardExpandBounds(before, display.workArea, drawerWidth);
+        if (expandedBy > 0) {
+          savedDrawerExpansion = { before, expanded: next };
+          win.setBounds(next, false);
+          return { adjusted: true, expandedBy };
+        }
+        savedDrawerExpansion = null;
+        return { adjusted: false };
+      }
+      if (savedDrawerExpansion) {
+        const current = win.getBounds();
+        const restored = computeOutwardCollapseBounds(current, savedDrawerExpansion, 960);
+        savedDrawerExpansion = null;
+        win.setBounds(restored, false);
+        return { adjusted: true };
+      }
+      return { adjusted: false };
+    }
+  );
 
   // --- Config & Discovery IPC ---
   ipcMain.handle('config:get', () => getConfig());
@@ -440,8 +478,29 @@ export function registerWorkspaceIpc(deps: WorkspaceIpcDeps): void {
     return { ok: true };
   });
 
+  ipcMain.handle('browser:setActiveWebContents', (_event, webContentsId: number) => {
+    const wc = webContents.fromId(webContentsId);
+    if (wc && !wc.isDestroyed() && wc.getType() === 'webview') {
+      getBrowserController().registerWebview(wc);
+      return { ok: true };
+    }
+    return { ok: false };
+  });
+
+  ipcMain.handle('browser:captureDataUrl', async () =>
+    getBrowserController().capturePageDataUrl()
+  );
+
   // --- Workspace Files & Git IPC ---
   ipcMain.handle('workspace:listFiles', () => listWorkspaceFiles(getConfig().workspaceDir));
+
+  ipcMain.handle('workspace:openInIde', async (_event, targetPath: string, line?: number) =>
+    openInExternalIde(targetPath, line)
+  );
+
+  ipcMain.handle('workspace:openExternalTerminal', (_event, dirPath: string) =>
+    openInExternalTerminal(dirPath)
+  );
 
   ipcMain.handle('workspace:readFile', (_event, relPath: string) => {
     const wsDir = getConfig().workspaceDir;

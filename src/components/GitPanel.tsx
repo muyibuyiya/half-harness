@@ -19,7 +19,8 @@ export const GitPanel: React.FC<{
   onWorktreeCreated: (branchName: string) => Promise<void>;
   onWorktreeRemoved: (wtPath: string) => Promise<void>;
   onToast: (msg: string) => void;
-}> = ({ status, onRefresh, onWorktreeCreated, onWorktreeRemoved, onToast }) => {
+  onSendReviewComment?: (text: string) => void;
+}> = ({ status, onRefresh, onWorktreeCreated, onWorktreeRemoved, onToast, onSendReviewComment }) => {
   const [selectedFile, setSelectedFile] = useState<string | null>(null);
   const [diffText, setDiffText] = useState<string>('');
   const [loadingDiff, setLoadingDiff] = useState(false);
@@ -314,7 +315,21 @@ export const GitPanel: React.FC<{
             <span className="hh-code-font truncate font-medium">{selectedFile}</span>
             {loadingDiff && <Loader2 className="h-3 w-3 animate-spin" />}
           </div>
-          <DiffView diff={diffText || '(加载中…)'} maxHeightClass="max-h-none" />
+          <DiffView
+            diff={diffText || '(加载中…)'}
+            filePath={selectedFile}
+            maxHeightClass="max-h-none"
+            onCommentHunk={
+              onSendReviewComment
+                ? ({ filePath: fp, header, patch, comment }) => {
+                    const snippet = patch.split('\n').slice(0, 24).join('\n');
+                    onSendReviewComment(
+                      `[Diff 审查批注] ${fp || selectedFile} (${header})\n修改要求：${comment}\n\`\`\`diff\n${snippet}\n\`\`\``
+                    );
+                  }
+                : undefined
+            }
+          />
         </div>
       )}
     </div>

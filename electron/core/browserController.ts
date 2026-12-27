@@ -358,6 +358,21 @@ export class EmbeddedBrowserController {
     return `Captured embedded browser screenshot (${size.width}x${size.height}) for ${wc.getURL()} → ${filePath}`;
   }
 
+  async capturePageDataUrl(): Promise<{ ok: boolean; dataUrl?: string; url?: string; title?: string; error?: string }> {
+    try {
+      const wc = await this.getOrCreateWebContents();
+      const img = await wc.capturePage();
+      return {
+        ok: true,
+        dataUrl: img.toDataURL(),
+        url: wc.getURL(),
+        title: wc.getTitle()
+      };
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) };
+    }
+  }
+
   async listSiteCookies(): Promise<BrowserSiteCookieSummary[]> {
     const ses = this.ensureSessionConfigured();
     const cookies = await ses.cookies.get({});

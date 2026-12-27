@@ -80,6 +80,27 @@ const RECOMMENDED_TEMPLATES: AutomationTemplate[] = [
     prompt:
       '请只读检查当前仓库的本地分支与 git worktree 列表，整理出已合并或长时间未更新的分支/worktree 清单及对应清理命令（不要直接删除）。',
     icon: 'git'
+  },
+  {
+    name: '依赖安全与漏洞巡检',
+    description: '只读检查项目依赖清单与安全公告，标记高危版本并给出升级建议。',
+    scheduleLabel: '每周三 10:00',
+    scheduleKind: 'weekly',
+    dayOfWeek: 3,
+    timeOfDay: '10:00',
+    prompt:
+      '请只读分析当前项目的依赖声明（package.json / lockfile 等）或运行只读审计命令，汇总已知高危依赖与建议升级版本（不要直接修改文件）。',
+    icon: 'health'
+  },
+  {
+    name: '测试套件每日回归',
+    description: '每日定时运行类型检查与单元测试，汇总失败用例与定位线索。',
+    scheduleLabel: '工作日 08:30',
+    scheduleKind: 'weekdays',
+    timeOfDay: '08:30',
+    prompt:
+      '请运行当前项目的类型检查与自动化测试套件，汇总通过/失败结果；如有失败请定位根因并给出修复建议（不要自动提交）。',
+    icon: 'daily'
   }
 ];
 

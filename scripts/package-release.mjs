@@ -105,10 +105,10 @@ const assets = readdirSync(chunkDir)
 writeFileSync(path.join(distDir, 'hh-assets.sha256'), assets.join('\n') + '\n', 'utf8');
 
 cpSync(path.join(BUILD_ROOT, 'dist-electron'), path.join(appDir, 'dist-electron'), {
-  recursive: true, filter: file => remoteBeta || path.basename(file) !== 'hh-computer.exe'
+  recursive: true
 });
-if (remoteBeta && !existsSync(path.join(appDir, 'dist-electron', 'hh-computer.exe'))) {
-  throw Error('Missing Windows Computer Use helper. Rebuild the Beta on Windows.');
+if (process.platform === 'win32' && !existsSync(path.join(appDir, 'dist-electron', 'hh-computer.exe'))) {
+  throw Error('Missing Windows HalfSky helper (hh-computer.exe). Rebuild on Windows.');
 }
 if (existsSync(path.join(ROOT, 'assets'))) {
   cpSync(path.join(ROOT, 'assets'), path.join(appDir, 'assets'), { recursive: true });

@@ -79,6 +79,29 @@ export function detectLocalClis(): DetectedCliInfo[] {
         : posixBinDirs.map((d) => path.join(d, 'claude'))
     );
 
+  const geminiPath =
+    findInPath(isWin ? ['gemini.cmd', 'gemini.exe', 'gemini'] : ['gemini']) ??
+    firstExisting(
+      isWin
+        ? [
+            path.join(appData, 'npm', 'gemini.cmd'),
+            path.join(home, '.local', 'bin', 'gemini.exe')
+          ]
+        : posixBinDirs.map((d) => path.join(d, 'gemini'))
+    );
+
+  const opencodePath =
+    findInPath(isWin ? ['opencode.cmd', 'opencode.exe', 'opencode'] : ['opencode']) ??
+    firstExisting(
+      isWin
+        ? [
+            path.join(appData, 'npm', 'opencode.cmd'),
+            path.join(home, '.local', 'bin', 'opencode.exe'),
+            path.join(localAppData, 'Programs', 'opencode', 'opencode.exe')
+          ]
+        : posixBinDirs.map((d) => path.join(d, 'opencode'))
+    );
+
   return [
     {
       kind: 'dsh',
@@ -103,6 +126,30 @@ export function detectLocalClis(): DetectedCliInfo[] {
       found: Boolean(claudePath),
       defaultModel: 'claude-code-cli',
       description: '通过本机官方 Claude Code CLI (claude -p --output-format stream-json) 执行任务'
+    },
+    {
+      kind: 'gemini',
+      name: 'Gemini CLI',
+      binaryPath: geminiPath ?? '',
+      found: Boolean(geminiPath),
+      defaultModel: 'gemini-cli',
+      description: '通过本机 Google Gemini CLI (gemini -p --output-format stream-json) 执行任务'
+    },
+    {
+      kind: 'opencode',
+      name: 'OpenCode CLI',
+      binaryPath: opencodePath ?? '',
+      found: Boolean(opencodePath),
+      defaultModel: 'opencode-cli',
+      description: '通过本机 OpenCode CLI (opencode run --format json) 执行任务'
+    },
+    {
+      kind: 'custom',
+      name: '自定义本地 CLI',
+      binaryPath: '',
+      found: false,
+      defaultModel: 'custom-cli',
+      description: '填写任意本机可执行路径与参数模板（支持 {{prompt}} 与 {{model}}，否则通过 stdin 传入提示词）'
     }
   ];
 }
@@ -124,6 +171,33 @@ function formatConversationPrompt(messages: LlmMessage[], resumingSession = fals
     (m) => `[${m.role === 'user' ? 'User' : 'Assistant'}]\n${m.content.slice(0, 1500)}`
   );
   return `Earlier conversation context:\n${ctxLines.join('\n\n')}\n\nCurrent request:\n${last.content}`;
+}
+
+export function buildCustomCliArgs(
+  template: string,
+  prompt: string,
+  model: string
+): { args: string[]; usedPromptPlaceholder: boolean } {
+  const raw = template.trim();
+  if (!raw) return { args: [], usedPromptPlaceholder: false };
+  const tokens = raw.match(/(?:[^\s"']+|"[^"]*"|'[^']*')+/g) ?? [];
+  let usedPromptPlaceholder = false;
+  const args: string[] = [];
+  for (const tok of tokens) {
+    const unquoted =
+      (tok.startsWith('"') && tok.endsWith('"')) || (tok.startsWith("'") && tok.endsWith("'"))
+        ? tok.slice(1, -1)
+        : tok;
+    if (unquoted.includes('{{prompt}}')) {
+      usedPromptPlaceholder = true;
+      args.push(unquoted.replace(/\{\{prompt\}\}/g, prompt));
+    } else if (unquoted.includes('{{model}}')) {
+      if (model) args.push(unquoted.replace(/\{\{model\}\}/g, model));
+    } else {
+      args.push(unquoted);
+    }
+  }
+  return { args, usedPromptPlaceholder };
 }
 
 // Native CLIs build their own system instructions. Pass only explicitly
@@ -293,7 +367,15 @@ export async function runLocalCliTurn(opts: {
 
   const isSpecificModel =
     Boolean(model) &&
-    !['dsh-headless', 'codex-cli', 'claude-code-cli', 'default'].includes(model.toLowerCase());
+    ![
+      'dsh-headless',
+      'codex-cli',
+      'claude-code-cli',
+      'gemini-cli',
+      'opencode-cli',
+      'custom-cli',
+      'default'
+    ].includes(model.toLowerCase());
 
   const runOnce = (activeResumeId?: string): Promise<LlmTurnResult> => {
     const promptText = cliRequest(messages, Boolean(activeResumeId), opts.projectNotes);
@@ -302,6 +384,7 @@ export async function runLocalCliTurn(opts: {
     }
 
     let args: string[];
+    let passPromptViaStdin = true;
     if (kind === 'dsh') {
       args = ['--profile', 'headless', '--json', '--approval-policy', 'never'];
       if (activeResumeId) args.push('--session', activeResumeId);
@@ -319,8 +402,18 @@ export async function runLocalCliTurn(opts: {
         ? ['--resume', activeResumeId, '-p', '--output-format', 'stream-json', '--verbose']
         : ['-p', '--output-format', 'stream-json', '--verbose'];
       if (isSpecificModel) args.push('--model', model);
+    } else if (kind === 'gemini') {
+      args = ['-p', promptText, '--output-format', 'stream-json'];
+      if (isSpecificModel) args.push('--model', model);
+      passPromptViaStdin = false;
+    } else if (kind === 'opencode') {
+      args = ['run', '--format', 'json', promptText];
+      if (isSpecificModel) args.push('--model', model);
+      passPromptViaStdin = false;
     } else {
-      args = [];
+      const built = buildCustomCliArgs(endpoint.cliArgsTemplate || '', promptText, isSpecificModel ? model : '');
+      args = built.args;
+      passPromptViaStdin = !built.usedPromptPlaceholder;
     }
 
     const childEnv: Record<string, string | undefined> = { ...process.env };
@@ -466,7 +559,9 @@ export async function runLocalCliTurn(opts: {
       });
 
       try {
-        child.stdin.write(promptText, 'utf8');
+        if (passPromptViaStdin) {
+          child.stdin.write(promptText, 'utf8');
+        }
         child.stdin.end();
       } catch {
         // ignore stdin write error if process exited early

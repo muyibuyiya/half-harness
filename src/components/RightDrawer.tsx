@@ -1,6 +1,8 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
+  ArrowLeftFromLine,
+  ArrowRightFromLine,
   ArrowRightLeft,
   AtSign,
   BookOpen,
@@ -15,9 +17,12 @@ import {
   FolderSearch,
   Globe,
   History,
+  Maximize2,
+  Minimize2,
   PauseCircle,
   PlayCircle,
   Plug,
+  Plus,
   RefreshCw,
   RotateCcw,
   Save,
@@ -25,7 +30,8 @@ import {
   Sparkles,
   Square,
   Terminal as TerminalIcon,
-  Trash2
+  Trash2,
+  X
 } from 'lucide-react';
 import { useI18n } from '../i18n';
 import type {
@@ -56,6 +62,14 @@ export type RightDrawerTab =
   | 'collab'
   | 'undo'
   | 'mcp';
+
+interface DynamicDrawerTab {
+  id: string;
+  kind: RightDrawerTab;
+  title?: string;
+  url?: string;
+  favicon?: string;
+}
 
 export interface TerminalChunk {
   id: number;
@@ -119,6 +133,11 @@ function stripAnsi(str: string): string {
 export const RightDrawer: React.FC<{
   conversationId?: string | null;
   isOpen?: boolean;
+  expandMode?: 'outward' | 'inward';
+  onToggleExpandMode?: () => void;
+  onCloseDrawer?: () => void;
+  onAttachBrowserScreenshot?: (dataUrl: string, caption: string) => void;
+  onSendBrowserRef?: (text: string) => void;
   activeTab: RightDrawerTab;
   onTabChange: (tab: RightDrawerTab) => void;
   focusedFile: FileChangeItem | null;
@@ -158,6 +177,11 @@ export const RightDrawer: React.FC<{
 }> = ({
   conversationId,
   isOpen = true,
+  expandMode = 'outward',
+  onToggleExpandMode,
+  onCloseDrawer,
+  onAttachBrowserScreenshot,
+  onSendBrowserRef,
   activeTab,
   onTabChange,
   focusedFile,
@@ -206,8 +230,151 @@ export const RightDrawer: React.FC<{
       }).catch(e=>onToast(String(e)));
     return ()=>{active=false};
   },[conversationId,isOpen,activeTab]);
-  const [width, setWidth] = useState(410);
+  const [width, setWidth] = useState(440);
   const [isResizing, setIsResizing] = useState(false);
+  const [isMaximized, setIsMaximized] = useState(false);
+  const [addMenuOpen, setAddMenuOpen] = useState(false);
+  const addBtnRef = useRef<HTMLButtonElement | null>(null);
+  const addMenuRef = useRef<HTMLDivElement | null>(null);
+  const [tabs, setTabs] = useState<DynamicDrawerTab[]>(() => [
+    { id: activeTab === 'browser' ? 'browser-1' : activeTab, kind: activeTab, url: activeTab === 'browser' ? browserUrl : undefined }
+  ]);
+  const [activeTabId, setActiveTabId] = useState<string>(activeTab === 'browser' ? 'browser-1' : activeTab);
+  const browserTabSeqRef = useRef(2);
+  const prevOpenRef = useRef(false);
+  const prevBrowserUrlPropRef = useRef(browserUrl);
+
+  // Sync outward window expansion when drawer opens/closes (unless maximized inside window)
+  useEffect(() => {
+    if (isOpen === prevOpenRef.current) return;
+    prevOpenRef.current = isOpen;
+    if (expandMode === 'outward') {
+      void window.halfHarness.adjustRightDrawer(isOpen ? 'open' : 'close', width + 8);
+    }
+    if (!isOpen) {
+      setIsMaximized(false);
+      setAddMenuOpen(false);
+    }
+  }, [isOpen, expandMode]);
+
+  // Close + menu on outside click
+  useEffect(() => {
+    if (!addMenuOpen) return;
+    const onDown = (e: MouseEvent) => {
+      const target = e.target as Node | null;
+      if (addBtnRef.current?.contains(target) || addMenuRef.current?.contains(target)) return;
+      setAddMenuOpen(false);
+    };
+    window.addEventListener('mousedown', onDown);
+    return () => window.removeEventListener('mousedown', onDown);
+  }, [addMenuOpen]);
+
+  const openOrFocusKind = (kind: RightDrawerTab, opts?: { newBrowser?: boolean; url?: string }) => {
+    if (kind === 'browser') {
+      setTabs((prev) => {
+        if (!opts?.newBrowser) {
+          if (opts?.url) {
+            const sameUrl = prev.find((t) => t.kind === 'browser' && t.url === opts.url);
+            if (sameUrl) {
+              setActiveTabId(sameUrl.id);
+              return prev;
+            }
+            const emptyBrowser = prev.find((t) => t.kind === 'browser' && !t.url);
+            if (emptyBrowser) {
+              setActiveTabId(emptyBrowser.id);
+              return prev.map((t) => (t.id === emptyBrowser.id ? { ...t, url: opts.url } : t));
+            }
+          } else {
+            const existing = prev.find((t) => t.kind === 'browser');
+            if (existing) {
+              setActiveTabId(existing.id);
+              return prev;
+            }
+          }
+        }
+        const id = `browser-${browserTabSeqRef.current++}`;
+        const nextTabs = [...prev, { id, kind: 'browser' as const, url: opts?.url ?? '' }];
+        setActiveTabId(id);
+        return nextTabs;
+      });
+      onTabChange('browser');
+      return;
+    }
+    setTabs((prev) => {
+      const existing = prev.find((t) => t.kind === kind);
+      if (existing) {
+        setActiveTabId(existing.id);
+        return prev;
+      }
+      setActiveTabId(kind);
+      return [...prev, { id: kind, kind }];
+    });
+    onTabChange(kind);
+  };
+
+  // Sync external activeTab changes (from TopTitleBar, shortcuts, Agent events, etc.)
+  useEffect(() => {
+    const current = tabs.find((t) => t.id === activeTabId);
+    if (current?.kind === activeTab) return;
+    openOrFocusKind(activeTab, activeTab === 'browser' && browserUrl ? { url: browserUrl } : undefined);
+  }, [activeTab]);
+
+  // Sync external browserUrl changes (Agent browser_open or link click in chat)
+  useEffect(() => {
+    if (!browserUrl || browserUrl === prevBrowserUrlPropRef.current) return;
+    prevBrowserUrlPropRef.current = browserUrl;
+    const current = tabs.find((t) => t.id === activeTabId);
+    if (current?.kind === 'browser' && current.url === browserUrl) return;
+    openOrFocusKind('browser', { url: browserUrl });
+  }, [browserUrl]);
+
+  const closeTab = (id: string) => {
+    setTabs((prev) => {
+      const idx = prev.findIndex((t) => t.id === id);
+      if (idx < 0) return prev;
+      const next = prev.filter((t) => t.id !== id);
+      if (next.length === 0) {
+        onCloseDrawer?.();
+        return [{ id: 'review', kind: 'review' }];
+      }
+      if (activeTabId === id) {
+        const fallback = next[Math.min(idx, next.length - 1)];
+        setActiveTabId(fallback.id);
+        onTabChange(fallback.kind);
+      }
+      return next;
+    });
+  };
+
+  const tabKindLabel = (kind: RightDrawerTab) => {
+    switch (kind) {
+      case 'review': return t('drawer.review');
+      case 'files': return t('drawer.files');
+      case 'terminal': return t('drawer.terminal');
+      case 'browser': return t('drawer.browser');
+      case 'plugins': return `扩展 (${pluginPanels.length})`;
+      case 'collab': return t('drawer.collab');
+      case 'undo': return t('drawer.undo');
+      case 'mcp': return t('drawer.mcp');
+    }
+  };
+
+  const tabKindIcon = (kind: RightDrawerTab) => {
+    switch (kind) {
+      case 'review': return FileDiff;
+      case 'files': return FolderOpen;
+      case 'terminal': return TerminalIcon;
+      case 'browser': return Globe;
+      case 'plugins': return Sparkles;
+      case 'collab': return ArrowRightLeft;
+      case 'undo': return History;
+      case 'mcp': return Plug;
+    }
+  };
+
+  const browserTabs = useMemo(() => tabs.filter((t) => t.kind === 'browser'), [tabs]);
+  const currentTab = tabs.find((t) => t.id === activeTabId) ?? tabs[0];
+  const effectiveKind: RightDrawerTab = currentTab?.kind ?? activeTab;
   const [reviewSubTab, setReviewSubTab] = useState<'session' | 'git'>('git');
   const [fileFilter, setFileFilter] = useState('');
   const [expandedDirs, setExpandedDirs] = useState<Set<string>>(new Set());
@@ -397,19 +564,27 @@ export const RightDrawer: React.FC<{
     else setPreviewError(res.error ?? '读取失败');
   };
 
+  const drawerPixelWidth = isMaximized
+    ? Math.max(width, typeof window !== 'undefined' ? window.innerWidth - 32 : 1100)
+    : width;
+
   return (
     <div
-      className={`relative flex h-full shrink-0 ${isOpen ? 'overflow-visible' : 'overflow-hidden'}`}
+      className={`${isMaximized && isOpen ? 'fixed inset-2 z-[900] flex' : `relative flex h-full shrink-0 ${isOpen ? 'overflow-visible' : 'overflow-hidden'}`}`}
       aria-hidden={!isOpen}
-      style={{
-        width: isOpen ? width : 0,
-        opacity: isOpen ? 1 : 0,
-        marginLeft: isOpen ? 0 : -8,
-        pointerEvents: isOpen ? 'auto' : 'none',
-        transition: isResizing
-          ? 'none'
-          : 'width 220ms cubic-bezier(0.22, 1, 0.36, 1), opacity 180ms ease, margin-left 220ms cubic-bezier(0.22, 1, 0.36, 1)'
-      }}
+      style={
+        isMaximized && isOpen
+          ? { opacity: 1, pointerEvents: 'auto' }
+          : {
+              width: isOpen ? drawerPixelWidth : 0,
+              opacity: isOpen ? 1 : 0,
+              marginLeft: isOpen ? 0 : -8,
+              pointerEvents: isOpen ? 'auto' : 'none',
+              transition: isResizing
+                ? 'none'
+                : 'width 220ms cubic-bezier(0.22, 1, 0.36, 1), opacity 180ms ease, margin-left 220ms cubic-bezier(0.22, 1, 0.36, 1)'
+            }
+      }
     >
       {isResizing &&
         createPortal(
@@ -420,7 +595,7 @@ export const RightDrawer: React.FC<{
           document.body
         )}
       {/* Invisible Resizable Left Handle */}
-      {isOpen && (
+      {isOpen && !isMaximized && (
         <div
           onMouseDown={startResize}
           title="拖拽调整右侧抽屉宽度"
@@ -436,53 +611,235 @@ export const RightDrawer: React.FC<{
       )}
 
       <aside
-        className="hh-sheet-surface flex h-full shrink-0 flex-col overflow-hidden rounded-[14px]"
-        style={{ width }}
+        className={`hh-sheet-surface flex h-full flex-col overflow-hidden rounded-[14px] ${isMaximized ? 'w-full' : 'shrink-0'}`}
+        style={isMaximized ? undefined : { width: drawerPixelWidth }}
       >
-        {/* Header Tabs — Never overlapped because TopTitleBar sits above! */}
+        {/* Unified Dynamic Tab Bar (Antigravity / Codex style) */}
         <div
-          className="flex items-center justify-between px-2.5 py-2"
+          className="flex shrink-0 items-center gap-1 px-2 py-1.5"
           style={{ borderBottom: '1px solid var(--hh-divider)' }}
         >
-          <div className="hh-segmented w-full justify-between overflow-x-auto text-[11px]">
-            {(
-              [
-                ['review', FileDiff, t('drawer.review')],
-                ['files', FolderOpen, t('drawer.files')],
-                ['terminal', TerminalIcon, t('drawer.terminal')],
-                ['browser', Globe, t('drawer.browser')],
-                ...(pluginPanels.length > 0
-                  ? ([['plugins', Sparkles, `扩展 (${pluginPanels.length})`]] as const)
-                  : []),
-                ['collab', ArrowRightLeft, t('drawer.collab')],
-                ['undo', History, t('drawer.undo')],
-                ['mcp', Plug, t('drawer.mcp')]
-              ] as const
-            ).map(([id, Icon, label]) => (
+          <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">
+            {tabs.map((tab) => {
+              const Icon = tabKindIcon(tab.kind);
+              const isAct = tab.id === activeTabId;
+              const displayTitle =
+                tab.kind === 'browser'
+                  ? tab.title ||
+                    (tab.url
+                      ? (() => {
+                          try {
+                            return new URL(tab.url).hostname.replace(/^www\./, '');
+                          } catch {
+                            return tab.url;
+                          }
+                        })()
+                      : t('drawer.browser'))
+                  : tabKindLabel(tab.kind);
+              return (
+                <div
+                  key={tab.id}
+                  onClick={() => {
+                    setActiveTabId(tab.id);
+                    onTabChange(tab.kind);
+                  }}
+                  title={tab.url || displayTitle}
+                  className="group flex max-w-[150px] shrink-0 cursor-pointer items-center gap-1.5 rounded-full px-2.5 py-1 text-[11.5px] font-medium transition"
+                  style={{
+                    backgroundColor: isAct ? 'var(--hh-card)' : 'transparent',
+                    color: isAct ? 'var(--hh-fg)' : 'var(--hh-fg-muted)',
+                    border: isAct ? '1px solid var(--hh-border)' : '1px solid transparent',
+                    boxShadow: isAct ? '0 1px 2px rgba(0,0,0,0.05)' : undefined
+                  }}
+                >
+                  {tab.kind === 'browser' && tab.favicon ? (
+                    <img
+                      src={tab.favicon}
+                      alt=""
+                      className="h-3.5 w-3.5 shrink-0 rounded-sm object-contain"
+                      onError={(e) => {
+                        (e.currentTarget as HTMLImageElement).style.display = 'none';
+                      }}
+                    />
+                  ) : (
+                    <Icon className="h-3.5 w-3.5 shrink-0 opacity-80" />
+                  )}
+                  <span className="truncate">{displayTitle}</span>
+                  <button
+                    type="button"
+                    aria-label="关闭标签"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      closeTab(tab.id);
+                    }}
+                    className={`ml-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded-full transition hover:bg-black/10 dark:hover:bg-white/10 ${
+                      isAct ? 'opacity-65 hover:opacity-100' : 'opacity-0 group-hover:opacity-75'
+                    }`}
+                  >
+                    <X className="h-2.5 w-2.5" />
+                  </button>
+                </div>
+              );
+            })}
+
+            {/* Add / Switch Panel Menu Button */}
+            <div className="relative shrink-0">
               <button
-                key={id}
+                ref={addBtnRef}
                 type="button"
-                data-active={activeTab === id}
-                onClick={() => onTabChange(id)}
-                className="hh-segmented-item shrink-0 px-2 py-1"
+                title="新建浏览器标签或打开工作面板"
+                onClick={() => setAddMenuOpen((v) => !v)}
+                className="hh-btn-icon !h-6 !w-6"
               >
-                <Icon className="h-3 w-3" />
-                {label}
+                <Plus className="h-3.5 w-3.5" />
               </button>
-            ))}
+              {addMenuOpen &&
+                createPortal(
+                  <div
+                    ref={addMenuRef}
+                    className="hh-popover-surface fixed z-[10050] w-44 rounded-2xl p-1.5 shadow-xl"
+                    style={{
+                      top: (addBtnRef.current?.getBoundingClientRect().bottom ?? 50) + 6,
+                      left: Math.min(
+                        window.innerWidth - 190,
+                        Math.max(12, (addBtnRef.current?.getBoundingClientRect().left ?? 100) - 40)
+                      )
+                    }}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAddMenuOpen(false);
+                        openOrFocusKind('browser', { newBrowser: true });
+                      }}
+                      className="flex w-full items-center gap-2 rounded-xl px-2.5 py-1.5 text-left text-[12px] font-medium transition hover:bg-black/5 dark:hover:bg-white/10"
+                      style={{ color: 'var(--hh-accent)' }}
+                    >
+                      <Globe className="h-3.5 w-3.5" />
+                      新建浏览器标签
+                    </button>
+                    <div className="my-1 h-px" style={{ backgroundColor: 'var(--hh-divider)' }} />
+                    {(
+                      [
+                        ['review', FileDiff, t('drawer.review')],
+                        ['files', FolderOpen, t('drawer.files')],
+                        ['terminal', TerminalIcon, t('drawer.terminal')],
+                        ...(pluginPanels.length > 0
+                          ? ([['plugins', Sparkles, `扩展 (${pluginPanels.length})`]] as const)
+                          : []),
+                        ['collab', ArrowRightLeft, t('drawer.collab')],
+                        ['undo', History, t('drawer.undo')],
+                        ['mcp', Plug, t('drawer.mcp')]
+                      ] as const
+                    ).map(([kind, Icon, label]) => (
+                      <button
+                        key={kind}
+                        type="button"
+                        onClick={() => {
+                          setAddMenuOpen(false);
+                          openOrFocusKind(kind);
+                        }}
+                        className="flex w-full items-center gap-2 rounded-xl px-2.5 py-1.5 text-left text-[12px] transition hover:bg-black/5 dark:hover:bg-white/10"
+                        style={{ color: 'var(--hh-fg)' }}
+                      >
+                        <Icon className="h-3.5 w-3.5 opacity-75" />
+                        {label}
+                      </button>
+                    ))}
+                  </div>,
+                  document.body
+                )}
+            </div>
+          </div>
+
+          {/* Right-aligned Window Controls: Expand Mode + Maximize + Close */}
+          <div className="flex shrink-0 items-center gap-0.5 pl-1" style={{ borderLeft: '1px solid var(--hh-divider)' }}>
+            {onToggleExpandMode && !isMaximized && (
+              <button
+                type="button"
+                onClick={onToggleExpandMode}
+                title={
+                  expandMode === 'outward'
+                    ? '展开模式：向右外扩窗口（点击切换为向左挤占对话）'
+                    : '展开模式：向左挤占对话（点击切换为向右外扩窗口）'
+                }
+                className="hh-btn-icon !h-6 !w-6"
+              >
+                {expandMode === 'outward' ? (
+                  <ArrowRightFromLine className="h-3.5 w-3.5" />
+                ) : (
+                  <ArrowLeftFromLine className="h-3.5 w-3.5" />
+                )}
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setIsMaximized((v) => !v)}
+              title={isMaximized ? '还原右侧栏' : '最大化右侧栏'}
+              className="hh-btn-icon !h-6 !w-6"
+            >
+              {isMaximized ? (
+                <Minimize2 className="h-3.5 w-3.5" />
+              ) : (
+                <Maximize2 className="h-3.5 w-3.5" />
+              )}
+            </button>
+            {onCloseDrawer && (
+              <button
+                type="button"
+                onClick={onCloseDrawer}
+                title="收起右侧栏"
+                className="hh-btn-icon !h-6 !w-6"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            )}
           </div>
         </div>
 
-      {/* Tab: Embedded Chromium Browser */}
-      {activeTab === 'browser' && (
-        <div className="min-h-0 flex-1 overflow-hidden">
-          <BrowserPanel
-            url={browserUrl}
-            onUrlChange={onBrowserUrlChange}
-            onOpenSettings={onOpenBrowserSettings}
-          />
-        </div>
-      )}
+      {/* Keep-alive Embedded Chromium Browser Tabs */}
+      {browserTabs.map((bTab) => {
+        const isBrowserActive = effectiveKind === 'browser' && bTab.id === activeTabId;
+        return (
+          <div
+            key={bTab.id}
+            className="min-h-0 flex-1 flex-col overflow-hidden"
+            style={{ display: isBrowserActive ? 'flex' : 'none' }}
+          >
+            <BrowserPanel
+              url={bTab.url || ''}
+              active={isOpen && isBrowserActive}
+              onUrlChange={(nextUrl) => {
+                setTabs((prev) =>
+                  prev.map((item) => (item.id === bTab.id ? { ...item, url: nextUrl } : item))
+                );
+                if (bTab.id === activeTabId) {
+                  prevBrowserUrlPropRef.current = nextUrl;
+                  onBrowserUrlChange(nextUrl);
+                }
+              }}
+              onMetaChange={(meta) => {
+                setTabs((prev) =>
+                  prev.map((item) =>
+                    item.id === bTab.id
+                      ? {
+                          ...item,
+                          ...(meta.title ? { title: meta.title } : {}),
+                          ...(meta.favicon ? { favicon: meta.favicon } : {}),
+                          ...(meta.url ? { url: meta.url } : {})
+                        }
+                      : item
+                  )
+                );
+              }}
+              onOpenNewTab={(nextUrl) => openOrFocusKind('browser', { newBrowser: true, url: nextUrl })}
+              onAttachScreenshotToChat={onAttachBrowserScreenshot}
+              onSendReferenceToChat={onSendBrowserRef}
+              onOpenSettings={onOpenBrowserSettings}
+            />
+          </div>
+        );
+      })}
 
       {/* Tab: Sandboxed Programmable Plugin UI Panels */}
       {activeTab === 'plugins' && (
@@ -571,6 +928,7 @@ export const RightDrawer: React.FC<{
               onWorktreeCreated={onCreateWorktree}
               onWorktreeRemoved={onRemoveWorktree}
               onToast={onToast}
+              onSendReviewComment={onSendBrowserRef}
             />
           ) : (
             <>
@@ -610,7 +968,21 @@ export const RightDrawer: React.FC<{
                       <span style={{ color: 'var(--hh-red)' }}>-{focusedFile.deletions}</span>
                     </span>
                   </div>
-                  <DiffView diff={focusedFile.diff} maxHeightClass="max-h-none" />
+                  <DiffView
+                    diff={focusedFile.diff}
+                    filePath={focusedFile.relPath || focusedFile.filePath}
+                    maxHeightClass="max-h-none"
+                    onCommentHunk={
+                      onSendBrowserRef
+                        ? ({ filePath: fp, header, patch, comment }) => {
+                            const snippet = patch.split('\n').slice(0, 24).join('\n');
+                            onSendBrowserRef(
+                              `[Diff 审查批注] ${fp || focusedFile.relPath} (${header})\n修改要求：${comment}\n\`\`\`diff\n${snippet}\n\`\`\``
+                            );
+                          }
+                        : undefined
+                    }
+                  />
                 </div>
               ) : (
                 <div

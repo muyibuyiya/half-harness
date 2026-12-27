@@ -5,7 +5,7 @@
 
 export type ApiProtocol = 'openai-responses' | 'openai-chat' | 'anthropic' | 'local-cli';
 
-export type LocalCliKind = 'dsh' | 'codex' | 'claude' | 'custom';
+export type LocalCliKind = 'dsh' | 'codex' | 'claude' | 'gemini' | 'opencode' | 'custom';
 
 export interface DetectedCliInfo {
   kind: LocalCliKind;
@@ -263,6 +263,7 @@ export interface ApiEndpointConfig {
   enabled: boolean;
   cliKind?: LocalCliKind;
   cliBinaryPath?: string;
+  cliArgsTemplate?: string;
 }
 
 export interface PromptProfile {
@@ -426,6 +427,7 @@ export interface HarnessConfig {
   autoCheckUpdates?: boolean;
   updateChannel?: 'stable' | 'beta';
   hideUnboundProjectBanner?: boolean;
+  rightDrawerExpandMode?: 'outward' | 'inward';
   customModelPricing?: Record<string, CustomModelPrice>;
   usageCurrency?: 'USD' | 'CNY';
   activePromptProfileId: string;
@@ -1015,6 +1017,7 @@ type AgentPayload =
     }
   | { type: 'focus_conversation'; conversationId: string }
   | { type: 'browser_open_url'; url: string }
+  | { type: 'ide_send_to_chat'; text: string }
   | {
       type: 'run_end';
       conversationId?: string | null;

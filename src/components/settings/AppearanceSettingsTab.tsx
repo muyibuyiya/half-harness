@@ -331,6 +331,30 @@ export const AppearanceSettingsTab: React.FC<{
         >
           <div>
             <div className="text-[13px] font-medium" style={{ color: 'var(--hh-fg)' }}>
+              右侧工作栏展开方向
+            </div>
+            <div className="mt-0.5 text-[11.5px]" style={{ color: 'var(--hh-fg-muted)' }}>
+              默认向右外扩应用窗口（不挤占对话区），最大化或贴近屏幕边缘时自动回退
+            </div>
+          </div>
+          <SegmentedPill
+            value={config.rightDrawerExpandMode ?? 'outward'}
+            options={[
+              { value: 'outward', label: '向右外扩窗口' },
+              { value: 'inward', label: '向左挤占对话' }
+            ]}
+            onChange={(v) =>
+              void onUpdateConfig({ rightDrawerExpandMode: v as 'outward' | 'inward' })
+            }
+          />
+        </div>
+
+        <div
+          className="flex flex-wrap items-center justify-between gap-3 px-4 py-3"
+          style={{ borderTop: '1px solid var(--hh-divider)' }}
+        >
+          <div>
+            <div className="text-[13px] font-medium" style={{ color: 'var(--hh-fg)' }}>
               {t('set.accentColor')}
             </div>
             <div className="mt-0.5 text-[11.5px]" style={{ color: 'var(--hh-fg-muted)' }}>

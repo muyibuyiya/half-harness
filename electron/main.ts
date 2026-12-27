@@ -22,6 +22,7 @@ import { pathToFileURL } from 'node:url';
 import { APP_VERSION } from '../shared/version';
 import { AutomationManager } from './core/automations';
 import { EmbeddedBrowserController } from './core/browserController';
+import { IdeBridgeServer } from './core/ideBridge';
 import { ModelCatalog } from './core/catalog';
 import { cliSessionStore } from './core/cliSessionStore';
 import { defaultConfig, loadConfig, saveConfig } from './core/configStore';
@@ -128,6 +129,7 @@ let automationManager: AutomationManager;
 let pluginManager: PluginManager;
 const pluginRuntime = new PluginRuntime();
 let browserController: EmbeddedBrowserController;
+let ideBridge: IdeBridgeServer | null = null;
 
 function syncProgrammablePluginRuntime() {
   if (!pluginManager) return [];
@@ -618,7 +620,7 @@ app.whenReady().then(async () => {
     ? JSON.parse(readFileSync(path.join(app.getAppPath(), 'package.json'), 'utf8')) : {};
   const packagedBeta = packagedFlags.hhRemoteBeta === true;
   registerComputerIpc({
-    enabled: process.platform === 'win32' && (!app.isPackaged || packagedBeta),
+    enabled: process.platform === 'win32',
     window: () => mainWindow, config: () => currentConfig, store: () => workspaceStore.getData(), assistant
   });
   const unifiedRelay = packagedBeta && packagedFlags.hhUnifiedRelay === true;
@@ -759,6 +761,20 @@ app.whenReady().then(async () => {
   browserController.ensureSessionConfigured();
   registerBrowserController(browserController);
 
+  ideBridge = new IdeBridgeServer({
+    onSendToChat: ({ text, focusWindow }) => {
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        if (focusWindow) {
+          if (mainWindow.isMinimized()) mainWindow.restore();
+          mainWindow.show();
+          mainWindow.focus();
+        }
+        mainWindow.webContents.send('agent:event', { type: 'ide_send_to_chat', text });
+      }
+    }
+  });
+  void ideBridge.start().catch(() => undefined);
+
   app.on('web-contents-created', (_event, wc) => {
     if (wc.getType() === 'webview') {
       browserController.registerWebview(wc);
@@ -816,6 +832,7 @@ app.on('before-quit', (event) => {
   automationManager?.shutdown();
   runtimeHost.stop();
   browserController?.dispose();
+  void ideBridge?.stop();
   processManager.disposeAll();
   if (powerSaveId !== null && powerSaveBlocker.isStarted(powerSaveId)) {
     powerSaveBlocker.stop(powerSaveId);

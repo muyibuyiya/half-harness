@@ -86,6 +86,7 @@ export interface HalfHarnessApi {
   toggleMaximizeWindow: () => Promise<{ maximized: boolean }>;
   closeWindow: () => Promise<{ ok: boolean }>;
   isWindowMaximized: () => Promise<boolean>;
+  adjustRightDrawer: (action: 'open' | 'close', drawerWidth: number) => Promise<{ adjusted: boolean; expandedBy?: number }>;
   onWindowMaximizedChange: (handler: (maximized: boolean) => void) => () => void;
   getConfig: () => Promise<HarnessConfig>;
   updateConfig: (next: Partial<HarnessConfig>) => Promise<HarnessConfig>;
@@ -151,7 +152,11 @@ export interface HalfHarnessApi {
   listBrowserCookies: () => Promise<BrowserSiteCookieSummary[]>;
   clearBrowserDomainCookies: (domain: string) => Promise<BrowserSiteCookieSummary[]>;
   clearBrowserAllData: () => Promise<{ ok: boolean }>;
+  setActiveBrowserWebContents: (webContentsId: number) => Promise<{ ok: boolean }>;
+  captureBrowserDataUrl: () => Promise<{ ok: boolean; dataUrl?: string; url?: string; title?: string; error?: string }>;
   listWorkspaceFiles: () => Promise<string[]>;
+  openInIde: (targetPath: string, line?: number) => Promise<{ ok: boolean; ide?: string; error?: string }>;
+  openExternalTerminal: (dirPath: string) => Promise<{ ok: boolean; error?: string }>;
   readWorkspaceFile: (relPath: string) => Promise<{ ok: boolean; content?: string; fullPath?: string; error?: string }>;
   getMcpStatus: () => Promise<McpStatusItem[]>;
   reconnectMcp: () => Promise<McpStatusItem[]>;
