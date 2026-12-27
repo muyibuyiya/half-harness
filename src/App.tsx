@@ -1492,24 +1492,9 @@ export const App: React.FC = () => {
 
     let conversationId = activeConvIdRef.current;
     // Lazy conversation materialization: only enters sidebar on first sent message!
+    // Unbound chats stay under "Unassociated" without creating a fake project in the sidebar.
     if (conversationId === null) {
-      // Auto-create an isolated dated folder in defaultProjectsDir when no project was manually selected
-      let boundProjectId = draftProjectIdRef.current;
-      if (boundProjectId === null) {
-        try {
-          const created = await window.halfHarness.createProjectInRoot();
-          boundProjectId = created.project.id;
-          setStore(created.store);
-          storeRef.current = created.store;
-          setConfig(created.config);
-          configRef.current = created.config;
-          setDraftProjectId(boundProjectId);
-          draftProjectIdRef.current = boundProjectId;
-          void refreshWorkspaceMeta();
-        } catch {
-          // Keep unbound if root folder cannot be created
-        }
-      }
+      const boundProjectId = draftProjectIdRef.current;
 
       const newConvId = `conv-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
       conversationId = newConvId;

@@ -421,17 +421,17 @@ const sessionManager = new SessionManager(
     };
   },
   (conversationId) => {
-    const created = createProjectInsideRoot({ bindConversationId: conversationId });
-    if (mainWindow && !mainWindow.isDestroyed()) {
-      mainWindow.webContents.send('agent:event', {
-        type: 'project_auto_bound',
-        conversationId,
-        project: created.project,
-        store: created.store,
-        workspaceDir: created.project.path
-      });
+    // Allocate a per-conversation data-only scratch directory on demand without
+    // registering a fake dated project in the sidebar projects list.
+    const scratchRoot = currentConfig.defaultScratchDir || path.join(os.homedir(), '.halfharness', 'scratch');
+    const safeId = (conversationId || `session-${Date.now()}`).replace(/[^A-Za-z0-9._-]/g, '_');
+    const scratchDir = path.join(scratchRoot, safeId);
+    try {
+      mkdirSync(scratchDir, { recursive: true });
+    } catch {
+      return null;
     }
-    return { workspaceDir: created.project.path };
+    return { workspaceDir: scratchDir };
   }
 );
 
