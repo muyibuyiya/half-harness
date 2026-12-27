@@ -235,6 +235,39 @@ namespace HalfHarnessSetup
 
     internal static class WindowsIntegration
     {
+        [System.Runtime.InteropServices.DllImport("shell32.dll")]
+        private static extern void SHChangeNotify(int wEventId, uint uFlags, IntPtr dwItem1, IntPtr dwItem2);
+
+        public static void RefreshIconCache()
+        {
+            try
+            {
+                // Notify Windows Shell that shortcut/file icons changed (SHCNE_ASSOCCHANGED, SHCNF_IDLIST)
+                SHChangeNotify(0x08000000, 0x0000, IntPtr.Zero, IntPtr.Zero);
+            }
+            catch { }
+            try
+            {
+                string ie4uinit = System.IO.Path.Combine(System.Environment.SystemDirectory, "ie4uinit.exe");
+                if (File.Exists(ie4uinit))
+                {
+                    var psi = new System.Diagnostics.ProcessStartInfo
+                    {
+                        FileName = ie4uinit,
+                        Arguments = "-show",
+                        UseShellExecute = false,
+                        CreateNoWindow = true,
+                        WindowStyle = System.Diagnostics.ProcessWindowStyle.Hidden
+                    };
+                    using (var proc = System.Diagnostics.Process.Start(psi))
+                    {
+                        if (proc != null) proc.WaitForExit(2000);
+                    }
+                }
+            }
+            catch { }
+        }
+
         // Match the executable, not a directory prefix or a potentially reused PID.
         internal static bool IsInstalledApp(string imagePath, string targetDir)
         {
@@ -1233,6 +1266,7 @@ namespace HalfHarnessSetup
                     UpdateProgress(0.98, "正在注册 Windows 应用信息…");
                     WindowsIntegration.RegisterUninstaller(targetDir, appExe, uninstallExe, totalBytesExtracted / 1024);
                     AssetCleanup.Retire(targetDir, previousAssets);
+                    WindowsIntegration.RefreshIconCache();
                     UpdateProgress(1.0, "安装完成");
                 });
 
@@ -1417,6 +1451,7 @@ namespace HalfHarnessSetup
                     string appExe = System.IO.Path.Combine(targetDir, AppMeta.ExeName);
                     WindowsIntegration.RegisterUninstaller(targetDir, appExe, uninstallExe, totalBytesExtracted / 1024);
                     AssetCleanup.Retire(targetDir, previousAssets);
+                    WindowsIntegration.RefreshIconCache();
                     UpdateProgress(1.0, "更新完成，正在启动新版 Half Harness…");
                     System.Threading.Thread.Sleep(450);
 
