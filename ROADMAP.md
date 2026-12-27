@@ -7,6 +7,9 @@ These are proposals for discussion. Scope, order and release dates are open.
 
 ## Recently Shipped · 近期已落地
 
+- **Codex-style interleaved timeline, real context meter & deep runtime hardening / 交错过程时间线、实测上下文环与底层防崩加固** (`v1.3.2`) — Live interleaved milestone narrations + auto-collapse on finish, real server `inputTokens` context ring, clear API error diagnostics, mid-run compaction sync with `runtime.ts`, Windows CRLF/`$&` safe `edit_file`, UTF-8 `run_command` streaming, and stale R2 mirror auto-fallback.
+- **Compaction 2.0, browser test tools & AI auto-title / 上下文压缩 2.0、浏览器诊断与 AI 自动标题** (`v1.3.1`) — Two-stage lossless pruning + safe-boundary mid-run compaction, `browser_console` + visual `browser_screenshot`, docked mid-task Q&A cards, and New Tab Launcher.
+- **HalfSky desktop control, VS Code companion extension & R2 fast mirror / HalfSky 桌面操控毕业、VS Code 伴侣扩展与 R2 高速镜像** (`v1.3.0`) — Graduated HalfSky into formal Windows releases, added dynamic multi-tab outward-expanding RightDrawer, VS Code-family companion extension, Gemini/OpenCode/custom CLI templates, and 8-thread Cloudflare R2 mirror updates.
 - **Zero-advisory spreadsheet parser / 零依赖安全表格解析** (`v1.2.5`) — Replaced `xlsx@0.18.5` with a built-in ZIP/XML + RFC-4180 parser (`electron/core/spreadsheet.ts`); `npm audit --omit=dev` is now **0 vulnerabilities**.
 - **Core & UI modularization (Phases A–C) / 核心与界面模块化拆分** (`v1.2.5`) — Split `SettingsModal.tsx` (-80%), `electron/main.ts` (-67%), and extracted `useAgentEvents` / `useUpdaterFlow` / `useRevertFlow` / `useThemeCssVars` from `src/App.tsx`.
 - **Plugin hooks / 插件钩子** (`v1.2.0`) — `beforeTool` / `afterTool` / `afterTurn` dispatched in the main agent loop ([docs/plugins.md](./docs/plugins.md)).

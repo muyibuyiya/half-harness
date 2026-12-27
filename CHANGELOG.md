@@ -4,16 +4,39 @@
 
 ## [1.3.2](https://github.com/muyibuyiya/half-harness/releases/tag/v1.3.2)
 
-- **Codex 风格交错过程时间线**：任务执行中阶段旁白原地保留不再闪现消失，相邻工具自动归并为单行胶囊（如 `已运行 4 条命令`）；任务结束后整段过程自动折叠为一行 `已工作 Xm Xs · N 步 >`，正文仅展示干净的最终结论；同步增强提示词的过程控频与批量探测引导。
+- **Codex 风格交错过程时间线**：任务执行中阶段旁白原地保留不再闪现消失（修复 `step_end` 与 `tool_start` 之间的旁白去重），相邻工具自动归并为单行胶囊（如 `已运行 4 条命令`）；任务完成后整段过程自动折叠为一行 `已工作 Xm Xs · N 步 >`，正文仅展示干净的最终结论；系统提示词采用正向平衡的过程汇报节奏（避免过度刷屏或连续沉默）与批量探测引导。
 - **上下文进度环接入真实服务端 `inputTokens`**：直接反映长任务中工具结果与思考链的真实上下文占用，悬浮卡片新增「工具结果与思考增量 (实测)」分段。
 - **API 报错卡片一眼可读**：针对余额不足（402）、上下文超限、触发限流（429）、API Key 认证失败（401）、权限/模型不存在（403/404）、网络代理故障与服务端过载（5xx/529）提供直白中文原因标题与下一步操作指引。
-- **长任务与 Windows 底层硬伤修复**：
+- **长任务、防崩守卫与 Windows 底层修复**：
   - 修复中途自动压缩（Stage 1 剪枝 / Stage 2 摘要）与独立推理子进程 `runtime.ts` 的消息同步（新增 `replaceMessages` 全量替换协议）；
+  - 全链路防 `EISDIR` / 前置崩溃守卫：`previewToolAction` 增加全局容错、`checkWorktreePath` 捕获为单工具错误而非炸断整轮、`read_file`/`list_dir`/`documents.ts` 互错文件与目录类型时给出清晰引导；
   - `edit_file` 兼容 Windows CRLF（`\r\n`）多行匹配并保留原换行符，同时改用安全函数替换彻底杜绝 `$&` / `$1` / `$$` 破坏代码；
   - Windows `run_command` 补设 `$OutputEncoding = UTF8` 并改用 `StringDecoder('utf8')` 消除跨分片中文乱码；
   - 三大协议（OpenAI Chat / Responses / Anthropic）在深度思考档位下自动抬升 `max_tokens`（最高 32,768），补齐 `stream_options: { include_usage: true }`、DeepSeek 降级保留开关思考模式、损坏工具 JSON 自愈拦截与单步长度截断提示；
   - R2 镜像更新器在 1 字节探测阶段自动识别旧缓存字节数偏差（或 SHA-256 不匹配）并立即回退 GitHub；单会话落盘改用紧凑 JSON 降低大对话体积。
-- **Codex-style interleaved process timeline & deep reliability fixes**: live milestone narrations now stay in place interleaved with compact tool-batch pills while running and auto-collapse into a single summary header upon completion; real server-reported `inputTokens` power the context ring; API error cards surface clear root causes & actions; fixed mid-run compaction sync with the child inference runtime, Windows CRLF & `$&` safe replacement in `edit_file`, UTF-8 `StringDecoder` in `run_command`, elevated reasoning `max_tokens` + `stream_options` + length-truncation notices across providers, stale R2 cache auto-fallback in `AppUpdater`, and compact per-conversation JSON persistence.
+- **Codex-style interleaved process timeline & deep reliability fixes**: live milestone narrations stay in place interleaved with compact tool-batch pills while running and auto-collapse into a single summary header upon completion; real server-reported `inputTokens` power the context ring; API error cards surface clear root causes & actions; hardened `previewToolAction`, `read_file`, `list_dir`, `documents.ts`, and worktree checks against `EISDIR`/pre-exec crashes; fixed mid-run compaction sync with the child inference runtime, Windows CRLF & `$&` safe replacement in `edit_file`, UTF-8 `StringDecoder` in `run_command`, elevated reasoning `max_tokens` + `stream_options` + length-truncation notices across providers, stale R2 cache auto-fallback in `AppUpdater`, and compact per-conversation JSON persistence.
+
+## [1.3.1](https://github.com/muyibuyiya/half-harness/releases/tag/v1.3.1)
+
+- **上下文压缩 2.0（Compaction 2.0）**：两级渐进压缩（Stage 1 零成本无损剪枝超长旧工具输出 + 旧图片卸载；Stage 2 安全工具配对边界头尾摘要）与长任务中途自动压缩。
+- **内置浏览器测试增强与 AI 自动标题**：新增 `browser_console` 控制台错误捕获、`browser_screenshot` 视觉截图直传模型、设置 → 智能辅助中的 AI 自动生成对话标题；修复 Agent 重复新建同源浏览器标签页及全屏液态玻璃顶部叠字问题。
+- **中途交互与长任务控制**：输入框直嵌中途提问（`ask_user`）问答卡片，移除「立即发送」原生弹窗，修复 `maxSteps`（`60`/`200`/`500`/`无限制`）透传至推理子进程，强化任务清单进度同步提醒。
+- **右侧栏「新标签页」Launcher 与运行环境整理**：首次打开右侧栏展示快速启动器（搜索文件/输入 URL + 2×2 常用卡片），并发上限迁入常驻「运行环境」设置页并焕新 4 步首次引导。
+- **Compaction 2.0, browser diagnostics, AI auto-title & mid-task Q&A**: added two-stage lossless pruning + safe-boundary mid-run compaction, `browser_console` + visual `browser_screenshot`, AI auto-generated conversation titles, docked mid-task question cards in the composer, agent browser tab deduplication, Liquid Glass fullscreen scrim, and `maxSteps` propagation to the child inference runtime.
+
+## [1.3.0](https://github.com/muyibuyiya/half-harness/releases/tag/v1.3.0)
+
+- **HalfSky 桌面操控正式毕业**：Windows 正式版内置 `hh-computer.exe`（观察 / 指引 / 执行三模式、透明桌面高亮覆盖层、隐私敏感窗拦截、WinRT 离线 OCR 与全局急停快捷键 `Ctrl+Alt+Shift+X`）。
+- **统一多标签右侧栏与默认向外扩窗**：右侧栏升级为动态多标签页（支持多浏览器页签共存），打开时默认向窗口外侧平滑扩展而不挤占对话区（可切换向内压缩）；新增 `Ctrl+K` 跨会话全文检索与 Diff 行内「评论给 Agent」。
+- **VS Code 伴侣扩展与本地 CLI 生态扩展**：内置 VS Code 系伴侣扩展（`extensions/vscode-half-harness/`）与本地回环鉴权桥接，新增 Gemini CLI、OpenCode CLI 与自定义 CLI 模板。
+- **Cloudflare R2 高速下载镜像**：应用内更新器升级为 8 线程并发 Range 下载，优先走 `dl.halfharness.cn` R2 镜像并严格以 GitHub Release SHA-256 校验，失败自动回退 GitHub；同时补齐 OpenAI Responses `prompt_cache_key` 提升缓存命中率。
+- **HalfSky graduation, VS Code companion extension, dynamic multi-tab outward drawer & R2 mirror**: graduated HalfSky desktop control into formal Windows releases, added the VS Code-family companion extension, dynamic multi-tab RightDrawer with default outward window expansion, `Ctrl+K` cross-conversation search, Gemini/OpenCode/custom local CLI templates, and an 8-thread Cloudflare R2 release mirror with strict GitHub SHA-256 verification.
+
+## [1.2.8](https://github.com/muyibuyiya/half-harness/releases/tag/v1.2.8)
+
+- **侧栏防误触与未关联项目整理**：会话与项目操作收纳为单个 `···` 菜单（归档立即生效、删除二次确认）；未关联项目支持折叠且无项目对话不再自动占据项目列表位置；修复点击未关联会话立即置顶的跳动问题。
+- **智能辅助独立设置页与模型记忆**：拆分独立「智能辅助」设置页，新开对话自动沿用上次显式选择的模型与思考强度；优化桌面图标缓存刷新与内置浏览器重定向处理。
+- **Sidebar safety, unbound-chat ergonomics & AI Assist settings**: consolidated item actions into a `···` menu with delete confirmation, added collapsible unbound chats without auto-creating sidebar projects, remembered last selected model/effort for new chats, and separated AI Assist settings.
 
 ## [1.2.7](https://github.com/muyibuyiya/half-harness/releases/tag/v1.2.7)
 
