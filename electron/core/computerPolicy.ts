@@ -1,6 +1,6 @@
 // N-phase permission policy, time-limited task grants, sensitive action classifier,
 // and user-allowlisted application launcher guard for Windows Computer Use.
-import { basename, isAbsolute } from 'node:path';
+import { win32 } from 'node:path';
 import type { ComputerAction, ComputerPermission } from '../../shared/computer';
 
 export type ActionCategory = 'observe' | 'navigate' | 'pointer' | 'edit' | 'launch';
@@ -209,8 +209,8 @@ export class ComputerPolicyManager {
 
   static validateAllowedApp(entry: AllowedAppEntry): boolean {
     if (!entry || !entry.id || !entry.name || !entry.executablePath) return false;
-    if (!isAbsolute(entry.executablePath)) return false;
-    const exe = basename(entry.executablePath).toLowerCase();
+    if (!win32.isAbsolute(entry.executablePath)) return false;
+    const exe = win32.basename(entry.executablePath).toLowerCase();
     if (!exe.endsWith('.exe')) return false;
     if (DENIED_APP_EXECUTABLES.has(exe)) return false;
     return true;
