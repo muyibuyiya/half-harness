@@ -5,6 +5,8 @@ import {
   ArrowDown,
   BookmarkPlus,
   Check,
+  ChevronDown,
+  ChevronUp,
   Copy,
   Crown,
   Download,
@@ -161,6 +163,105 @@ function formatTimeAgo(ts: number): string {
   if (hrs < 24) return `${hrs}h ago`;
   return `${Math.floor(hrs / 24)}d ago`;
 }
+
+const USER_MSG_COLLAPSE_THRESHOLD_PX = 180;
+
+const CollapsibleUserText: React.FC<{ content: string; locale: string }> = React.memo(
+  ({ content, locale }) => {
+    const textRef = useRef<HTMLDivElement | null>(null);
+    const [expanded, setExpanded] = useState(false);
+    const [isOverflowing, setIsOverflowing] = useState(false);
+
+    React.useLayoutEffect(() => {
+      const el = textRef.current;
+      if (!el) return;
+      const measure = () => {
+        setIsOverflowing(el.scrollHeight > USER_MSG_COLLAPSE_THRESHOLD_PX);
+      };
+      measure();
+      const ro = new ResizeObserver(measure);
+      ro.observe(el);
+      return () => ro.disconnect();
+    }, [content]);
+
+    const expandLabel =
+      ({ 'zh-CN': '展开', 'zh-TW': '展開', 'en-US': 'Expand', 'ja-JP': '展開' } as Record<string, string>)[
+        locale
+      ] ?? '展开';
+    const collapseLabel =
+      ({ 'zh-CN': '收起', 'zh-TW': '收起', 'en-US': 'Collapse', 'ja-JP': '折りたたむ' } as Record<string, string>)[
+        locale
+      ] ?? '收起';
+
+    const collapsed = isOverflowing && !expanded;
+
+    return (
+      <div>
+        <div
+          ref={textRef}
+          onClick={
+            collapsed
+              ? () => {
+                  if (!window.getSelection()?.toString()) setExpanded(true);
+                }
+              : undefined
+          }
+          title={collapsed ? expandLabel : undefined}
+          className={`whitespace-pre-wrap break-words ${
+            collapsed
+              ? 'max-h-[144px] cursor-pointer overflow-hidden'
+              : isOverflowing
+                ? 'hh-chat-scroll max-h-[420px] overflow-y-auto pr-1.5'
+                : ''
+          }`}
+          style={
+            collapsed
+              ? {
+                  maskImage: 'linear-gradient(to bottom, #000 62%, transparent 100%)',
+                  WebkitMaskImage: 'linear-gradient(to bottom, #000 62%, transparent 100%)'
+                }
+              : undefined
+          }
+        >
+          {content}
+        </div>
+        {isOverflowing && (
+          <div
+            className={`mt-1 flex items-center justify-end ${expanded ? 'pt-1' : ''}`}
+            style={expanded ? { borderTop: '1px solid var(--hh-divider)' } : undefined}
+          >
+            <button
+              type="button"
+              onClick={() => setExpanded((prev) => !prev)}
+              className="inline-flex items-center gap-0.5 rounded-md px-1.5 py-0.5 text-[11.5px] font-medium transition"
+              style={{ color: 'var(--hh-fg-muted)' }}
+              onMouseEnter={(e) => {
+                e.currentTarget.style.backgroundColor = 'var(--hh-muted)';
+                e.currentTarget.style.color = 'var(--hh-fg)';
+              }}
+              onMouseLeave={(e) => {
+                e.currentTarget.style.backgroundColor = 'transparent';
+                e.currentTarget.style.color = 'var(--hh-fg-muted)';
+              }}
+            >
+              {expanded ? (
+                <>
+                  <ChevronUp className="h-3 w-3" />
+                  <span>{collapseLabel}</span>
+                </>
+              ) : (
+                <>
+                  <ChevronDown className="h-3 w-3" />
+                  <span>{expandLabel}</span>
+                </>
+              )}
+            </button>
+          </div>
+        )}
+      </div>
+    );
+  }
+);
 
 import {teamText} from './TeamDialog';
 import {SuggestionCard,type SuggestionAction} from './EnsembleSuggestion';
@@ -755,7 +856,7 @@ export const ChatPane: React.FC<{
                         </div>
                       )}
                       {msg.content && (
-                        <div className="whitespace-pre-wrap break-words">{msg.content}</div>
+                        <CollapsibleUserText content={msg.content} locale={locale} />
                       )}
                     </div>
 

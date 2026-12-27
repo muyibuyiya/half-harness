@@ -670,6 +670,7 @@ export interface PaneDescriptor {
   reasoningEffort: ReasoningEffort;
   approvalMode: ApprovalMode;
   executionMode?: ExecutionMode;
+  contextWindowOverride?: number;
   promptProfileId: string;
   role: PaneRole;
   running: boolean;
@@ -687,6 +688,7 @@ export interface SavedPaneRecord {
   reasoningEffort: ReasoningEffort;
   approvalMode: ApprovalMode;
   executionMode?: ExecutionMode;
+  contextWindowOverride?: number;
   promptProfileId: string;
   role: PaneRole;
   messages: ChatMessage[];

@@ -58,6 +58,7 @@ import type {
 } from '../types';
 import {
   clampEffortForProfile,
+  CONTEXT_WINDOW_PRESETS,
   formatContextWindow,
   getEffortOptionsForProfile,
   inferReasoningProfile,
@@ -248,7 +249,9 @@ export const FloatingComposer: React.FC<{
             id: pane.id, handle: pane.handle, title: pane.title, workspaceId: pane.workspaceId,
             endpointId: pane.endpointId, protocol: pane.protocol, model: pane.model,
             reasoningEffort: pane.reasoningEffort, approvalMode: pane.approvalMode,
-            executionMode: pane.executionMode ?? 'execute', promptProfileId: pane.promptProfileId,
+            executionMode: pane.executionMode ?? 'execute',
+            contextWindowOverride: pane.contextWindowOverride,
+            promptProfileId: pane.promptProfileId,
             role: pane.role, running: pane.running
           },
           paneHistory(pane),
@@ -265,7 +268,7 @@ export const FloatingComposer: React.FC<{
     };
   }, [conversationId, boundProjectId, pane.id, pane.handle, pane.workspaceId, pane.messages.length, pane.running,
     pane.endpointId, pane.protocol, pane.model, pane.reasoningEffort, pane.approvalMode, pane.executionMode,
-    pane.promptProfileId, pane.role, sharedBoard, projectMemory, config, compact, inspecting]);
+    pane.contextWindowOverride, pane.promptProfileId, pane.role, sharedBoard, projectMemory, config, compact, inspecting]);
 
   const liveStepInputTokens = useMemo(() => {
     for (let i = pane.messages.length - 1; i >= 0; i--) {
@@ -1890,83 +1893,153 @@ export const FloatingComposer: React.FC<{
               </svg>
               <span>
                 {usedPct == null ? '—' : `${usedPct}%`}
-                {ctxWin && activeModelMeta?.contextWindow ? ` / ${formatContextWindow(ctxWin)}` : ''}
+                {ctxWin && (pane.contextWindowOverride || activeModelMeta?.contextWindow)
+                  ? ` / ${formatContextWindow(ctxWin)}`
+                  : ''}
               </span>
             </button>
 
             {openMetricPopover === 'context' && (
-              <div className="hh-popover-surface absolute bottom-full right-0 z-40 mb-2 w-[272px] rounded-2xl p-3.5 text-[12px]">
+              <div className="hh-popover-surface absolute bottom-full right-0 z-40 mb-2 w-[288px] rounded-2xl p-3.5 text-[12px]">
                 {(() => {
-                  if (!ctxWin || totalEst == null) return <span>{t('comp.contextUsed')} —</span>;
                   const fmtK = (n: number) =>
                     n >= 1000 ? `~${(n / 1000).toFixed(1)}K` : `~${n}`;
+                  const sessionOptions: Array<{ label: string; value: number | undefined }> = [
+                    { label: '自动', value: undefined },
+                    ...CONTEXT_WINDOW_PRESETS.map((tokens) => ({
+                      label: formatContextWindow(tokens) ?? String(tokens),
+                      value: tokens
+                    }))
+                  ];
                   return (
                     <>
-                      <div className="flex items-center justify-between">
-                        <span className="font-semibold" style={{ color: 'var(--hh-fg)' }}>
-                          {t('comp.contextUsed')} {usedPct}%
-                        </span>
-                        <span style={{ color: 'var(--hh-fg-muted)' }}>
-                          {fmtK(totalEst)} / {formatContextWindow(ctxWin) ?? ctxWin}
-                        </span>
-                      </div>
+                      {ctxWin && totalEst != null ? (
+                        <>
+                          <div className="flex items-center justify-between">
+                            <span className="font-semibold" style={{ color: 'var(--hh-fg)' }}>
+                              {t('comp.contextUsed')} {usedPct}%
+                            </span>
+                            <span style={{ color: 'var(--hh-fg-muted)' }}>
+                              {fmtK(totalEst)} / {formatContextWindow(ctxWin) ?? ctxWin}
+                            </span>
+                          </div>
 
-                      {/* Segmented progress bar */}
-                      <div
-                        className="mt-2 flex h-1.5 w-full overflow-hidden rounded-full"
-                        style={{ backgroundColor: 'var(--hh-well)' }}
-                      >
-                        {(contextSnap?.sections ?? []).map((sec) => {
-                          const w = Math.max(0, Math.min(100, (sec.tokens / Math.max(1, ctxWin)) * 100));
-                          if (w < 0.2) return null;
-                          return (
-                            <div
-                              key={sec.id}
-                              style={{ width: `${w}%`, backgroundColor: sec.color }}
-                              title={`${sec.label}: ${sec.tokens.toLocaleString()} tok`}
-                            />
-                          );
-                        })}
-                        {liveDelta > 0 && (
+                          {/* Segmented progress bar */}
                           <div
-                            style={{
-                              width: `${Math.max(0.4, Math.min(100, (liveDelta / Math.max(1, ctxWin)) * 100))}%`,
-                              backgroundColor: '#f59e0b'
-                            }}
-                            title={`工具结果与思考增量（服务端实测）: ${liveDelta.toLocaleString()} tok`}
-                          />
-                        )}
-                      </div>
+                            className="mt-2 flex h-1.5 w-full overflow-hidden rounded-full"
+                            style={{ backgroundColor: 'var(--hh-well)' }}
+                          >
+                            {(contextSnap?.sections ?? []).map((sec) => {
+                              const w = Math.max(0, Math.min(100, (sec.tokens / Math.max(1, ctxWin)) * 100));
+                              if (w < 0.2) return null;
+                              return (
+                                <div
+                                  key={sec.id}
+                                  style={{ width: `${w}%`, backgroundColor: sec.color }}
+                                  title={`${sec.label}: ${sec.tokens.toLocaleString()} tok`}
+                                />
+                              );
+                            })}
+                            {liveDelta > 0 && (
+                              <div
+                                style={{
+                                  width: `${Math.max(0.4, Math.min(100, (liveDelta / Math.max(1, ctxWin)) * 100))}%`,
+                                  backgroundColor: '#f59e0b'
+                                }}
+                                title={`工具结果与思考增量（服务端实测）: ${liveDelta.toLocaleString()} tok`}
+                              />
+                            )}
+                          </div>
 
-                      <div className="mt-3 space-y-2">
-                        {(contextSnap?.sections ?? []).map((sec) => (
-                          <div key={sec.id} className="flex items-center justify-between gap-2">
-                            <span className="flex min-w-0 items-center gap-2 truncate" style={{ color: 'var(--hh-fg-secondary)' }}>
-                              <span
-                                className="h-2 w-2 shrink-0 rounded-[3px]"
-                                style={{ backgroundColor: sec.color }}
-                              />
-                              <span className="truncate">{sec.label}</span>
-                            </span>
-                            <span className="shrink-0" style={{ color: 'var(--hh-fg)' }}>
-                              {fmtK(sec.tokens)}
-                            </span>
+                          <div className="mt-3 space-y-2">
+                            {(contextSnap?.sections ?? []).map((sec) => (
+                              <div key={sec.id} className="flex items-center justify-between gap-2">
+                                <span className="flex min-w-0 items-center gap-2 truncate" style={{ color: 'var(--hh-fg-secondary)' }}>
+                                  <span
+                                    className="h-2 w-2 shrink-0 rounded-[3px]"
+                                    style={{ backgroundColor: sec.color }}
+                                  />
+                                  <span className="truncate">{sec.label}</span>
+                                </span>
+                                <span className="shrink-0" style={{ color: 'var(--hh-fg)' }}>
+                                  {fmtK(sec.tokens)}
+                                </span>
+                              </div>
+                            ))}
+                            {liveDelta > 0 && (
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="flex min-w-0 items-center gap-2 truncate" style={{ color: 'var(--hh-fg-secondary)' }}>
+                                  <span
+                                    className="h-2 w-2 shrink-0 rounded-[3px]"
+                                    style={{ backgroundColor: '#f59e0b' }}
+                                  />
+                                  <span className="truncate">工具结果与思考增量 (实测)</span>
+                                </span>
+                                <span className="shrink-0" style={{ color: 'var(--hh-fg)' }}>
+                                  {fmtK(liveDelta)}
+                                </span>
+                              </div>
+                            )}
                           </div>
-                        ))}
-                        {liveDelta > 0 && (
-                          <div className="flex items-center justify-between gap-2">
-                            <span className="flex min-w-0 items-center gap-2 truncate" style={{ color: 'var(--hh-fg-secondary)' }}>
-                              <span
-                                className="h-2 w-2 shrink-0 rounded-[3px]"
-                                style={{ backgroundColor: '#f59e0b' }}
-                              />
-                              <span className="truncate">工具结果与思考增量 (实测)</span>
-                            </span>
-                            <span className="shrink-0" style={{ color: 'var(--hh-fg)' }}>
-                              {fmtK(liveDelta)}
-                            </span>
-                          </div>
-                        )}
+                        </>
+                      ) : (
+                        <div className="font-semibold" style={{ color: 'var(--hh-fg)' }}>
+                          {t('comp.contextUsed')} —
+                        </div>
+                      )}
+
+                      {/* Session context capacity selector */}
+                      <div
+                        className="mt-3 pt-2.5"
+                        style={{ borderTop: '1px solid var(--hh-divider)' }}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-[11.5px] font-medium" style={{ color: 'var(--hh-fg-secondary)' }}>
+                            当前会话容量
+                          </span>
+                          <span
+                            className="hh-code-font text-[10.5px]"
+                            style={{
+                              color: pane.contextWindowOverride ? 'var(--hh-accent)' : 'var(--hh-fg-muted)'
+                            }}
+                          >
+                            {pane.contextWindowOverride
+                              ? `已设为 ${formatContextWindow(pane.contextWindowOverride)}`
+                              : ctxWin
+                                ? `自动 (${formatContextWindow(ctxWin)})`
+                                : '自动'}
+                          </span>
+                        </div>
+                        <div className="mt-1.5 flex flex-wrap gap-1">
+                          {sessionOptions.map((opt) => {
+                            const active =
+                              opt.value === undefined
+                                ? !pane.contextWindowOverride
+                                : pane.contextWindowOverride === opt.value;
+                            return (
+                              <button
+                                key={opt.label}
+                                type="button"
+                                onClick={() =>
+                                  onUpdatePane({ contextWindowOverride: opt.value })
+                                }
+                                className="hh-code-font rounded-full px-2 py-0.5 text-[10.5px] font-medium transition"
+                                style={{
+                                  backgroundColor: active ? 'var(--hh-accent-soft)' : 'var(--hh-well)',
+                                  color: active ? 'var(--hh-accent)' : 'var(--hh-fg-secondary)',
+                                  border: active
+                                    ? '1px solid var(--hh-accent)'
+                                    : '1px solid var(--hh-border)'
+                                }}
+                              >
+                                {opt.label}
+                              </button>
+                            );
+                          })}
+                        </div>
+                        <div className="mt-1 text-[10.5px]" style={{ color: 'var(--hh-fg-subtle)' }}>
+                          仅当前会话生效 · 达到 80% 时自动压缩早期历史
+                        </div>
                       </div>
 
                       {pane.messages.length >= 4 && !pane.running && (

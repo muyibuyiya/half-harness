@@ -225,7 +225,7 @@ export async function runOpenAiChatTurn(opts: {
   let fullReasoning = '';
   let inputTokens = 0;
   let outputTokens = 0;
-  let cachedInputTokens = 0;
+  let cachedInputTokens: number | undefined = undefined;
   let finishReason: string | null = null;
   const toolAcc = new Map<number, OpenAiToolCallAcc>();
 
@@ -278,7 +278,7 @@ export async function runOpenAiChatTurn(opts: {
         const cached =
           parsed.usage.prompt_tokens_details?.cached_tokens ??
           parsed.usage.prompt_cache_hit_tokens;
-        if (typeof cached === 'number' && cached > 0) cachedInputTokens = cached;
+        if (typeof cached === 'number' && cached >= 0) cachedInputTokens = cached;
       }
 
       const choice0 = parsed.choices?.[0];
@@ -356,7 +356,7 @@ export async function runOpenAiChatTurn(opts: {
     usage: {
       inputTokens,
       outputTokens,
-      cachedInputTokens: cachedInputTokens || undefined
+      cachedInputTokens
     }
   };
 }

@@ -9,7 +9,12 @@ import type {
   ModelConfigItem,
   ReasoningProfileKind
 } from '../types';
-import { formatContextWindow, inferReasoningProfile, REASONING_PROFILE_OPTIONS } from '../utils/reasoning';
+import {
+  CONTEXT_WINDOW_PRESETS,
+  formatContextWindow,
+  inferReasoningProfile,
+  REASONING_PROFILE_OPTIONS
+} from '../utils/reasoning';
 import { PopoverMenu } from './PopoverMenu';
 
 interface ProviderTemplate {
@@ -627,17 +632,6 @@ export const ProviderEditorModal: React.FC<{
                       >
                         {item.id}
                       </span>
-                      {formatContextWindow(item.contextWindow) && (
-                        <span
-                          className="hh-code-font shrink-0 rounded-full px-1.5 py-0.5 text-[10px]"
-                          style={{
-                            backgroundColor: 'var(--hh-well)',
-                            color: 'var(--hh-fg-muted)'
-                          }}
-                        >
-                          {formatContextWindow(item.contextWindow)}
-                        </span>
-                      )}
                       {sourceMap[item.id] && (
                         <span
                           className="shrink-0 rounded-full px-1.5 py-0.5 text-[10px]"
@@ -666,6 +660,42 @@ export const ProviderEditorModal: React.FC<{
                     </label>
 
                     <div className="flex shrink-0 items-center gap-1">
+                      <PopoverMenu
+                        value={item.contextWindow ? String(item.contextWindow) : 'auto'}
+                        options={[
+                          { value: 'auto', label: '容量：自动', description: '按内置目录或 200K 默认值识别' },
+                          ...(item.contextWindow &&
+                          !(CONTEXT_WINDOW_PRESETS as readonly number[]).includes(item.contextWindow)
+                            ? [
+                                {
+                                  value: String(item.contextWindow),
+                                  label: `容量：${formatContextWindow(item.contextWindow) ?? item.contextWindow}`,
+                                  description: '服务端/目录识别值'
+                                }
+                              ]
+                            : []),
+                          ...CONTEXT_WINDOW_PRESETS.map((tokens) => ({
+                            value: String(tokens),
+                            label: `容量：${formatContextWindow(tokens) ?? tokens}`,
+                            description: `${tokens.toLocaleString()} tokens`
+                          }))
+                        ]}
+                        align="right"
+                        direction="up"
+                        widthClass="w-44"
+                        onChange={(val) =>
+                          setModels((prev) =>
+                            prev.map((m) =>
+                              m.id === item.id
+                                ? {
+                                    ...m,
+                                    contextWindow: val === 'auto' ? undefined : Number(val)
+                                  }
+                                : m
+                            )
+                          )
+                        }
+                      />
                       <PopoverMenu
                         value={item.reasoningProfile}
                         options={REASONING_PROFILE_OPTIONS}

@@ -122,6 +122,8 @@ export const UsageTab: React.FC<{
     let totalInput = 0;
     let totalOutput = 0;
     let totalCached = 0;
+    let cacheKnownInput = 0;
+    let cacheUnknownInput = 0;
     let totalSteps = 0;
     let ttftSumMs = 0;
     let ttftCount = 0;
@@ -133,30 +135,38 @@ export const UsageTab: React.FC<{
 
     const byModel = new Map<
       string,
-      { input: number; output: number; cached: number; turns: number; costUsd: number; speedSum: number; speedCount: number; hasPrice: boolean }
+      { input: number; output: number; cached: number; cacheKnownInput: number; turns: number; costUsd: number; speedSum: number; speedCount: number; hasPrice: boolean }
     >();
     const byProvider = new Map<
       string,
-      { input: number; output: number; cached: number; turns: number; costUsd: number; speedSum: number; speedCount: number }
+      { input: number; output: number; cached: number; cacheKnownInput: number; turns: number; costUsd: number; speedSum: number; speedCount: number }
     >();
     const byProject = new Map<
       string,
-      { name: string; input: number; output: number; cached: number; turns: number; costUsd: number }
+      { name: string; input: number; output: number; cached: number; cacheKnownInput: number; turns: number; costUsd: number }
     >();
     const byDay = new Map<
       string,
-      { input: number; output: number; cached: number; turns: number; costUsd: number }
+      { input: number; output: number; cached: number; cacheKnownInput: number; turns: number; costUsd: number }
     >();
     const byHour = new Map<
       number,
-      { input: number; output: number; cached: number; turns: number; costUsd: number }
+      { input: number; output: number; cached: number; cacheKnownInput: number; turns: number; costUsd: number }
     >();
 
+    const calcHitPct = (cached: number, knownIn: number): number | null =>
+      knownIn > 0 ? Math.min(100, Math.round((cached / knownIn) * 1000) / 10) : null;
+
     for (const r of filteredRecords) {
+      const hasCacheInfo =
+        typeof r.cachedInputTokens === 'number' || typeof r.cacheWriteTokens === 'number';
       const cached = r.cachedInputTokens ?? 0;
+      const knownIn = hasCacheInfo ? r.inputTokens : 0;
       totalInput += r.inputTokens;
       totalOutput += r.outputTokens;
       totalCached += cached;
+      cacheKnownInput += knownIn;
+      if (!hasCacheInfo) cacheUnknownInput += r.inputTokens;
       totalSteps += r.steps ?? 0;
       durationSum += r.durationMs || 0;
       if (typeof r.ttftMs === 'number' && r.ttftMs > 0) {
@@ -173,20 +183,22 @@ export const UsageTab: React.FC<{
       if (costInfo.source === 'none') unpricedModels.add(r.model);
 
       const d = dayKey(r.timestamp);
-      const prevDay = byDay.get(d) ?? { input: 0, output: 0, cached: 0, turns: 0, costUsd: 0 };
+      const prevDay = byDay.get(d) ?? { input: 0, output: 0, cached: 0, cacheKnownInput: 0, turns: 0, costUsd: 0 };
       prevDay.input += r.inputTokens;
       prevDay.output += r.outputTokens;
       prevDay.cached += cached;
+      prevDay.cacheKnownInput += knownIn;
       prevDay.turns += 1;
       prevDay.costUsd += costInfo.usd;
       byDay.set(d, prevDay);
 
       if (range === 'today') {
         const hr = new Date(r.timestamp).getHours();
-        const prevHr = byHour.get(hr) ?? { input: 0, output: 0, cached: 0, turns: 0, costUsd: 0 };
+        const prevHr = byHour.get(hr) ?? { input: 0, output: 0, cached: 0, cacheKnownInput: 0, turns: 0, costUsd: 0 };
         prevHr.input += r.inputTokens;
         prevHr.output += r.outputTokens;
         prevHr.cached += cached;
+        prevHr.cacheKnownInput += knownIn;
         prevHr.turns += 1;
         prevHr.costUsd += costInfo.usd;
         byHour.set(hr, prevHr);
@@ -196,6 +208,7 @@ export const UsageTab: React.FC<{
         input: 0,
         output: 0,
         cached: 0,
+        cacheKnownInput: 0,
         turns: 0,
         costUsd: 0,
         speedSum: 0,
@@ -205,6 +218,7 @@ export const UsageTab: React.FC<{
       prevM.input += r.inputTokens;
       prevM.output += r.outputTokens;
       prevM.cached += cached;
+      prevM.cacheKnownInput += knownIn;
       prevM.turns += 1;
       prevM.costUsd += costInfo.usd;
       if (costInfo.source !== 'none') prevM.hasPrice = true;
@@ -219,6 +233,7 @@ export const UsageTab: React.FC<{
         input: 0,
         output: 0,
         cached: 0,
+        cacheKnownInput: 0,
         turns: 0,
         costUsd: 0,
         speedSum: 0,
@@ -227,6 +242,7 @@ export const UsageTab: React.FC<{
       prevProv.input += r.inputTokens;
       prevProv.output += r.outputTokens;
       prevProv.cached += cached;
+      prevProv.cacheKnownInput += knownIn;
       prevProv.turns += 1;
       prevProv.costUsd += costInfo.usd;
       if (r.tokPerSec > 0) {
@@ -241,12 +257,14 @@ export const UsageTab: React.FC<{
         input: 0,
         output: 0,
         cached: 0,
+        cacheKnownInput: 0,
         turns: 0,
         costUsd: 0
       };
       prevP.input += r.inputTokens;
       prevP.output += r.outputTokens;
       prevP.cached += cached;
+      prevP.cacheKnownInput += knownIn;
       prevP.turns += 1;
       prevP.costUsd += costInfo.usd;
       byProject.set(projKey, prevP);
@@ -272,6 +290,7 @@ export const UsageTab: React.FC<{
         const b = byHour.get(h);
         const input = b?.input ?? 0;
         const cached = b?.cached ?? 0;
+        const knownIn = b?.cacheKnownInput ?? 0;
         const output = b?.output ?? 0;
         const label = `${String(h).padStart(2, '0')}:00`;
         buckets.push({
@@ -285,7 +304,7 @@ export const UsageTab: React.FC<{
           total: input + output,
           turns: b?.turns ?? 0,
           costUsd: b?.costUsd ?? 0,
-          cacheHitPct: input > 0 && cached > 0 ? Math.round((cached / input) * 1000) / 10 : null
+          cacheHitPct: calcHitPct(cached, knownIn)
         });
       }
     } else {
@@ -295,6 +314,7 @@ export const UsageTab: React.FC<{
         const bucket = byDay.get(k);
         const input = bucket?.input ?? 0;
         const cached = bucket?.cached ?? 0;
+        const knownIn = bucket?.cacheKnownInput ?? 0;
         const output = bucket?.output ?? 0;
         buckets.push({
           key: k,
@@ -307,7 +327,7 @@ export const UsageTab: React.FC<{
           total: input + output,
           turns: bucket?.turns ?? 0,
           costUsd: bucket?.costUsd ?? 0,
-          cacheHitPct: input > 0 && cached > 0 ? Math.round((cached / input) * 1000) / 10 : null
+          cacheHitPct: calcHitPct(cached, knownIn)
         });
       }
     }
@@ -323,7 +343,7 @@ export const UsageTab: React.FC<{
         input: info.input,
         output: info.output,
         cached: info.cached,
-        cacheHitPct: info.input > 0 && info.cached > 0 ? Math.round((info.cached / info.input) * 1000) / 10 : null,
+        cacheHitPct: calcHitPct(info.cached, info.cacheKnownInput),
         turns: info.turns,
         costUsd: info.costUsd,
         avgTokPerSec: info.speedCount > 0 ? Math.round((info.speedSum / info.speedCount) * 10) / 10 : 0,
@@ -339,7 +359,7 @@ export const UsageTab: React.FC<{
         input: info.input,
         output: info.output,
         cached: info.cached,
-        cacheHitPct: info.input > 0 && info.cached > 0 ? Math.round((info.cached / info.input) * 1000) / 10 : null,
+        cacheHitPct: calcHitPct(info.cached, info.cacheKnownInput),
         turns: info.turns,
         costUsd: info.costUsd,
         avgTokPerSec: info.speedCount > 0 ? Math.round((info.speedSum / info.speedCount) * 10) / 10 : 0
@@ -355,7 +375,7 @@ export const UsageTab: React.FC<{
         input: info.input,
         output: info.output,
         cached: info.cached,
-        cacheHitPct: info.input > 0 && info.cached > 0 ? Math.round((info.cached / info.input) * 1000) / 10 : null,
+        cacheHitPct: calcHitPct(info.cached, info.cacheKnownInput),
         turns: info.turns,
         costUsd: info.costUsd
       }))
@@ -364,14 +384,17 @@ export const UsageTab: React.FC<{
 
     const totalTokens = totalInput + totalOutput;
     const totalUncached = Math.max(0, totalInput - totalCached);
-    const cacheHitPct =
-      totalInput > 0 && totalCached > 0 ? Math.round((totalCached / totalInput) * 1000) / 10 : null;
+    const knownUncached = Math.max(0, cacheKnownInput - totalCached);
+    const cacheHitPct = calcHitPct(totalCached, cacheKnownInput);
     return {
       totalTokens,
       totalInput,
       totalOutput,
       totalCached,
       totalUncached,
+      cacheKnownInput,
+      cacheUnknownInput,
+      knownUncached,
       cacheHitPct,
       totalSteps,
       avgTtftSec: ttftCount > 0 ? Math.round((ttftSumMs / ttftCount / 1000) * 10) / 10 : 0,
@@ -653,10 +676,18 @@ export const UsageTab: React.FC<{
           >
             {stats.cacheHitPct != null ? `${stats.cacheHitPct}%` : '—'}
           </div>
-          <div className="tabular-nums mt-1 text-[11px]" style={{ color: 'var(--hh-fg-subtle)' }}>
-            {stats.totalCached > 0
-              ? `缓存 ${formatTokens(stats.totalCached)} · 未命中 ${formatTokens(stats.totalUncached)}`
-              : '占提示词（新请求起统计）'}
+          <div
+            className="tabular-nums mt-1 text-[11px]"
+            style={{ color: 'var(--hh-fg-subtle)' }}
+            title={
+              stats.cacheUnknownInput > 0
+                ? `已自动剔除 ${formatTokens(stats.cacheUnknownInput)} 未上报缓存字段的历史/接口输入`
+                : undefined
+            }
+          >
+            {stats.cacheKnownInput > 0
+              ? `缓存 ${formatTokens(stats.totalCached)} · 未命中 ${formatTokens(stats.knownUncached)}${stats.cacheUnknownInput > 0 ? '（仅已上报）' : ''}`
+              : '占提示词（仅统计已上报缓存的请求）'}
           </div>
         </div>
 

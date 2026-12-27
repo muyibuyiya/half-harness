@@ -249,8 +249,8 @@ export async function runAnthropicTurn(opts: {
   let fullReasoning = '';
   let inputTokens = 0;
   let outputTokens = 0;
-  let cachedInputTokens = 0;
-  let cacheWriteTokens = 0;
+  let cachedInputTokens: number | undefined = undefined;
+  let cacheWriteTokens: number | undefined = undefined;
   let stopReason: string | null = null;
   const toolAcc = new Map<number, AnthropicToolAcc>();
 
@@ -381,10 +381,10 @@ export async function runAnthropicTurn(opts: {
     reasoningContent: fullReasoning || undefined,
     toolCalls,
     usage: {
-      inputTokens: inputTokens + cachedInputTokens + cacheWriteTokens,
+      inputTokens: inputTokens + (cachedInputTokens ?? 0) + (cacheWriteTokens ?? 0),
       outputTokens,
-      cachedInputTokens: cachedInputTokens || undefined,
-      cacheWriteTokens: cacheWriteTokens || undefined
+      cachedInputTokens,
+      cacheWriteTokens
     }
   };
 }

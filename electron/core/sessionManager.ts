@@ -887,6 +887,7 @@ export class SessionManager {
         protocol: pane.descriptor.protocol,
         model: pane.descriptor.model,
         reasoningEffort: pane.descriptor.reasoningEffort,
+        contextWindowOverride: pane.descriptor.contextWindowOverride,
         approvalMode: effectiveApprovalMode,
         delegationLimit: leastAuthority(pane.descriptor.approvalMode, effectiveApprovalMode),
         executionMode: pane.descriptor.executionMode ?? 'execute',

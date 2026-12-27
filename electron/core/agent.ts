@@ -205,6 +205,7 @@ export interface PaneRunContext {
   protocol: ApiProtocol;
   model: string;
   reasoningEffort: ReasoningEffort;
+  contextWindowOverride?: number;
   approvalMode: ApprovalMode;
   executionMode?: ExecutionMode;
   delegationLimit?: ApprovalMode;
@@ -468,6 +469,8 @@ export class AgentRunner {
     let reportedSteps = 0;
     let totalCachedInputTokens = 0;
     let totalCacheWriteTokens = 0;
+    let hasReportedCache = false;
+    let hasReportedCacheWrite = false;
     let totalSteps = 0;
     let firstTokenAt: number | null = null;
     let reasoningFirstAt: number | null = null;
@@ -614,7 +617,11 @@ export class AgentRunner {
 
       // Compaction 2.0 (DSH-inspired two-stage compaction: Pruner + Image Offload -> Safe-Boundary LLM Summary)
       const catalogMeta = this.getCatalog?.()?.lookup(activeModel, endpoint.protocol);
-      const contextWindow = modelMeta?.contextWindow || catalogMeta?.contextWindow || 200_000;
+      const sessionOverride =
+        typeof ctx.contextWindowOverride === 'number' && ctx.contextWindowOverride > 0
+          ? ctx.contextWindowOverride
+          : undefined;
+      const contextWindow = sessionOverride || modelMeta?.contextWindow || catalogMeta?.contextWindow || 200_000;
       let messagesReplaced = false;
       const runAutoCompactionIfNeeded = async (inLoop: boolean) => {
         if (endpoint.protocol === 'local-cli') return;
@@ -716,7 +723,13 @@ export class AgentRunner {
           case 'get_context_usage':
             return contextUsage(
               estimateMessagesTokens(workingMessages), systemPrompt, allTools, contextWindow,
-              modelMeta?.contextWindow ? 'configured' : catalogMeta?.contextWindow ? 'catalog' : 'fallback',
+              sessionOverride
+                ? 'session-override'
+                : modelMeta?.contextWindow
+                  ? 'configured'
+                  : catalogMeta?.contextWindow
+                    ? 'catalog'
+                    : 'fallback',
               activeModel, reportedSteps ? { inputTokens: totalInputTokens, outputTokens: totalOutputTokens, reportedSteps } : null
             );
         }
@@ -926,8 +939,14 @@ export class AgentRunner {
           reportedSteps++;
           totalInputTokens += turn.usage.inputTokens;
           totalOutputTokens += turn.usage.outputTokens;
-          if (turn.usage.cachedInputTokens) totalCachedInputTokens += turn.usage.cachedInputTokens;
-          if (turn.usage.cacheWriteTokens) totalCacheWriteTokens += turn.usage.cacheWriteTokens;
+          if (typeof turn.usage.cachedInputTokens === 'number') {
+            hasReportedCache = true;
+            totalCachedInputTokens += turn.usage.cachedInputTokens;
+          }
+          if (typeof turn.usage.cacheWriteTokens === 'number') {
+            hasReportedCacheWrite = true;
+            totalCacheWriteTokens += turn.usage.cacheWriteTokens;
+          }
         }
 
         workingMessages.push({
@@ -1693,8 +1712,8 @@ export class AgentRunner {
           model: activeModel,
           inputTokens: totalInputTokens,
           outputTokens: totalOutputTokens,
-          cachedInputTokens: totalCachedInputTokens || undefined,
-          cacheWriteTokens: totalCacheWriteTokens || undefined,
+          cachedInputTokens: hasReportedCache ? totalCachedInputTokens : undefined,
+          cacheWriteTokens: hasReportedCacheWrite ? totalCacheWriteTokens : undefined,
           steps: totalSteps || undefined,
           ttftMs,
           durationMs,
@@ -1711,8 +1730,8 @@ export class AgentRunner {
         usage: {
           inputTokens: totalInputTokens,
           outputTokens: totalOutputTokens,
-          cachedInputTokens: totalCachedInputTokens || undefined,
-          cacheWriteTokens: totalCacheWriteTokens || undefined,
+          cachedInputTokens: hasReportedCache ? totalCachedInputTokens : undefined,
+          cacheWriteTokens: hasReportedCacheWrite ? totalCacheWriteTokens : undefined,
           ttftMs,
           durationMs,
           steps: totalSteps,

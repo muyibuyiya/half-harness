@@ -476,7 +476,11 @@ export function registerPaneIpc(deps: PaneIpcDeps): AssistantService {
       const ep = cur.endpoints.find((e) => e.id === descriptor.endpointId);
       const modelMeta = ep?.models.find((m) => m.id === descriptor.model);
       const catMeta = getModelCatalog()?.lookup(descriptor.model, descriptor.protocol);
-      const contextWindow = modelMeta?.contextWindow || catMeta?.contextWindow || 200_000;
+      const sessionOverride =
+        typeof descriptor.contextWindowOverride === 'number' && descriptor.contextWindowOverride > 0
+          ? descriptor.contextWindowOverride
+          : undefined;
+      const contextWindow = sessionOverride || modelMeta?.contextWindow || catMeta?.contextWindow || 200_000;
 
       return {
         totalTokens: sections.reduce((s, x) => s + x.tokens, 0),

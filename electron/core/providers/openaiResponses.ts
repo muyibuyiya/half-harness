@@ -200,7 +200,7 @@ export async function runOpenAiResponsesTurn(opts: {
   let fullReasoning = '';
   let inputTokens = 0;
   let outputTokens = 0;
-  let cachedInputTokens = 0;
+  let cachedInputTokens: number | undefined = undefined;
   let incompleteReason: string | null = null;
   const toolsByKey = new Map<string, ResponsesToolAcc>();
   const orderedKeys: string[] = [];
@@ -323,7 +323,7 @@ export async function runOpenAiResponsesTurn(opts: {
             outputTokens = parsed.response.usage.output_tokens;
           }
           const cached = parsed.response.usage.input_tokens_details?.cached_tokens;
-          if (typeof cached === 'number' && cached > 0) cachedInputTokens = cached;
+          if (typeof cached === 'number' && cached >= 0) cachedInputTokens = cached;
         }
       }
     }
@@ -364,7 +364,7 @@ export async function runOpenAiResponsesTurn(opts: {
     usage: {
       inputTokens,
       outputTokens,
-      cachedInputTokens: cachedInputTokens || undefined
+      cachedInputTokens
     }
   };
 }
