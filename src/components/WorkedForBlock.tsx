@@ -4,6 +4,7 @@ import {
   AlertTriangle,
   CheckCircle2,
   ChevronRight,
+  ChevronUp,
   Clock,
   FileEdit,
   Globe,
@@ -60,8 +61,11 @@ export const WorkedForBlock: React.FC<{
   onInspectTurn?: () => void;
 }> = ({ toolCalls, traceSteps, isRunning, durationMs, focus, defaultExpanded = false, onInspectTool, onInspectTurn }) => {
   const [override, setExpanded] = useState<boolean>();
+  const [showAllEntries, setShowAllEntries] = useState(false);
   const [now, tick] = useState(Date.now);
-  const expanded = override ?? (isRunning || defaultExpanded);
+  // Default collapsed even while running (header already shows live action, count & elapsed time);
+  // users who prefer always-expanded live steps can enable stepDetailLevel === 'detailed'.
+  const expanded = override ?? defaultExpanded;
   const [openToolId, setOpenToolId] = useState<string | null>(null);
   const [expandedBatches, setExpandedBatches] = useState<Set<string>>(new Set());
 
@@ -230,9 +234,23 @@ export const WorkedForBlock: React.FC<{
     );
   };
 
+  const RECENT_VISIBLE_LIMIT = 8;
+  const hiddenEarlierCount =
+    !showAllEntries && grouped.length > 12 ? grouped.length - RECENT_VISIBLE_LIMIT : 0;
+  const visibleGrouped = hiddenEarlierCount > 0 ? grouped.slice(-RECENT_VISIBLE_LIMIT) : grouped;
+
   return (
     <div className="mb-2.5">
-      <div className="flex items-center gap-1.5">
+      <div
+        className={`flex items-center gap-1.5 ${
+          expanded ? 'sticky top-0 z-10 -mx-1 rounded-xl px-1 py-0.5 backdrop-blur-md' : ''
+        }`}
+        style={
+          expanded
+            ? { backgroundColor: 'color-mix(in srgb, var(--hh-surface) 88%, transparent)' }
+            : undefined
+        }
+      >
         <button
           type="button"
           aria-expanded={expanded}
@@ -308,7 +326,21 @@ export const WorkedForBlock: React.FC<{
               ))}
             </div>
           )}
-          {grouped.map((entry) => {
+          {hiddenEarlierCount > 0 && (
+            <button
+              type="button"
+              onClick={() => setShowAllEntries(true)}
+              className="flex w-full items-center justify-center gap-1.5 rounded-xl px-3 py-1.5 text-[11.5px] font-medium transition hover:opacity-90"
+              style={{
+                backgroundColor: 'var(--hh-well)',
+                border: '1px dashed var(--hh-border-strong)',
+                color: 'var(--hh-accent)'
+              }}
+            >
+              展开更早的 {hiddenEarlierCount} 项步骤（共 {toolCalls.length} 步）
+            </button>
+          )}
+          {visibleGrouped.map((entry) => {
             if (entry.kind === 'single') {
               return renderToolRow(entry.tc);
             }
@@ -359,6 +391,17 @@ export const WorkedForBlock: React.FC<{
               </div>
             );
           })}
+          {visibleGrouped.length >= 8 && (
+            <button
+              type="button"
+              onClick={() => setExpanded(false)}
+              className="mt-1 inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11.5px] font-medium transition hover:opacity-90"
+              style={{ color: 'var(--hh-fg-muted)', backgroundColor: 'var(--hh-muted)' }}
+            >
+              <ChevronUp className="h-3.5 w-3.5" />
+              收起执行过程（共 {toolCalls.length} 步）
+            </button>
+          )}
         </div>
       )}
     </div>
