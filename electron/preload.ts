@@ -141,6 +141,12 @@ export interface HalfHarnessApi {
   computer: import('../shared/computer').ComputerAPI;
   requestAssistant: (req: import('../shared/assistantModels').AssistantRequest) => Promise<string>;
   cancelAssistant: (id: string) => void;
+  generateConversationTitle: (opts: {
+    conversationId: string;
+    paneId: string;
+    userText: string;
+    assistantText: string;
+  }) => Promise<{ title: string; store?: WorkspaceStoreData }>;
   answerQuestions: (paneId: string, input: import('../shared/questions').AnswerInput) => Promise<{ ok: boolean }>;
   instructPane: (paneId: string, input: import('../shared/types').RunInstruction) => Promise<{ ok: boolean }>;
   abortPane: (paneId: string, expected?: {cid:string;run:string}) => Promise<{ ok: boolean }>;
@@ -402,6 +408,7 @@ const api: HalfHarnessApi = {
   },
   requestAssistant: req => ipcRenderer.invoke('assistant:request', req),
   cancelAssistant: id => ipcRenderer.send('assistant:cancel', id),
+  generateConversationTitle: opts => ipcRenderer.invoke('assistant:generateTitle', opts),
   answerQuestions: (paneId, input) => ipcRenderer.invoke('pane:answer', paneId, input),
   instructPane: (paneId, input) => ipcRenderer.invoke('pane:instruct', paneId, input),
   abortPane: (paneId,expected) => ipcRenderer.invoke('pane:abort', paneId,expected),

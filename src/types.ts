@@ -176,6 +176,12 @@ export interface HalfHarnessApi {
   computer: import('../shared/computer').ComputerAPI;
   requestAssistant: (req: import('../shared/assistantModels').AssistantRequest) => Promise<string>;
   cancelAssistant: (id: string) => void;
+  generateConversationTitle: (opts: {
+    conversationId: string;
+    paneId: string;
+    userText: string;
+    assistantText: string;
+  }) => Promise<{ title: string; store?: WorkspaceStoreData }>;
   answerQuestions: (paneId: string, input: import('../shared/questions').AnswerInput) => Promise<{ ok: boolean }>;
   instructPane: (paneId: string, input: import('../shared/types').RunInstruction) => Promise<{ ok: boolean }>;
   abortPane: (paneId: string, expected?: {cid:string;run:string}) => Promise<{ ok: boolean }>;

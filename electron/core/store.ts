@@ -394,11 +394,17 @@ export class WorkspaceStore {
     return this.data;
   }
 
-  renameConversation(conversationId: string, title: string): WorkspaceStoreData {
+  renameConversation(
+    conversationId: string,
+    title: string,
+    preserveUpdatedAt = false
+  ): WorkspaceStoreData {
     const conv = this.data.conversations.find((c) => c.id === conversationId);
     if (conv && title.trim()) {
       conv.title = title.trim();
-      conv.updatedAt = Date.now();
+      if (!preserveUpdatedAt) {
+        conv.updatedAt = Date.now();
+      }
       this.persistConversationFile(conv);
       this.persistIndex();
     }

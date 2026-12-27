@@ -54,10 +54,20 @@ export function checkBrowserUrlPolicy(
   return { allowed: true };
 }
 
+export interface BrowserConsoleEntry {
+  level: 'verbose' | 'info' | 'warning' | 'error';
+  message: string;
+  line: number;
+  sourceId: string;
+  timestamp: number;
+}
+
 export class EmbeddedBrowserController {
   private activeWebviewContents: WebContents | null = null;
   private headlessWin: BrowserWindow | null = null;
   private sessionInitialized = false;
+  private consoleLogs: BrowserConsoleEntry[] = [];
+  private attachedConsoleSet = new WeakSet<WebContents>();
 
   constructor(
     private getBrowserConfig: () => BrowserConfig,
@@ -83,8 +93,27 @@ export class EmbeddedBrowserController {
     return ses;
   }
 
+  private attachConsoleListener(wc: WebContents): void {
+    if (this.attachedConsoleSet.has(wc)) return;
+    this.attachedConsoleSet.add(wc);
+    const levelMap: Array<BrowserConsoleEntry['level']> = ['verbose', 'info', 'warning', 'error'];
+    wc.on('console-message', (_event, level, message, line, sourceId) => {
+      this.consoleLogs.push({
+        level: levelMap[level] ?? 'info',
+        message: String(message ?? '').slice(0, 1000),
+        line: Number(line ?? 0),
+        sourceId: String(sourceId ?? '').slice(0, 240),
+        timestamp: Date.now()
+      });
+      if (this.consoleLogs.length > 80) {
+        this.consoleLogs.splice(0, this.consoleLogs.length - 80);
+      }
+    });
+  }
+
   registerWebview(wc: WebContents): void {
     this.activeWebviewContents = wc;
+    this.attachConsoleListener(wc);
     wc.once('destroyed', () => {
       if (this.activeWebviewContents === wc) {
         this.activeWebviewContents = null;
@@ -108,11 +137,30 @@ export class EmbeddedBrowserController {
           nodeIntegration: false
         }
       });
+      this.attachConsoleListener(this.headlessWin.webContents);
       this.headlessWin.on('closed', () => {
         this.headlessWin = null;
       });
     }
     return this.headlessWin.webContents;
+  }
+
+  readConsoleLogs(errorsOnly = false): string {
+    const items = errorsOnly
+      ? this.consoleLogs.filter((e) => e.level === 'error' || e.level === 'warning')
+      : this.consoleLogs;
+    if (items.length === 0) {
+      return errorsOnly
+        ? '内置浏览器控制台暂无错误或警告日志。'
+        : '内置浏览器控制台暂无日志输出。';
+    }
+    return items
+      .slice(-50)
+      .map((e) => {
+        const src = e.sourceId ? ` (${e.sourceId}:${e.line})` : '';
+        return `[${e.level.toUpperCase()}] ${e.message}${src}`;
+      })
+      .join('\n');
   }
 
   private waitForLoadSettle(wc: WebContents, timeoutMs = 15_000): Promise<void> {
@@ -347,15 +395,24 @@ export class EmbeddedBrowserController {
     return `Typed ${text.length} chars into "${selector}"${submit ? ' and submitted' : ''}.`;
   }
 
-  async captureScreenshot(baseDir: string): Promise<string> {
+  async captureScreenshot(
+    baseDir: string
+  ): Promise<{ output: string; dataUrl: string; size: number; fileName: string }> {
     const wc = await this.getOrCreateWebContents();
     const img = await wc.capturePage();
-    const size = img.getSize();
+    const dims = img.getSize();
+    const png = img.toPNG();
     const outDir = path.join(baseDir || path.join(os.homedir(), '.halfharness', 'scratch'), '.halfharness', 'screenshots');
     mkdirSync(outDir, { recursive: true });
-    const filePath = path.join(outDir, `browser-${Date.now()}.png`);
-    writeFileSync(filePath, img.toPNG());
-    return `Captured embedded browser screenshot (${size.width}x${size.height}) for ${wc.getURL()} → ${filePath}`;
+    const fileName = `browser-${Date.now()}.png`;
+    const filePath = path.join(outDir, fileName);
+    writeFileSync(filePath, png);
+    return {
+      output: `Captured embedded browser screenshot (${dims.width}x${dims.height}) for ${wc.getURL()} → ${filePath}`,
+      dataUrl: `data:image/png;base64,${png.toString('base64')}`,
+      size: png.byteLength,
+      fileName
+    };
   }
 
   async capturePageDataUrl(): Promise<{ ok: boolean; dataUrl?: string; url?: string; title?: string; error?: string }> {

@@ -2,7 +2,9 @@ import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { cleanGeneratedTitle } from '../electron/core/assistantModels';
 import { IdeBridgeServer } from '../electron/core/ideBridge';
+import { BUILTIN_TOOLS } from '../electron/core/tools';
 import { buildCustomCliArgs, detectLocalClis } from '../electron/core/providers/localCli';
 import {
   computeOutwardCollapseBounds,
@@ -120,5 +122,19 @@ describe('v1.3.0 IDE Bridge loopback server', () => {
       await bridge.stop();
       rmSync(tmpDir, { recursive: true, force: true });
     }
+  });
+});
+
+describe('v1.3.1 browser_console & AI auto-title', () => {
+  it('exposes browser_console alongside browser_screenshot in BUILTIN_TOOLS', () => {
+    const names = BUILTIN_TOOLS.map((t) => t.name);
+    expect(names).toContain('browser_console');
+    expect(names).toContain('browser_screenshot');
+  });
+
+  it('cleans generated conversation titles and rejects secrets', () => {
+    expect(cleanGeneratedTitle('「排查 R2 镜像下载速度。」')).toBe('排查 R2 镜像下载速度');
+    expect(cleanGeneratedTitle('标题：重构右侧工作区\n多余解释')).toBe('重构右侧工作区');
+    expect(cleanGeneratedTitle('sk-1234567890abcdef')).toBe('');
   });
 });

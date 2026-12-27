@@ -346,10 +346,27 @@ export const BUILTIN_TOOLS: ToolDefinition[] = [
   },
   {
     name: 'browser_screenshot',
-    description: 'Capture a PNG screenshot of the currently visible embedded browser page.',
+    description:
+      'Capture a PNG screenshot of the currently visible embedded browser page and attach it directly for visual inspection.',
     risk: 'read',
     source: 'builtin',
     inputSchema: { type: 'object', properties: {} }
+  },
+  {
+    name: 'browser_console',
+    description:
+      'Read recent JavaScript console logs, warnings, and uncaught errors captured from the embedded Chromium browser.',
+    risk: 'read',
+    source: 'builtin',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        errors_only: {
+          type: 'boolean',
+          description: 'If true, only return warning and error entries (default false).'
+        }
+      }
+    }
   },
   {
     name: 'research_subagent',
@@ -1224,10 +1241,26 @@ export async function executeBuiltinOrMcpTool(opts: {
 
   if (name === 'browser_screenshot') {
     if (!registeredBrowserController) throw new Error('内置浏览器尚未初始化。');
-    const output = await registeredBrowserController.captureScreenshot(
+    const shot = await registeredBrowserController.captureScreenshot(
       workspaceDir || defaultScratchDir || ''
     );
-    return { output };
+    return {
+      output: shot.output,
+      images: [
+        {
+          id: `browser-shot-${Date.now()}`,
+          name: shot.fileName,
+          mimeType: 'image/png',
+          dataUrl: shot.dataUrl
+        }
+      ]
+    };
+  }
+
+  if (name === 'browser_console') {
+    if (!registeredBrowserController) throw new Error('内置浏览器尚未初始化。');
+    const output = registeredBrowserController.readConsoleLogs(Boolean(args.errors_only));
+    return { output: truncateOutput(output, 12_000) };
   }
 
   if (name === 'research_subagent') {

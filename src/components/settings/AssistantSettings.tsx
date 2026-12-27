@@ -96,7 +96,7 @@ export function AssistantSettings({config, update}: {
     e.models.filter(m => m.enabled).map(m => ({
       label:e.name + ' · ' + m.id, ref:{endpointId:e.id,model:m.id}
     })));
-  function select(kind: 'prediction'|'vision', label: string, fallback: string) {
+  function select(kind: 'prediction'|'vision'|'title', label: string, fallback: string) {
     const selected = settings[kind];
     const value = selected ? key(selected) : '';
     return <label className="flex flex-wrap items-center justify-between gap-2 text-[13px]">
@@ -119,6 +119,20 @@ export function AssistantSettings({config, update}: {
         </div>
         <p className="text-[12px] leading-5 text-[var(--hh-fg-muted)]">{t[7]}</p>
         {settings.predictionEnabled && select('prediction',t[2],t[3])}
+      </div>
+      <div className="space-y-2 px-4 py-3">
+        <div className="flex items-center justify-between gap-2 text-[13px]" data-assistant="title-toggle">
+          自动总结对话标题
+          <ToggleSwitch
+            label="自动总结对话标题"
+            checked={settings.titleEnabled !== false}
+            onChange={(titleEnabled) => change({ titleEnabled })}
+          />
+        </div>
+        <p className="text-[12px] leading-5 text-[var(--hh-fg-muted)]">
+          首轮对话完成后在后台静默总结简短精准的会话标题（不覆盖已手动重命名的标题，也不影响列表排序）。
+        </p>
+        {settings.titleEnabled !== false && select('title', '标题总结模型', t[3])}
       </div>
       <div className="space-y-2 px-4 py-3">
         {select('vision',t[4],t[5])}

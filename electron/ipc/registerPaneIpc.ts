@@ -74,6 +74,20 @@ export function registerPaneIpc(deps: PaneIpcDeps): AssistantService {
     if (event.sender === getMainWindow()?.webContents) assistant.cancel(id);
   });
 
+  ipcMain.handle(
+    'assistant:generateTitle',
+    async (
+      event,
+      opts: { conversationId: string; paneId: string; userText: string; assistantText: string }
+    ) => {
+      if (event.sender !== getMainWindow()?.webContents) return { title: '' };
+      const title = await assistant.generateTitle(opts);
+      if (!title) return { title: '' };
+      const store = getWorkspaceStore().renameConversation(opts.conversationId, title, true);
+      return { title, store };
+    }
+  );
+
   // --- Ensemble Presets & Team Invitations IPC ---
   ipcMain.handle('ensemble:export', async (_event, preset: Preset) => {
     const win = getMainWindow();

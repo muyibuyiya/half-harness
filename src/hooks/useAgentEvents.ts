@@ -591,6 +591,40 @@ export function useAgentEvents(handlers: AgentEventHandlers): void {
           if (ev.changedFiles && ev.changedFiles.length > 0) {
             void window.halfHarness.getGitStatus().then(h.setGitStatus).catch(() => undefined);
           }
+
+          // Background AI auto-title generation after the first completed turn
+          if (
+            targetCid &&
+            pane &&
+            !ev.error &&
+            !ev.aborted &&
+            h.configRef.current?.assistantModels?.titleEnabled !== false
+          ) {
+            const userMsgs = pane.messages.filter(
+              (m) => m.role === 'user' && !m.isCompactionSummary && m.content.trim().length > 0
+            );
+            const finishedMsg = pane.messages.find((m) => m.id === ev.messageId);
+            const conv = h.storeRef.current?.conversations.find((c) => c.id === targetCid);
+            if (userMsgs.length === 1 && finishedMsg?.content.trim() && conv) {
+              const autoDerived = userMsgs[0].content.trim().replace(/\s+/g, ' ').slice(0, 36);
+              if (conv.title === '新对话' || conv.title === autoDerived) {
+                void window.halfHarness
+                  .generateConversationTitle({
+                    conversationId: targetCid,
+                    paneId: pane.id,
+                    userText: userMsgs[0].content,
+                    assistantText: finishedMsg.content
+                  })
+                  .then((res) => {
+                    if (res.store) {
+                      h.setStore(res.store);
+                      h.storeRef.current = res.store;
+                    }
+                  })
+                  .catch(() => undefined);
+              }
+            }
+          }
           break;
         }
       }
