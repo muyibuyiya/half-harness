@@ -33,7 +33,7 @@ module.exports = async function check(win, log, fixture) {
     el.selectedIndex=${index};
     el.dispatchEvent(new Event('change',{bubbles:true}));
   })(document.querySelector('[data-assistant=${kind}]'))`);
-  await button('模型与 API');
+  await button('智能辅助');
   await wait('settings','!!document.querySelector("[data-assistant=toggle]")');
   const toggle = 'document.querySelector("[data-assistant=toggle] button")';
   assert.equal(await js(toggle + '.getAttribute("aria-checked")'),'false');
@@ -61,7 +61,7 @@ module.exports = async function check(win, log, fixture) {
   log('Default off, current model, Tab, IME and Escape passed');
   await button('设置');
   await wait('settings visible','!!document.querySelector("[aria-label=关闭设置]")');
-  await button('模型与 API');
+  await button('智能辅助');
   await select('prediction',2);
   await wait('prediction model','(async()=> (await window.halfHarness.getConfig()).assistantModels.prediction?.model === "Neon")()');
   await js('document.querySelector("[aria-label=关闭设置]").click()');
@@ -95,7 +95,7 @@ module.exports = async function check(win, log, fixture) {
   assert.equal(records.filter(r=>!r.purpose).length,4);
   log('Dedicated model, stale results, explicit vision preview and usage passed');
   if (process.platform === 'win32') {
-    const open = () => js('document.querySelector(\'[aria-label="Computer Use"]\').click()');
+    const open = () => js('document.querySelector(\'[aria-label="HalfSky"]\').click()');
     const stage = s => wait('computer '+s, '!!document.querySelector("[data-computer='+s+']")');
     const choose = async () => {
       await js('document.querySelector("dialog [role=group] button").click()');
@@ -309,7 +309,7 @@ module.exports = async function check(win, log, fixture) {
     } finally {target.kill();delete fixture.source;}
     await button('设置');
     await wait('settings visible','!!document.querySelector("[aria-label=关闭设置]")');
-    await button('模型与 API');
+    await button('智能辅助');
     await select('vision',0);
     await wait('vision disabled','(async()=> !(await window.halfHarness.getConfig()).assistantModels.vision)()');
     await js('document.querySelector("[aria-label=关闭设置]").click()');

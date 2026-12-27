@@ -1000,7 +1000,8 @@ export const Sidebar: React.FC<{
           </button>
           {onComputer && (
             <button type="button" onClick={onComputer} className="hh-btn-icon"
-              title="Computer Use" aria-label="Computer Use" aria-haspopup="dialog">
+              title={locale === 'en-US' ? 'HalfSky · Computer Use' : locale === 'ja-JP' ? 'HalfSky · デスクトップ操作' : 'HalfSky · 桌面操控'}
+              aria-label="HalfSky" aria-haspopup="dialog">
               <MonitorCog size={17} />
             </button>
           )}

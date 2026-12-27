@@ -152,3 +152,4 @@ U 完成后重新运行 npm run prepare:remote-beta、npm run remote:verify-inst
   - `scripts/remote-beta/verify-overlay.ps1`（UTF-8）通过：`1.2.7` → `1.3.0-beta.2` → `1.2.7` 载荷覆盖与通道校验通过，确认正式包不含 `hh-computer.exe`。
   - 全量验证通过：`npm run typecheck`、`npm run build`、`npm test`（33 文件 292 项）、`npm run remote:test`（23 项）、`npm run remote:verify-workspace`、`node scripts/remote-beta/check-computer.mjs`、`node scripts/remote-beta/verify-real-desktop.mjs`、`git diff --check`。
 - **仍未实测边界（不标通过）**：真实多物理显示器与 150%/200% 实时切换、资源管理器/VS Code 跨应用长任务、真实外部付费视觉模型调用、以及干净物理机双击安装与公网发布（上传与部署仍由 Gemini 负责）。
+- **后续品牌命名约定**：Computer Use 后续对外与界面名称统一采用 **`HalfSky`**，并配合功能副标（如侧栏提示 `HalfSky · 桌面操控` / `HalfSky · Computer Use`，弹窗主标 `HalfSky` + 现有状态胶囊），留待后续版本统一替换。

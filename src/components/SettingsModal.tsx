@@ -8,6 +8,7 @@ import {
   Folder,
   Globe,
   Keyboard,
+  MonitorCog,
   Palette,
   Plug,
   Search,
@@ -38,6 +39,7 @@ import { AppearanceSettingsTab } from './settings/AppearanceSettingsTab';
 import { EnsembleSettingsTab, OrchestratorSettingsTab } from './settings/CollabSettingsTabs';
 import { RemoteSettingsTab } from './settings/RemoteSettingsTab';
 import { GeneralSettingsTab } from './settings/GeneralSettingsTab';
+import { AssistSettingsTab } from './settings/AssistantSettings';
 import { McpSettingsTab } from './settings/McpSettingsTab';
 import { ModelsSettingsTab } from './settings/ModelsSettingsTab';
 import { NotificationsSettingsTab } from './settings/NotificationsSettingsTab';
@@ -81,7 +83,7 @@ export const SettingsModal: React.FC<{
   onUpdateFound,
   onClose
 }) => {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const [tab, setTab] = useState<SettingsTab>(initialTab);
   const [remote,setRemote]=useState(false);
   useEffect(()=>{void window.halfHarness.remotePanel('available').then(setRemote).catch(()=>setRemote(false))},[]);
@@ -166,7 +168,8 @@ export const SettingsModal: React.FC<{
       {
         title: t('set.groupAgent'),
         items: [
-          { id: 'models' as SettingsTab, label: t('set.models'), icon: Sparkles, keywords: 'openai responses anthropic api 提供商 手动添加 辅助模型 预测 视觉 识图 models prediction vision' },
+          { id: 'models' as SettingsTab, label: t('set.models'), icon: Sparkles, keywords: 'openai responses anthropic api 提供商 手动添加 models' },
+          { id: 'assist' as SettingsTab, label: locale === 'en-US' ? 'AI Assist' : locale === 'ja-JP' ? 'AI アシスト' : locale === 'zh-TW' ? '智慧輔助' : '智能辅助', icon: MonitorCog, keywords: '辅助模型 智能辅助 预测 视觉 识图 halfsky computer use prediction vision assist' },
           { id: 'usage' as SettingsTab, label: t('set.usage'), icon: BarChart3, keywords: '用量 历史 token 费用 统计 csv usage' },
           { id: 'prompts' as SettingsTab, label: t('set.prompts'), icon: SlidersHorizontal, keywords: '内置提示词 方案 标准工程 代码审查 prompts' },
           { id: 'skills' as SettingsTab, label: t('set.skills'), icon: BookOpen, keywords: 'skills commands 技能包 自定义指令 斜杠' },
@@ -184,7 +187,7 @@ export const SettingsModal: React.FC<{
         ]
       }
     ],
-    [t,remote]
+    [t, locale, remote]
   );
 
   const filteredNavGroups = useMemo(() => {
@@ -436,6 +439,10 @@ export const SettingsModal: React.FC<{
                   onRemoveEndpoint={removeEndpoint}
                   onSyncCatalog={() => void handleSyncCatalog()}
                 />
+              )}
+
+              {tab === 'assist' && (
+                <AssistSettingsTab config={config} update={onUpdateConfig} />
               )}
 
               {tab === 'usage' && (

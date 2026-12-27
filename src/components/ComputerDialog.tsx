@@ -2,17 +2,19 @@ import { useEffect, useRef, useState } from 'react';
 import {
   AppWindow,
   Check,
+  Compass,
   Eye,
   Loader2,
   Monitor,
   MonitorCog,
+  Play,
   RefreshCw,
   X,
   ZoomIn,
   ZoomOut
 } from 'lucide-react';
 import { assistantRoute } from '../../shared/assistantModels';
-import type { LocalPreview, ObservationSource, SourceKind } from '../../shared/computer';
+import type { ComputerMode, LocalPreview, ObservationSource, SourceKind } from '../../shared/computer';
 import { useI18n } from '../i18n';
 import type { HarnessConfig, PaneState } from '../types';
 import { ComputerStep } from './ComputerStep';
@@ -21,6 +23,37 @@ import type { ActionMenu, ComputerPermission } from '../../shared/computer';
 import { computerLabels } from './computerLabels';
 
 type Stage = 'action' | 'list' | 'loading' | 'capturing' | 'preview' | 'sending' | 'review' | 'error';
+
+const modeCopy = {
+  'zh-CN': {
+    observe: '观察',
+    guide: '指引',
+    execute: '执行',
+    advanced: '高级控制模式',
+    subtitle: '桌面操控'
+  },
+  'zh-TW': {
+    observe: '觀察',
+    guide: '指引',
+    execute: '執行',
+    advanced: '進階控制模式',
+    subtitle: '桌面操控'
+  },
+  'en-US': {
+    observe: 'Observe',
+    guide: 'Guide',
+    execute: 'Execute',
+    advanced: 'Advanced control mode',
+    subtitle: 'Computer Use'
+  },
+  'ja-JP': {
+    observe: '観察',
+    guide: 'ガイド',
+    execute: '実行',
+    advanced: '詳細制御モード',
+    subtitle: 'デスクトップ操作'
+  }
+} as const;
 
 export default function ComputerDialog({
   config,
@@ -50,6 +83,8 @@ export default function ComputerDialog({
   const modal = useRef<HTMLDialogElement>(null);
   const current = useRef('');
   const labels = actionLabels[locale];
+  const mc = modeCopy[locale];
+  const [mode, setMode] = useState<ComputerMode>('guide');
   const [permission, setPermission] = useState<ComputerPermission>('step');
   const [kind, setKind] = useState<SourceKind>('window');
   const [sources, setSources] = useState<ObservationSource[]>([]);
@@ -154,7 +189,7 @@ export default function ComputerDialog({
   return (
     <dialog
       ref={modal}
-      aria-label="Computer Use"
+      aria-label="HalfSky"
       data-computer={route ? stage : 'setup'}
       onCancel={(event) => {
         event.preventDefault();
@@ -166,9 +201,9 @@ export default function ComputerDialog({
     >
       <header className="flex items-center gap-2 px-5 pt-4">
         <MonitorCog size={19} className="text-[var(--hh-accent)]" />
-        <h2 className="text-[16px] font-semibold">Computer Use</h2>
+        <h2 className="text-[16px] font-semibold">HalfSky</h2>
         <span className="rounded-full bg-[var(--hh-accent-soft)] px-2 py-1 text-[11px] font-medium text-[var(--hh-accent)]">
-          {stage === 'action' ? labels[permission] : t.title}
+          {stage === 'action' ? mc[mode] : mc.subtitle}
         </span>
         <button className="hh-btn-icon ml-auto" aria-label={t.cancel} onClick={close}>
           <X size={17} />
@@ -179,6 +214,7 @@ export default function ComputerDialog({
       </p>}
       {stage === 'action' && preview ? (
         <ComputerStep
+          mode={mode}
           permission={permission}
           initialGoal={proposal?.goal}
           id={current.current}
@@ -245,18 +281,62 @@ export default function ComputerDialog({
                       </button>
                     </div>
                     {kind === 'window' && (
-                      <label className="flex items-center justify-between gap-3 text-[13px]">
-                        {labels.access}
-                        <select data-computer-permission className="rounded-xl border border-[var(--hh-border)] bg-[var(--hh-well)] px-3 py-2"
-                          value={permission} onChange={event => {
-                            const access = event.target.value as ComputerPermission;
-                            setPermission(access);
-                            void load('window', access);
-                          }}>
-                          {(['observe', 'step', 'scroll', 'foreground', 'pointer'] as const).map(mode =>
-                            <option key={mode} value={mode}>{labels[mode]}</option>)}
-                        </select>
-                      </label>
+                      <div className="space-y-2">
+                        <div className="flex items-center justify-between gap-3">
+                          <span className="text-[13px] text-[var(--hh-fg-muted)]">{labels.access}</span>
+                          <div className="hh-segmented">
+                            {([
+                              { id: 'observe' as const, icon: Eye, perm: 'observe' as ComputerPermission },
+                              { id: 'guide' as const, icon: Compass, perm: 'step' as ComputerPermission },
+                              { id: 'execute' as const, icon: Play, perm: 'step' as ComputerPermission }
+                            ]).map((item) => {
+                              const Icon = item.icon;
+                              return (
+                                <button
+                                  key={item.id}
+                                  type="button"
+                                  data-active={mode === item.id}
+                                  aria-pressed={mode === item.id}
+                                  onClick={() => {
+                                    setMode(item.id);
+                                    setPermission(item.perm);
+                                    void load('window', item.perm);
+                                  }}
+                                  className="hh-segmented-item flex items-center gap-1 px-3 py-1 text-[12px]"
+                                >
+                                  <Icon size={13} />
+                                  {mc[item.id]}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+                        <details className="text-[12px] text-[var(--hh-fg-muted)]">
+                          <summary className="cursor-pointer select-none hover:text-[var(--hh-fg)]">
+                            {mc.advanced} · {labels[permission]}
+                          </summary>
+                          <label className="mt-2 flex items-center justify-between gap-3 text-[12.5px]">
+                            <span>{labels.access}</span>
+                            <select
+                              data-computer-permission
+                              className="rounded-xl border border-[var(--hh-border)] bg-[var(--hh-well)] px-3 py-1.5 text-[var(--hh-fg)]"
+                              value={permission}
+                              onChange={(event) => {
+                                const access = event.target.value as ComputerPermission;
+                                setPermission(access);
+                                setMode(access === 'observe' ? 'observe' : 'guide');
+                                void load('window', access);
+                              }}
+                            >
+                              {(['observe', 'step', 'scroll', 'foreground', 'pointer'] as const).map((m) => (
+                                <option key={m} value={m}>
+                                  {labels[m]}
+                                </option>
+                              ))}
+                            </select>
+                          </label>
+                        </details>
+                      </div>
                     )}
                     <div
                       className="max-h-[32vh] min-h-28 space-y-1 overflow-y-auto rounded-2xl border border-[var(--hh-border)] bg-[var(--hh-well)] p-1.5"

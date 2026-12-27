@@ -1,5 +1,4 @@
 import React from 'react';
-import { AssistantSettings } from './AssistantSettings';
 import { Database, Edit3, Plus, RefreshCw, Shield, Sparkles, Trash2 } from 'lucide-react';
 import type { ApiEndpointConfig, HarnessConfig } from '../../types';
 import { useI18n } from '../../i18n';
@@ -49,7 +48,6 @@ export const ModelsSettingsTab: React.FC<{
         </button>
       </div>
 
-      <AssistantSettings config={config} update={onUpdateConfig} />
       {config.endpoints.length === 0 ? (
         <div
           className="rounded-2xl p-10 text-center"

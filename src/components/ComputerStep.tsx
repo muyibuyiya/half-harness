@@ -1,12 +1,48 @@
 import { useEffect, useState } from 'react';
-import { CircleCheck, CircleAlert, Sparkles, Loader2, OctagonX, ShieldCheck } from 'lucide-react';
-import type { ActionMenu, ActionResult, LocalPreview, ComputerPermission } from '../../shared/computer';
+import { CircleCheck, CircleAlert, ScanText, Sparkles, Loader2, OctagonX, ShieldAlert, ShieldCheck } from 'lucide-react';
+import type { ActionMenu, ActionResult, ActionRisk, ComputerMode, LocalPreview, ComputerPermission, OcrBox } from '../../shared/computer';
 import { useI18n } from '../i18n';
 import { actionLabels } from './actionLabels';
+
+const stepExtras = {
+  'zh-CN': {
+    ocrBtn: '本机 OCR 识别文字',
+    ocrRunning: '正在本机识别…',
+    ocrEmpty: '未识别到文字',
+    ocrFound: (n: number) => `本机 OCR 识别到 ${n} 处文字（不上传云端）`,
+    sensitiveBadge: '敏感操作 · 请重点核对目标与后果',
+    clickHint: '可直接点击画面中的数字标记，或从下方列表选择'
+  },
+  'zh-TW': {
+    ocrBtn: '本機 OCR 辨識文字',
+    ocrRunning: '正在本機辨識…',
+    ocrEmpty: '未辨識到文字',
+    ocrFound: (n: number) => `本機 OCR 辨識到 ${n} 處文字（不上傳雲端）`,
+    sensitiveBadge: '敏感操作 · 請重點核對目標與後果',
+    clickHint: '可直接點擊畫面中的數字標記，或從下方清單選擇'
+  },
+  'en-US': {
+    ocrBtn: 'Local OCR text scan',
+    ocrRunning: 'Scanning locally…',
+    ocrEmpty: 'No text detected',
+    ocrFound: (n: number) => `Local OCR found ${n} text boxes (offline)`,
+    sensitiveBadge: 'Sensitive action · Double-check target and impact',
+    clickHint: 'Click any numbered marker on the preview or choose below'
+  },
+  'ja-JP': {
+    ocrBtn: 'ローカル OCR 文字認識',
+    ocrRunning: 'ローカルで認識中…',
+    ocrEmpty: '文字は検出されませんでした',
+    ocrFound: (n: number) => `ローカル OCR で ${n} 件の文字を検出（オフライン）`,
+    sensitiveBadge: '重要な操作 · 対象と影響を必ずご確認ください',
+    clickHint: 'プレビュー上の番号をクリックするか、下から選択してください'
+  }
+} as const;
 
 export function ComputerStep({
   id,
   initialGoal,
+  mode = 'guide',
   permission,
   menu: initialMenu,
   preview: initialPreview,
@@ -15,13 +51,16 @@ export function ComputerStep({
 }: {
   id: string;
   initialGoal?: string;
+  mode?: ComputerMode;
   permission: ComputerPermission;
   menu?: ActionMenu | null;
   preview: LocalPreview;
   close: () => void;
   restart: () => void;
 }) {
-  const t = actionLabels[useI18n().locale];
+  const { locale } = useI18n();
+  const t = actionLabels[locale];
+  const ex = stepExtras[locale];
   const api = window.halfHarness.computer;
   const [updatedMenu, setMenu] = useState<ActionMenu>();
   const menu = updatedMenu ?? initialMenu;
@@ -56,16 +95,34 @@ export function ComputerStep({
   const [phase, setPhase] = useState<'select' | 'suggest' | 'review' | 'running'>('select');
   const [seconds, setSeconds] = useState(3);
   const [ready, setReady] = useState(false);
+  const [risk, setRisk] = useState<ActionRisk>('safe');
+  const [ocrBoxes, setOcrBoxes] = useState<OcrBox[] | null>(null);
+  const [ocrBusy, setOcrBusy] = useState(false);
   const choice = menu?.controls[index];
   const running = phase === 'running';
   const reviewing = phase === 'review';
   const thinking = phase === 'suggest';
   useEffect(() => {
-    if (!reviewing) return;
-    // Don't let a double-click on Review also approve the action.
-    const timer = setTimeout(() => setReady(true), 650);
+    if (!reviewing) {
+      setRisk('safe');
+      return;
+    }
+    if (choice && api.classify) {
+      void api.classify(choice.action, choice.label, text).then(setRisk).catch(() => setRisk('unclassified'));
+    }
+    // Shorter unlock in Execute mode for safe actions; full 650ms guard for Guide/sensitive
+    const delayMs = mode === 'execute' ? 350 : 650;
+    const timer = setTimeout(() => setReady(true), delayMs);
     return () => clearTimeout(timer);
-  }, [reviewing]);
+  }, [reviewing, choice, text, mode, api]);
+
+  async function runOcr() {
+    if (ocrBusy || !api.ocr) return;
+    setOcrBusy(true);
+    const boxes = await api.ocr(id, locale).catch(() => []);
+    setOcrBoxes(boxes);
+    setOcrBusy(false);
+  }
   useEffect(() => {
     if (!running || result) return;
     const timer = setInterval(() => setSeconds((s) => Math.max(0, s - 1)), 1000);
@@ -107,7 +164,22 @@ export function ComputerStep({
           ) : (
             <Loader2 size={18} className="animate-spin" />
           )}
-          {result ? t[result] : error ? (pointer ? t.noButtons : t.unsupported) : t.preparing}
+          <div className="space-y-2">
+            <div>{result ? t[result] : error ? (pointer ? t.noButtons : t.unsupported) : t.preparing}</div>
+            {menu === null && api.ocr && (
+              <div className="space-y-1.5 pt-1">
+                <button type="button" className={secondary + ' inline-flex items-center gap-1.5 !py-1 text-[12px]'} disabled={ocrBusy} onClick={runOcr}>
+                  {ocrBusy ? <Loader2 size={13} className="animate-spin" /> : <ScanText size={13} />}
+                  {ocrBusy ? ex.ocrRunning : ex.ocrBtn}
+                </button>
+                {ocrBoxes && (
+                  <p className={muted}>
+                    {ocrBoxes.length ? `${ex.ocrFound(ocrBoxes.length)}: ${ocrBoxes.slice(0, 12).map((b) => b.text).join(' ')}` : ex.ocrEmpty}
+                  </p>
+                )}
+              </div>
+            )}
+          </div>
         </div>
         <div className="mt-3 flex justify-end gap-2">
           {(result === 'issued' || result === 'paused') && nextRound <= 8 && (
@@ -161,10 +233,33 @@ export function ComputerStep({
             className="block max-h-[29vh] max-w-full"
             draggable={false}
           />
-          {choice && !foreground && (
+          {!foreground && phase === 'select' && menu.controls.slice(0, 16).map((c, i) => {
+            const active = i === index;
+            return (
+              <button
+                key={i}
+                type="button"
+                title={label(i)}
+                onClick={() => choose(i)}
+                className={
+                  'absolute grid -translate-x-1/2 -translate-y-1/2 place-items-center rounded-full border-2 border-white font-bold text-white shadow-md transition ' +
+                  (active
+                    ? 'z-10 h-5 w-5 scale-110 bg-[var(--hh-accent)] text-[10px]'
+                    : 'h-4 w-4 bg-black/55 text-[9px] hover:scale-110 hover:bg-[var(--hh-accent)]')
+                }
+                style={{
+                  left: 'clamp(12px,' + c.x + '%,100% - 12px)',
+                  top: 'clamp(12px,' + c.y + '%,100% - 12px)'
+                }}
+              >
+                {i + 1}
+              </button>
+            );
+          })}
+          {choice && !foreground && phase !== 'select' && (
             <div
               aria-hidden
-              className="absolute grid h-4 w-4 -translate-x-1/2 -translate-y-1/2 place-items-center rounded-full border-2 border-white bg-[var(--hh-accent)] text-[9px] font-bold text-white shadow-lg"
+              className="absolute grid h-5 w-5 -translate-x-1/2 -translate-y-1/2 place-items-center rounded-full border-2 border-white bg-[var(--hh-accent)] text-[10px] font-bold text-white shadow-lg"
               style={{
                 left: 'clamp(12px,' + choice.x + '%,100% - 12px)',
                 top: 'clamp(12px,' + choice.y + '%,100% - 12px)'
@@ -177,6 +272,12 @@ export function ComputerStep({
       </div>
       {reviewing || running ? (
         <>
+          {reviewing && risk !== 'safe' && (
+            <div className="flex items-center gap-2 rounded-xl border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-[12px] font-medium text-amber-700 dark:text-amber-300">
+              <ShieldAlert size={15} className="shrink-0" />
+              <span>{ex.sensitiveBadge}</span>
+            </div>
+          )}
           {reviewing && <p className="leading-5">{pointer ? (choice?.action === 'hover' ? t.hoverWarning : t.buttonWarning) : foreground ? t.foregroundWarning : scrolling ? t.scopeScroll : t.warning}</p>}
           <div className="space-y-1 rounded-xl bg-[var(--hh-accent-soft)] p-3 text-[var(--hh-fg)]">
             <div className="break-all font-semibold">{label(index)}{scrolling && ' × ' + count}</div>

@@ -8,6 +8,7 @@ export type SettingsTab =
   | 'shortcuts'
   | 'notifications'
   | 'models'
+  | 'assist'
   | 'usage'
   | 'prompts'
   | 'skills'

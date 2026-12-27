@@ -1760,7 +1760,7 @@ export const App: React.FC = () => {
           panes={computer?.proposal ? [computerPane] : computerPanes}
           selectPane={paneId => setComputer({cid:activeConvId,paneId})}
           close={() => setComputer(undefined)}
-          settings={() => { setComputer(undefined); setSettingsModal({open:true,tab:'models'}); }}
+          settings={() => { setComputer(undefined); setSettingsModal({open:true,tab:'assist'}); }}
           insert={text => {
             updateComposerDraft(getDraftKey(activeConvId,computerPane), draft => ({
               ...draft, text:[draft.text,text].filter(Boolean).join('\n\n')
