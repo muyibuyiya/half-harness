@@ -108,9 +108,7 @@ export function PromptQueue({
                 title={send}
                 disabled={!!pane.dispatching}
                 className={button + ' text-[var(--hh-accent)]'}
-                onClick={() => {
-                  if (!pane.running || window.confirm(t[4])) onAction(pane.id, q, 'send');
-                }}
+                onClick={() => onAction(pane.id, q, 'send')}
               >
                 <ArrowRight size={16} aria-hidden="true" />
               </button>

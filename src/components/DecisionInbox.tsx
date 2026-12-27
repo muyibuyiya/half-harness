@@ -15,7 +15,17 @@ type Draft = {answers:{choices:number[];text:string}[]; note:string};
 // Live pane state retains the question object while the conversation is in the background.
 const drafts = new WeakMap<QuestionSet,Draft>();
 
-function Questions({ cid, set, panes }: { cid: string; set: QuestionSet; panes: PaneState[] }) {
+export function Questions({
+  cid,
+  set,
+  panes,
+  inline = false
+}: {
+  cid: string;
+  set: QuestionSet;
+  panes: PaneState[];
+  inline?: boolean;
+}) {
   const t = labels[useI18n().locale];
   const [answers, change] = useState(() => drafts.get(set)?.answers ?? set.questions.map(() => ({ choices: [] as number[], text: '' })));
   const [note, setNote] = useState(() => drafts.get(set)?.note || '');
@@ -23,7 +33,7 @@ function Questions({ cid, set, panes }: { cid: string; set: QuestionSet; panes: 
   const [busy, lock] = useState(false);
   const [error, warn] = useState(false);
   const pane = panes[0];
-  const field = 'rounded-lg border border-[var(--hh-border)] bg-[var(--hh-well)] px-3 py-2 w-full';
+  const field = 'rounded-xl border border-[var(--hh-border)] bg-[var(--hh-well)] px-3 py-2 w-full outline-none';
   async function submit() {
     if (!pane.activeRunId || busy) return;
     lock(true);
@@ -35,12 +45,8 @@ function Questions({ cid, set, panes }: { cid: string; set: QuestionSet; panes: 
     } catch { warn(true); }
     finally { lock(false); }
   }
-  return <details data-decision className="group rounded-xl border border-[var(--hh-border)] bg-[var(--hh-well)] px-3">
-    <summary className="cursor-pointer break-words py-2">
-      <strong className="text-[var(--hh-accent)]">{t[1]} · {panes.map(p => '@' + p.handle).join(' ')}</strong>
-      <span className="group-open:hidden">{' · '}{set.questions[0].prompt}</span>
-    </summary>
-    <form className="mx-auto max-w-[720px] space-y-3 pb-3 text-[13px]" onSubmit={ev => { ev.preventDefault(); void submit(); }}>
+  const formBody = (
+    <form className="mx-auto max-w-[720px] space-y-3 text-[13px]" onSubmit={ev => { ev.preventDefault(); void submit(); }}>
       {set.questions.map((q, i) => {
         const value = answers[i];
         const patch = (p: Partial<typeof value>) => change(old => old.map((a,j) => j === i ? {...a,...p} : a));
@@ -50,7 +56,7 @@ function Questions({ cid, set, panes }: { cid: string; set: QuestionSet; panes: 
             {q.options.map((o,k) => {
               const selected = value.choices.includes(k);
               return <button type="button" key={k} aria-pressed={selected}
-                className="max-w-full rounded-xl border border-[var(--hh-border)] px-3 py-2 text-left break-words hover:bg-[var(--hh-muted)] aria-pressed:border-[var(--hh-accent)] aria-pressed:text-[var(--hh-accent)]"
+                className="max-w-full rounded-xl border border-[var(--hh-border)] px-3 py-2 text-left break-words transition hover:bg-[var(--hh-muted)] aria-pressed:border-[var(--hh-accent)] aria-pressed:bg-[var(--hh-accent-soft)] aria-pressed:text-[var(--hh-accent)]"
                 onClick={() => patch({choices: selected ? value.choices.filter(n => n !== k) : q.multiple ? [...value.choices,k] : [k]})}>
                 {selected && '✓ '}{o}{k === q.recommended && <span className="ml-2 opacity-75">{t[6]}</span>}
               </button>;
@@ -62,12 +68,30 @@ function Questions({ cid, set, panes }: { cid: string; set: QuestionSet; panes: 
       })}
       <textarea className={field} rows={1} aria-label={t[10]} placeholder={t[10]} maxLength={500} value={note} onChange={ev => setNote(ev.target.value)}/>
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <span className="text-[var(--hh-fg-muted)]">{t[13]}</span>
-        <button type="submit" className="hh-btn-primary px-3 py-2 disabled:opacity-50"
+        <span className="text-[11.5px] text-[var(--hh-fg-muted)]">{t[13]}</span>
+        <button type="submit" className="hh-btn-primary px-4 py-1.5 text-[12.5px] disabled:opacity-50"
           disabled={busy || answers.some(a => !a.choices.length && !a.text.trim())}>{t[11]}</button>
       </div>
-      {error && <div role="alert">{t[12]}</div>}
+      {error && <div role="alert" className="text-[12px] text-[var(--hh-red)]">{t[12]}</div>}
     </form>
+  );
+  if (inline) {
+    return (
+      <div data-decision className="space-y-3">
+        <div className="flex items-center gap-2 text-[13px] font-semibold" style={{ color: 'var(--hh-accent)' }}>
+          <Inbox size={15} />
+          <span>{t[1]} · {panes.map(p => '@' + p.handle).join(' ')}</span>
+        </div>
+        {formBody}
+      </div>
+    );
+  }
+  return <details data-decision open className="group rounded-xl border border-[var(--hh-border)] bg-[var(--hh-well)] px-3">
+    <summary className="cursor-pointer break-words py-2">
+      <strong className="text-[var(--hh-accent)]">{t[1]} · {panes.map(p => '@' + p.handle).join(' ')}</strong>
+      <span className="group-open:hidden">{' · '}{set.questions[0].prompt}</span>
+    </summary>
+    <div className="pb-3">{formBody}</div>
   </details>;
 }
 

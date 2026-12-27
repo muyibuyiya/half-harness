@@ -61,6 +61,7 @@ import {
 } from '../utils/reasoning';
 import { useContextMenu } from './ContextMenu';
 import { DiffView } from './DiffView';
+import { Questions } from './DecisionInbox';
 import { ModelBrandIcon } from './ModelBrandIcon';
 import { PopoverMenu, type PopoverOption } from './PopoverMenu';
 
@@ -621,6 +622,20 @@ export const FloatingComposer: React.FC<{
               <Check className="h-3.5 w-3.5" />
               确认允许
             </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (pane.questions && pane.questions.length > 0 && conversationId) {
+    return (
+      <div className={`pointer-events-auto mx-auto w-full ${compact ? '' : 'max-w-[768px]'}`}>
+        <div className="hh-popover-surface max-h-[52vh] overflow-y-auto rounded-[22px] p-4">
+          <div className="space-y-4">
+            {pane.questions.map((set) => (
+              <Questions key={set.id} inline cid={conversationId} set={set} panes={[pane]} />
+            ))}
           </div>
         </div>
       </div>
