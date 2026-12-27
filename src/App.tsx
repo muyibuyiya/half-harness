@@ -1458,8 +1458,26 @@ export const App: React.FC = () => {
       }
       if (cmd === '/compact') {
         const llmHistory: LlmMessage[] = target.messages
-          .filter((m) => m.content.trim().length > 0)
-          .map((m) => ({ role: m.role, content: m.content }));
+          .filter(
+            (m) =>
+              m.content.trim().length > 0 ||
+              (m.changedFiles && m.changedFiles.length > 0) ||
+              (m.toolCalls && m.toolCalls.length > 0)
+          )
+          .map((m) => {
+            const extras: string[] = [];
+            if (m.changedFiles && m.changedFiles.length > 0) {
+              extras.push(
+                `[Modified files: ${m.changedFiles.map((f) => f.relPath || f.filePath).join(', ')}]`
+              );
+            }
+            if (m.toolCalls && m.toolCalls.length > 0) {
+              const names = Array.from(new Set(m.toolCalls.map((tc) => tc.name))).slice(0, 8);
+              extras.push(`[Tools used: ${names.join(', ')} (${m.toolCalls.length} calls)]`);
+            }
+            const combined = [m.content.trim(), ...extras].filter(Boolean).join('\n');
+            return { role: m.role, content: combined };
+          });
         showToast('正在压缩上下文…');
         const res = await window.halfHarness.compactPane(paneId, toDescriptor(target), llmHistory);
         if (!res.ok && res.error) showToast(res.error);

@@ -13,6 +13,12 @@ import { allowedModel, validWorkerPool, workerLimit } from '../../shared/team';
 import type { RunInstruction } from '../../shared/types';
 import { evaluateToolPolicy, leastAuthority } from './policy';
 import { buildSystemPrompt, DEFAULT_PROMPT_PROFILES } from './prompts';
+import {
+  buildCompactionTranscript,
+  findSafeTailStartIndex,
+  offloadOldImages,
+  pruneOversizedToolResults
+} from './compaction';
 import { InferenceRun, singleInference } from './runtimeHost';
 import { scheduler } from './scheduler';
 import { MAX_STEPS } from './runtimeProtocol';
@@ -85,13 +91,7 @@ export async function summarizeHistoryForCompaction(opts: {
   messages: LlmMessage[];
   signal: AbortSignal;
 }): Promise<string> {
-  const transcript = opts.messages
-    .map((m) => {
-      const role = m.role === 'user' ? 'User' : m.role === 'assistant' ? 'Assistant' : `Tool(${m.toolName ?? ''})`;
-      return `[${role}]\n${(m.content || '').slice(0, 2400)}`;
-    })
-    .join('\n\n')
-    .slice(0, 36_000);
+  const transcript = buildCompactionTranscript(opts.messages, 48_000);
 
   const systemPrompt =
     'You are a context compaction assistant. Summarize the prior conversation concisely in Markdown so an engineering coding agent can continue seamlessly without losing any critical facts.';
@@ -612,9 +612,84 @@ export class AgentRunner {
           : { ...m }
       );
 
-      // P0: Auto-compaction when estimated history reaches 80% of model's context window
+      // Compaction 2.0 (DSH-inspired two-stage compaction: Pruner + Image Offload -> Safe-Boundary LLM Summary)
       const catalogMeta = this.getCatalog?.()?.lookup(activeModel, endpoint.protocol);
       const contextWindow = modelMeta?.contextWindow || catalogMeta?.contextWindow || 200_000;
+      const runAutoCompactionIfNeeded = async (inLoop: boolean) => {
+        if (endpoint.protocol === 'local-cli') return;
+        const estBefore = estimateMessagesTokens(workingMessages) + Math.ceil(basePrompt.length / 3.5);
+        if (estBefore <= contextWindow * 0.8 || workingMessages.length <= 6) return;
+
+        // Stage 1: Zero-cost lossless pruning of oversized older tool outputs + image offload
+        const pruned = pruneOversizedToolResults(workingMessages, {
+          keepRecentMessages: inLoop ? 6 : 8,
+          maxToolChars: 1200
+        });
+        const offloaded = offloadOldImages(pruned.messages, 6);
+        if (pruned.prunedCount > 0 || offloaded.offloadedCount > 0) {
+          workingMessages = offloaded.messages;
+          const estAfterPrune = estimateMessagesTokens(workingMessages) + Math.ceil(basePrompt.length / 3.5);
+          if (estAfterPrune <= contextWindow * 0.75) {
+            this.emit({
+              type: 'focus',
+              paneId: ctx.paneId,
+              focus: `已自动精简早期工具输出与图片，释放上下文空间…`
+            });
+            return;
+          }
+        }
+
+        // Stage 2: Safe-boundary token-ratio LLM summary
+        const targetTailTokens = Math.max(4000, Math.floor(contextWindow * 0.2));
+        const splitIdx = findSafeTailStartIndex(
+          workingMessages,
+          targetTailTokens,
+          estimateMessagesTokens,
+          4
+        );
+        if (splitIdx <= 0) return;
+
+        this.emit({
+          type: 'focus',
+          paneId: ctx.paneId,
+          focus: `上下文已达 ${Math.round((estBefore / contextWindow) * 100)}%，正在自动压缩早期历史…`
+        });
+        const toSummarize = workingMessages.slice(0, splitIdx);
+        const tail = workingMessages.slice(splitIdx);
+        const summaryText = await summarizeHistoryForCompaction({
+          beforeSend,
+          endpoint,
+          model: activeModel,
+          messages: toSummarize,
+          signal
+        });
+        workingMessages = [
+          {
+            role: 'user',
+            content: `[Auto-Compacted Earlier Context (${toSummarize.length} messages)]\n${summaryText}`
+          },
+          ...tail
+        ];
+        const estAfter = estimateMessagesTokens(workingMessages);
+        this.emit({
+          type: 'compacted',
+          paneId: ctx.paneId,
+          summaryText,
+          compactedCount: toSummarize.length,
+          estimatedBefore: estBefore,
+          estimatedAfter: estAfter
+        });
+      };
+
+      const needsAutoCompaction = () =>
+        endpoint.protocol !== 'local-cli' &&
+        workingMessages.length > 6 &&
+        estimateMessagesTokens(workingMessages) + Math.ceil(basePrompt.length / 3.5) >
+          contextWindow * 0.8;
+
+      if (needsAutoCompaction()) {
+        await runAutoCompactionIfNeeded(false);
+      }
       let systemPrompt = basePrompt;
       const inspect = (name: string, args: Record<string, unknown>) => {
         const live = this.getConfig();
@@ -643,41 +718,6 @@ export class AgentRunner {
             );
         }
       };
-      const estBefore = estimateMessagesTokens(workingMessages);
-      if (workingMessages.length >= 10 && estBefore >= Math.round(contextWindow * 0.8)) {
-        this.emit({
-          type: 'focus',
-          paneId: ctx.paneId,
-          focus: '上下文接近上限，正在自动压缩早期对话…'
-        });
-        const keepTail = 4;
-        const toSummarize = workingMessages.slice(0, workingMessages.length - keepTail);
-        const tail = workingMessages.slice(workingMessages.length - keepTail);
-        const summaryText = await summarizeHistoryForCompaction({
-          beforeSend,
-          endpoint,
-          model: activeModel,
-          messages: toSummarize,
-          signal
-        });
-        workingMessages = [
-          {
-            role: 'user',
-            content: `[Auto-Compacted Earlier Context (${toSummarize.length} messages)]\n${summaryText}`
-          },
-          ...tail
-        ];
-        const estAfter = estimateMessagesTokens(workingMessages);
-        this.emit({
-          type: 'compacted',
-          paneId: ctx.paneId,
-          summaryText,
-          compactedCount: toSummarize.length,
-          estimatedBefore: estBefore,
-          estimatedAfter: estAfter
-        });
-      }
-
       signal.throwIfAborted();
       // P2: Capture a persistent workspace checkpoint before any tool / CLI modifies files
       if (pinnedWorkspaceDir) {
@@ -710,6 +750,9 @@ export class AgentRunner {
 
       for (let step = 0; step < effectiveMaxSteps; step++) {
         if (signal.aborted || loopGuardAborted) break;
+        if (step > 0 && needsAutoCompaction()) {
+          await runAutoCompactionIfNeeded(true);
+        }
         beforeSend?.();
         // Never insert user content between a tool call and its results. Split the
         // visible answer, retaining one run, step budget, usage and checkpoint.
