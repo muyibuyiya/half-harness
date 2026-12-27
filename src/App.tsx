@@ -836,10 +836,11 @@ export const App: React.FC = () => {
       livePanesByConvRef.current.set(activeConvIdRef.current, panesRef.current);
     }
 
-    const nextPanes =
-      draftPanesRef.current && draftPanesRef.current.length > 0
-        ? draftPanesRef.current
-        : [createInitialPane(cfg)];
+    const reuseDraft =
+      draftPanesRef.current &&
+      draftPanesRef.current.length > 0 &&
+      (hasUnsentDraft || draftPanesRef.current.length > 1);
+    const nextPanes = reuseDraft ? draftPanesRef.current! : [createInitialPane(cfg)];
 
     if(panesRef.current[0])unifiedPrefs.current.set(panesRef.current[0].id,ensembleUnifiedInput);
     setEnsembleUnifiedInput(unifiedPrefs.current.get(nextPanes[0].id)??false);
@@ -992,6 +993,35 @@ export const App: React.FC = () => {
       }
       return next;
     });
+
+    if (
+      patch.endpointId !== undefined ||
+      patch.model !== undefined ||
+      patch.reasoningEffort !== undefined
+    ) {
+      const cfg = configRef.current;
+      if (cfg) {
+        const cfgPatch: Partial<HarnessConfig> = {};
+        if (patch.endpointId !== undefined && patch.endpointId !== cfg.defaultEndpointId) {
+          cfgPatch.defaultEndpointId = patch.endpointId;
+        }
+        if (patch.model !== undefined && patch.model !== cfg.defaultModel) {
+          cfgPatch.defaultModel = patch.model;
+        }
+        if (
+          patch.reasoningEffort !== undefined &&
+          patch.reasoningEffort !== cfg.defaultReasoningEffort
+        ) {
+          cfgPatch.defaultReasoningEffort = patch.reasoningEffort;
+        }
+        if (Object.keys(cfgPatch).length > 0) {
+          void window.halfHarness.updateConfig(cfgPatch).then((nextCfg) => {
+            setConfig(nextCfg);
+            configRef.current = nextCfg;
+          });
+        }
+      }
+    }
   };
 
   /**

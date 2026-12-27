@@ -3,6 +3,7 @@ import type { HarnessConfig } from '../../types';
 import type { AssistantModels, ModelRef } from '../../../shared/assistantModels';
 import { useI18n } from '../../i18n';
 import { ToggleSwitch } from './shared';
+import { HalfSkyIcon } from '../HalfSkyIcon';
 
 const labels = {
   'zh-CN': ['辅助模型','输入预测','预测模型','跟随当前分屏','视觉辅助','不使用','模型不可用，请重新选择',
@@ -72,7 +73,10 @@ export function AssistSettingsTab({config, update}: {
       <AssistantSettings config={config} update={update} />
       {halfskyAvailable && (
         <section className="space-y-2">
-          <h3 className="text-[14px] font-semibold" style={{ color: 'var(--hh-fg)' }}>{h.halfskyTitle}</h3>
+          <h3 className="flex items-center gap-1.5 text-[14px] font-semibold" style={{ color: 'var(--hh-fg)' }}>
+            <HalfSkyIcon size={16} className="text-[var(--hh-accent)]" />
+            {h.halfskyTitle}
+          </h3>
           <div className="rounded-2xl border border-[var(--hh-border)] bg-[var(--hh-card)] px-4 py-3 text-[12.5px] leading-6 text-[var(--hh-fg-muted)]">
             {h.halfskyDesc}
           </div>

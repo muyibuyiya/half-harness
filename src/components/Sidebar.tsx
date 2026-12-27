@@ -16,7 +16,6 @@ import {
   LayoutGrid,
   Loader2,
   MessageSquare,
-  MonitorCog,
   MoreHorizontal,
   Palette,
   Pin,
@@ -31,6 +30,7 @@ import { useI18n } from '../i18n';
 import type { ConversationRecord, ProjectRecord, ThemeMode, UpdateProgressEvent } from '../types';
 import { useContextMenu } from './ContextMenu';
 import type { SettingsTab } from './SettingsModal';
+import { HalfSkyIcon } from './HalfSkyIcon';
 
 type GroupByMode = 'project' | 'time' | 'none';
 type SortByMode = 'updated' | 'created' | 'title';
@@ -1002,7 +1002,7 @@ export const Sidebar: React.FC<{
             <button type="button" onClick={onComputer} className="hh-btn-icon"
               title={locale === 'en-US' ? 'HalfSky · Computer Use' : locale === 'ja-JP' ? 'HalfSky · デスクトップ操作' : 'HalfSky · 桌面操控'}
               aria-label="HalfSky" aria-haspopup="dialog">
-              <MonitorCog size={17} />
+              <HalfSkyIcon size={17} />
             </button>
           )}
         </div>

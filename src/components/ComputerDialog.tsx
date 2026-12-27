@@ -6,7 +6,6 @@ import {
   Eye,
   Loader2,
   Monitor,
-  MonitorCog,
   Play,
   RefreshCw,
   X,
@@ -21,6 +20,7 @@ import { ComputerStep } from './ComputerStep';
 import { actionLabels } from './actionLabels';
 import type { ActionMenu, ComputerPermission } from '../../shared/computer';
 import { computerLabels } from './computerLabels';
+import { HalfSkyIcon } from './HalfSkyIcon';
 
 type Stage = 'action' | 'list' | 'loading' | 'capturing' | 'preview' | 'sending' | 'review' | 'error';
 
@@ -200,7 +200,7 @@ export default function ComputerDialog({
       style={{ width: zoom ? '94vw' : 560, backdropFilter: 'var(--hh-popover-blur)' }}
     >
       <header className="flex items-center gap-2 px-5 pt-4">
-        <MonitorCog size={19} className="text-[var(--hh-accent)]" />
+        <HalfSkyIcon size={19} className="text-[var(--hh-accent)]" />
         <h2 className="text-[16px] font-semibold">HalfSky</h2>
         <span className="rounded-full bg-[var(--hh-accent-soft)] px-2 py-1 text-[11px] font-medium text-[var(--hh-accent)]">
           {stage === 'action' ? mc[mode] : mc.subtitle}
@@ -437,7 +437,7 @@ export default function ComputerDialog({
             )}
             {stage === 'preview' && kind === 'window' && permission !== 'observe' && (
               <button data-action-mode className="hh-btn-secondary px-4 py-2" onClick={prepareAction}>
-                <MonitorCog size={15} />
+                <HalfSkyIcon size={15} />
                 {permission === 'step' ? labels.title : labels[permission]}
               </button>
             )}
