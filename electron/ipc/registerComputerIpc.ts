@@ -9,6 +9,7 @@ import {
 } from 'electron';
 import type { ComputerAction, SourceKind, ObservationTarget } from '../../shared/computer';
 import { classifyActionRisk } from '../core/computerPolicy';
+import { HalfSkyOverlayWindow } from '../core/halfskyOverlayWindow';
 import { computerTasks, type ProposalResult } from '../core/computerTask';
 import type { ComputerProposal } from '../../shared/computer';
 import { inspectWindow } from '../core/windowsControls';
@@ -31,6 +32,7 @@ export function registerComputerIpc(deps: {
   if (!deps.enabled) return;
 
   let pointerUnchanged: (() => boolean) | undefined;
+  const overlayWindow = new HalfSkyOverlayWindow();
   const session = new Observation({
     ...deps,
     inspect: inspectWindow,
@@ -80,6 +82,7 @@ export function registerComputerIpc(deps: {
         fetchWindowIcons: false
       }),
     stopped: (id) => {
+      overlayWindow.hide();
       const win = deps.window();
       if (win && !win.isDestroyed() && !win.webContents.isDestroyed())
         win.webContents.send('computer:stopped', id);
@@ -111,6 +114,7 @@ export function registerComputerIpc(deps: {
     if (desktop(event)) computerTasks.finish(id, outcome);
   });
   const revoke = () => {
+    overlayWindow.hide();
     session.stop();
     if (proposal) computerTasks.finish(proposal.id, outcome);
   };
@@ -184,6 +188,26 @@ export function registerComputerIpc(deps: {
   ipcMain.handle('computer:classify', (event, action: ComputerAction, label: string, text: string) => {
     if (!desktop(event)) return 'unclassified';
     return classifyActionRisk({ action, label, text });
+  });
+  ipcMain.handle('computer:instant', (event, id: string, goal: string) => {
+    if (!foreground(event)) return null;
+    return session.instantSuggest(id, goal);
+  });
+  ipcMain.on('computer:highlight', (event, id: string, targetX?: number, targetY?: number, label?: string) => {
+    if (!desktop(event)) return;
+    if (!id || (targetX === undefined && targetY === undefined && !label)) {
+      overlayWindow.hide();
+      return;
+    }
+    const phys = session.activeWindowBounds(id);
+    if (!phys) {
+      overlayWindow.hide();
+      return;
+    }
+    const dip = process.platform === 'win32'
+      ? screen.screenToDipRect(deps.window(), phys)
+      : phys;
+    overlayWindow.show({ windowBounds: dip, targetX, targetY, label });
   });
   ipcMain.handle('computer:execute', async (event, id: string, index: number, text: string, round?: number, count?: number) => {
     if (!foreground(event)) return 'blocked';

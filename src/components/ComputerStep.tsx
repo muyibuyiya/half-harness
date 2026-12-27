@@ -129,6 +129,20 @@ export function ComputerStep({
     return () => clearInterval(timer);
   }, [running, result]);
 
+  useEffect(() => {
+    if (!api.highlight) return;
+    if (choice && !result) {
+      api.highlight(id, choice.x, choice.y, choice.label || t[choice.action]);
+    } else if (menu && !result) {
+      api.highlight(id, undefined, undefined, menu.app);
+    } else {
+      api.highlight('');
+    }
+    return () => {
+      api.highlight?.('');
+    };
+  }, [api, id, choice, menu, result, t]);
+
   function choose(i: number) {
     setCount(1);
     setIndex(i);
@@ -137,7 +151,9 @@ export function ComputerStep({
   }
   async function suggest() {
     setPhase('suggest');
-    const next = await api.suggest(id, goal).catch(() => null);
+    // Zero-vision instant shortcut first (<1ms, zero token cost), falling back to vision model
+    const instant = await api.instant?.(id, goal).catch(() => null);
+    const next = typeof instant === 'number' ? instant : await api.suggest(id, goal).catch(() => null);
     setSuggestion(next);
     choose(next ?? -1);
     setPhase('select');

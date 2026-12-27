@@ -155,7 +155,9 @@ internal static class ComputerStep {
                     var actions = new List<object>();
                     foreach (var action in ForegroundStep.Actions)
                         actions.Add(new { action=action, label="", x=50, y=50 });
-                    Console.WriteLine(Json.Serialize(new { app=app, identity=pid+"-"+process.StartTime.ToUniversalTime().Ticks, controls=actions }));
+                    Console.WriteLine(Json.Serialize(new { app=app, identity=pid+"-"+process.StartTime.ToUniversalTime().Ticks,
+                        bounds=new { x=(int)Math.Round(area.X), y=(int)Math.Round(area.Y), width=(int)Math.Round(area.Width), height=(int)Math.Round(area.Height) },
+                        controls=actions }));
                     Console.Out.Flush();
                     var selected = Json.Deserialize<Step>(Console.ReadLine());
                     Require(selected.count == 1 && selected.text == "");
@@ -183,7 +185,9 @@ internal static class ComputerStep {
                         x=Percent((b.X + b.Width/2 - area.X)/area.Width),
                         y=Percent((b.Y + b.Height/2 - area.Y)/area.Height) });
                 }
-                Console.WriteLine(Json.Serialize(new { app=app, identity=pid+"-"+process.StartTime.ToUniversalTime().Ticks, controls=controls }));
+                Console.WriteLine(Json.Serialize(new { app=app, identity=pid+"-"+process.StartTime.ToUniversalTime().Ticks,
+                    bounds=new { x=(int)Math.Round(area.X), y=(int)Math.Round(area.Y), width=(int)Math.Round(area.Width), height=(int)Math.Round(area.Height) },
+                    controls=controls }));
                 Console.Out.Flush();
                 var command = Json.Deserialize<Step>(Console.ReadLine());
                 if (request.pointer) {

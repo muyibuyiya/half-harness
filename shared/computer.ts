@@ -31,6 +31,7 @@ export interface ActionMenu {
   app: string;
   title: string;
   controls: ControlChoice[];
+  bounds?: { x: number; y: number; width: number; height: number };
 }
 export type ActionResult = 'paused' | 'issued' | 'blocked' | 'uncertain' | 'shortcut';
 export interface ComputerProposal { id: string; cid: string; paneId: string; goal: string }
@@ -52,6 +53,8 @@ export interface ComputerAPI {
   execute(id: string, index: number, text: string, round?: number, count?: number): Promise<ActionResult>;
   ocr?(id: string, locale: string): Promise<OcrBox[]>;
   classify?(action: ComputerAction, label: string, text: string): Promise<ActionRisk>;
+  instant?(id: string, goal: string): Promise<number | null>;
+  highlight?(id: string, targetX?: number, targetY?: number, label?: string): void;
   available(): Promise<boolean>;
   list(id: string, kind: SourceKind, target: ObservationTarget, proposalId?: string): Promise<ObservationSource[] | null>;
   preview(id: string, token: string): Promise<LocalPreview | null>;

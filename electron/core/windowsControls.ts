@@ -77,7 +77,7 @@ export function inspectWindow(
       }
       received = true;
       try {
-        const { app, controls, identity } = JSON.parse(response);
+        const { app, controls, identity, bounds } = JSON.parse(response);
         response = '';
         if (typeof identity !== 'string' || !/^\d+-\d+$/.test(identity)) return terminate();
         if (
@@ -89,9 +89,16 @@ export function inspectWindow(
           signal.aborted
         )
           return terminate();
+        const validBounds =
+          bounds &&
+          [bounds.x, bounds.y, bounds.width, bounds.height].every((n: unknown) => typeof n === 'number' && Number.isFinite(n)) &&
+          bounds.width > 0 &&
+          bounds.height > 0
+            ? { x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height }
+            : undefined;
         resolve({
           identity,
-          menu: { app, title: source.name, controls },
+          menu: { app, title: source.name, controls, ...(validBounds ? { bounds: validBounds } : {}) },
           execute: (index, text, count = 1, authorize) =>
             new Promise<ActionResult>((done) => {
               if (count !== 1 && !authorize) return done('blocked');

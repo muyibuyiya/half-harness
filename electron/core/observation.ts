@@ -1,8 +1,10 @@
 import { ForegroundSession } from './foregroundSession';
+import { resolveInstantAction } from './computerAppNotes';
 import { runLocalWindowsOcr } from './computerCoordinates';
 import { ScopedFrameRingCache } from './computerFrameCache';
 import { ComputerOverlayController } from './computerOverlay';
 import { ComputerPolicyManager } from './computerPolicy';
+import { isSensitivePrivacyWindow } from './computerRedact';
 import type { ActionResult, OcrBox } from '../../shared/computer';
 import type { ControlSession, inspectWindow } from './windowsControls';
 import { randomUUID } from 'node:crypto';
@@ -103,6 +105,18 @@ export class Observation {
     this.deps.stopped(session.id);
   }
 
+  instantSuggest(id: string, goal: string): number | null {
+    const session = this.active;
+    if (!session || session.id !== id || !session.controls || !this.valid(session)) return null;
+    return resolveInstantAction(goal, session.controls.menu);
+  }
+
+  activeWindowBounds(id: string) {
+    const session = this.active;
+    if (!session || session.id !== id || !session.controls || !this.valid(session)) return null;
+    return session.controls.menu.bounds ?? null;
+  }
+
   async ocr(id: string, locale: string): Promise<OcrBox[]> {
     const session = this.active;
     if (!session || session.id !== id || !session.image || !this.valid(session)) return [];
@@ -131,7 +145,7 @@ export class Observation {
     const sources = await this.deps.sources(kind, 0);
     if (!this.valid(session)) return null;
     return sources
-      .filter((s) => s.id.startsWith(kind + ':') && s.name)
+      .filter((s) => s.id.startsWith(kind + ':') && s.name && !isSensitivePrivacyWindow(s.name))
       .map((source) => {
         const token = randomUUID();
         session.choices.set(token, { id: source.id, name: source.name, display: source.display_id });
