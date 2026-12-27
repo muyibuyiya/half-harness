@@ -81,6 +81,79 @@ export function useAgentEvents(handlers: AgentEventHandlers): void {
 
   useEffect(() => {
     const streams = new Map<string, { run: string; sequence: number }>();
+    const pendingDeltas = new Map<
+      string,
+      {
+        conversationId: string | null | undefined;
+        paneId: string;
+        messageId: string;
+        text: string;
+        reasoning: string;
+      }
+    >();
+    let flushTimer: number | null = null;
+
+    const flushDeltas = () => {
+      if (flushTimer !== null) {
+        window.clearTimeout(flushTimer);
+        flushTimer = null;
+      }
+      if (pendingDeltas.size === 0) return;
+      const byConv = new Map<
+        string | null | undefined,
+        Array<{ paneId: string; messageId: string; text: string; reasoning: string }>
+      >();
+      for (const item of pendingDeltas.values()) {
+        const list = byConv.get(item.conversationId) ?? [];
+        list.push(item);
+        byConv.set(item.conversationId, list);
+      }
+      pendingDeltas.clear();
+      const h = ref.current;
+      for (const [cid, items] of byConv.entries()) {
+        h.updateConvPanes(cid, (prev) =>
+          prev.map((p) => {
+            const paneItems = items.filter((it) => it.paneId === p.id);
+            if (paneItems.length === 0) return p;
+            return {
+              ...p,
+              messages: p.messages.map((m) => {
+                const hit = paneItems.find((it) => it.messageId === m.id);
+                if (!hit) return m;
+                return {
+                  ...m,
+                  content: hit.text ? m.content + hit.text : m.content,
+                  reasoning: hit.reasoning ? (m.reasoning ?? '') + hit.reasoning : m.reasoning
+                };
+              })
+            };
+          })
+        );
+      }
+    };
+
+    const queueDelta = (
+      conversationId: string | null | undefined,
+      paneId: string,
+      messageId: string,
+      kind: 'text' | 'reasoning',
+      delta: string
+    ) => {
+      const key = `${conversationId ?? ''}::${paneId}::${messageId}`;
+      const existing = pendingDeltas.get(key) ?? {
+        conversationId,
+        paneId,
+        messageId,
+        text: '',
+        reasoning: ''
+      };
+      if (kind === 'text') existing.text += delta;
+      else existing.reasoning += delta;
+      pendingDeltas.set(key, existing);
+      if (flushTimer === null) {
+        flushTimer = window.setTimeout(flushDeltas, 50);
+      }
+    };
 
     const off = window.halfHarness.onAgentEvent((ev: AgentEvent) => {
       const h = ref.current;
@@ -99,6 +172,17 @@ export function useAgentEvents(handlers: AgentEventHandlers): void {
         streams.set(key, { run: runId, sequence: ev.type === 'run_end' ? Infinity : sequence });
         if (streams.size > 1000) streams.delete(streams.keys().next().value!);
       }
+
+      if (ev.type === 'reasoning_delta') {
+        queueDelta(ev.conversationId, ev.paneId, ev.messageId, 'reasoning', ev.delta);
+        return;
+      }
+      if (ev.type === 'text_delta') {
+        queueDelta(ev.conversationId, ev.paneId, ev.messageId, 'text', ev.delta);
+        return;
+      }
+      // Flush any buffered streaming deltas before applying structural state transitions
+      if (pendingDeltas.size > 0) flushDeltas();
 
       switch (ev.type) {
         case 'memory_proposed':
@@ -160,23 +244,6 @@ export function useAgentEvents(handlers: AgentEventHandlers): void {
         case 'focus':
           h.updateConvPanes(ev.conversationId, (prev) =>
             prev.map((p) => (p.id === ev.paneId ? { ...p, focus: ev.focus } : p))
-          );
-          break;
-
-        case 'reasoning_delta':
-          h.updateConvPanes(ev.conversationId, (prev) =>
-            prev.map((p) =>
-              p.id === ev.paneId
-                ? {
-                    ...p,
-                    messages: p.messages.map((m) =>
-                      m.id === ev.messageId
-                        ? { ...m, reasoning: (m.reasoning ?? '') + ev.delta }
-                        : m
-                    )
-                  }
-                : p
-            )
           );
           break;
 
@@ -328,21 +395,6 @@ export function useAgentEvents(handlers: AgentEventHandlers): void {
                         traceSteps: steps
                       };
                     })
-                  }
-                : p
-            )
-          );
-          break;
-
-        case 'text_delta':
-          h.updateConvPanes(ev.conversationId, (prev) =>
-            prev.map((p) =>
-              p.id === ev.paneId
-                ? {
-                    ...p,
-                    messages: p.messages.map((m) =>
-                      m.id === ev.messageId ? { ...m, content: m.content + ev.delta } : m
-                    )
                   }
                 : p
             )
@@ -656,6 +708,10 @@ export function useAgentEvents(handlers: AgentEventHandlers): void {
       }
     });
 
-    return off;
+    return () => {
+      if (flushTimer !== null) window.clearTimeout(flushTimer);
+      pendingDeltas.clear();
+      off();
+    };
   }, []);
 }

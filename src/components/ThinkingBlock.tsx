@@ -5,7 +5,7 @@ export const ThinkingBlock: React.FC<{
   reasoning: string;
   durationMs?: number;
   isStreaming: boolean;
-}> = ({ reasoning, durationMs, isStreaming }) => {
+}> = React.memo(({ reasoning, durationMs, isStreaming }) => {
   const [choice, setExpanded] = useState<boolean>();
   const expanded = choice ?? isStreaming;
 
@@ -57,4 +57,4 @@ export const ThinkingBlock: React.FC<{
       )}
     </div>
   );
-};
+});

@@ -237,6 +237,9 @@ export const FloatingComposer: React.FC<{
 
   useEffect(() => {
     if (compact || config.layoutDensity !== 'engineering') return;
+    // While streaming, liveStepInputTokens already drives the context ring from real API usage;
+    // skip repeated full-history IPC serialization unless the user explicitly opens the popover.
+    if (pane.running && !inspecting) return;
     let cancelled = false;
     const timer = window.setTimeout(async () => {
       try {
@@ -255,12 +258,12 @@ export const FloatingComposer: React.FC<{
       } catch {
         if (!cancelled) setContextSnap(null);
       }
-    }, pane.running ? 500 : inspecting ? 0 : 180);
+    }, inspecting ? 0 : 240);
     return () => {
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [conversationId, boundProjectId, pane.id, pane.handle, pane.workspaceId, pane.messages, pane.running,
+  }, [conversationId, boundProjectId, pane.id, pane.handle, pane.workspaceId, pane.messages.length, pane.running,
     pane.endpointId, pane.protocol, pane.model, pane.reasoningEffort, pane.approvalMode, pane.executionMode,
     pane.promptProfileId, pane.role, sharedBoard, projectMemory, config, compact, inspecting]);
 

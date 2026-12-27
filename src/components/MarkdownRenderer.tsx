@@ -122,7 +122,7 @@ export const MarkdownRenderer: React.FC<{
   content: string;
   onOpenLink?: (url: string) => void;
   onOpenFile?: (relPath: string) => void;
-}> = ({ content, onOpenLink, onOpenFile }) => {
+}> = React.memo(({ content, onOpenLink, onOpenFile }) => {
   const normalized = useMemo(() => preprocessMarkdown(content), [content]);
 
   return (
@@ -224,4 +224,4 @@ export const MarkdownRenderer: React.FC<{
       </React.Suspense>
     </div>
   );
-};
+}, (prev, next) => prev.content === next.content);

@@ -59,7 +59,7 @@ export const WorkedForBlock: React.FC<{
   defaultExpanded?: boolean;
   onInspectTool?: (toolCallId: string) => void;
   onInspectTurn?: () => void;
-}> = ({ toolCalls, traceSteps, isRunning, durationMs, focus, defaultExpanded = false, onInspectTool, onInspectTurn }) => {
+}> = React.memo(({ toolCalls, traceSteps, isRunning, durationMs, focus, defaultExpanded = false, onInspectTool, onInspectTurn }) => {
   const [override, setExpanded] = useState<boolean>();
   const [showAllEntries, setShowAllEntries] = useState(false);
   const [expandedNarrations, setExpandedNarrations] = useState<Set<string>>(new Set());
@@ -501,4 +501,11 @@ export const WorkedForBlock: React.FC<{
       )}
     </div>
   );
-};
+}, (prev, next) =>
+  prev.toolCalls === next.toolCalls &&
+  prev.traceSteps === next.traceSteps &&
+  prev.isRunning === next.isRunning &&
+  prev.durationMs === next.durationMs &&
+  prev.focus === next.focus &&
+  prev.defaultExpanded === next.defaultExpanded
+);
