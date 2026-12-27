@@ -126,6 +126,30 @@ export const GeneralSettingsTab: React.FC<{
               onChange={(v) => void onUpdateConfig({ sendShortcut: v as 'enter' | 'ctrl+enter' })}
             />
           </div>
+
+          <div
+            className="flex flex-wrap items-center justify-between gap-4 px-4 py-3.5"
+            style={{ borderTop: '1px solid var(--hh-divider)' }}
+          >
+            <div>
+              <div className="text-[13px] font-medium" style={{ color: 'var(--hh-fg)' }}>
+                单轮最大执行步数
+              </div>
+              <div className="mt-0.5 text-[12px]" style={{ color: 'var(--hh-fg-muted)' }}>
+                长任务默认最多连续执行 200 步，达到后自动暂停并可一键继续（重复死循环仍受安全拦截保护）
+              </div>
+            </div>
+            <SegmentedPill
+              value={String(config.maxStepsPerTurn ?? 200)}
+              options={[
+                { value: '60', label: '60 步' },
+                { value: '200', label: '200 步' },
+                { value: '500', label: '500 步' },
+                { value: '0', label: '无限制' }
+              ]}
+              onChange={(v) => void onUpdateConfig({ maxStepsPerTurn: Number(v) })}
+            />
+          </div>
         </div>
       </div>
 

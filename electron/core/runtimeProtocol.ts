@@ -2,11 +2,11 @@ import type { runProviderTurn } from './providers';
 import type { RetryNotice } from './providers/retry';
 import type { LlmMessage, LlmTurnResult } from './types';
 
-export const MAX_STEPS = 60;
+export const MAX_STEPS = 200;
 export type TurnOptions = Parameters<typeof runProviderTurn>[0];
 type Input = Pick<
   TurnOptions,
-  'model' | 'endpoint' | 'reasoningEffort' | 'systemPrompt' | 'messages' | 'tools'
+  'model' | 'endpoint' | 'reasoningEffort' | 'systemPrompt' | 'promptCacheKey' | 'messages' | 'tools'
 >;
 export type Request = { runtimeId: string; runId: string; step: number } & (
   | { kind: 'start'; input: Input }

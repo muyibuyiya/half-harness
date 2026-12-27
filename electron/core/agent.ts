@@ -699,7 +699,16 @@ export class AgentRunner {
             )
           : undefined;
 
-      for (let step = 0; step < MAX_STEPS; step++) {
+      const effectiveMaxSteps =
+        config.maxStepsPerTurn === 0
+          ? 10_000
+          : Math.max(10, config.maxStepsPerTurn ?? MAX_STEPS);
+      const promptCacheKey = ctx.conversationId
+        ? `hh:${ctx.conversationId}:${ctx.paneId}`
+        : `hh:draft:${ctx.paneId}`;
+      let pausedAtStepLimit = false;
+
+      for (let step = 0; step < effectiveMaxSteps; step++) {
         if (signal.aborted || loopGuardAborted) break;
         beforeSend?.();
         // Never insert user content between a tool call and its results. Split the
@@ -761,6 +770,7 @@ export class AgentRunner {
               model: activeModel,
               reasoningEffort: effectiveEffort,
               systemPrompt,
+              promptCacheKey,
               projectNotes:
                 endpoint.protocol === 'local-cli' && promptProfile.includeWorkspaceRules
                   ? ctx.projectNotes
@@ -799,6 +809,9 @@ export class AgentRunner {
                 const now = Date.now();
                 if (firstTokenAt === null) firstTokenAt = now;
                 if (stepFirstTokenAt === null) stepFirstTokenAt = now;
+                if (!stepText && lastAssistantText && !lastAssistantText.endsWith('\n\n')) {
+                  lastAssistantText += '\n\n';
+                }
                 stepText += delta;
                 lastAssistantText += delta;
                 this.emit({ type: 'text_delta', paneId: ctx.paneId, messageId, delta });
@@ -881,8 +894,11 @@ export class AgentRunner {
             this.emit({ type: 'focus', paneId: ctx.paneId, focus: '等待你的回答' });
             await waitForAnswer(Promise.race([...outstanding.values()].map(v => v.done)));
           }
-          if (pending.size && step + 1 < MAX_STEPS) continue;
-          if (outstanding.size || pending.size) throw Error('已达到最大步数，请重新提交。');
+          if (pending.size && step + 1 < effectiveMaxSteps) continue;
+          if (outstanding.size || pending.size) {
+            pausedAtStepLimit = true;
+            break;
+          }
           break;
         }
 
@@ -920,14 +936,14 @@ export class AgentRunner {
               checkWorktreePath(effectiveWorkspaceDir, tc.args.path);
             let inspection: unknown;
             if (isCollabTool && tc.name === 'computer_use') {
-              if (!allowComputer || !ctx.conversationId || step + 1 >= MAX_STEPS) throw Error('Desktop proposal unavailable');
+              if (!allowComputer || !ctx.conversationId || step + 1 >= effectiveMaxSteps) throw Error('Desktop proposal unavailable');
               allowComputer = false;
               ctx.checkStart?.();
               const report = await computerTasks.propose(ctx.conversationId, ctx.paneId, tc.args.goal, signal);
               signal.throwIfAborted();
               inspection = { ...report, instruction: 'Only the local user can verify completion. Do not retry or assume success.' };
             } else if (isCollabTool && tc.name === 'ask_user') {
-              if (!broker || !ctx.conversationId || step + 1 >= MAX_STEPS) throw Error('Question unavailable');
+              if (!broker || !ctx.conversationId || step + 1 >= effectiveMaxSteps) throw Error('Question unavailable');
               let settle!: () => void;
               const done = new Promise<void>(resolve => { settle = resolve; });
               const set = broker.ask(ctx.conversationId, runId, tc.args.questions, {
@@ -1540,10 +1556,11 @@ export class AgentRunner {
       this.instructions = undefined;
       if (inference.interruption) throw inference.interruption;
       inference.close();
-      if (!signal.aborted && (loopGuardAborted || workingMessages.at(-1)?.role === 'tool')) {
-        throw new Error(
-          loopGuardAborted ? '重复工具调用已停止。' : '已达到本轮最大执行步数，任务未完成。'
-        );
+      if (!signal.aborted && loopGuardAborted) {
+        throw new Error('重复工具调用已停止。');
+      }
+      if (!signal.aborted && workingMessages.at(-1)?.role === 'tool') {
+        pausedAtStepLimit = true;
       }
       await finishHooks();
       const durationMs = Math.max(1, Date.now() - startedAt);
@@ -1598,6 +1615,7 @@ export class AgentRunner {
         reasoningDurationMs,
         changedFiles: Array.from(changedFilesMap.values()),
         aborted: signal.aborted,
+        pausedAtStepLimit: pausedAtStepLimit || undefined,
         error: signal.aborted ? undefined : verificationError
       });
     } catch (err) {

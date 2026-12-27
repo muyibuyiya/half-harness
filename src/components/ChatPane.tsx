@@ -764,6 +764,7 @@ export const ChatPane: React.FC<{
                   {onSuggestion && proposal && <SuggestionCard suggestion={proposal} act={action=>onSuggestion(msg.id,proposal,action)}/>}
                   <WorkedForBlock
                     toolCalls={msg.toolCalls ?? []}
+                    traceSteps={msg.traceSteps}
                     isRunning={isStreamingThis}
                     focus={pane.focus}
                     durationMs={msg.usage?.durationMs}
@@ -799,6 +800,28 @@ export const ChatPane: React.FC<{
                       onOpenLink={onOpenLink}
                       onOpenFile={onOpenWorkspaceFile}
                     />
+                  )}
+
+                  {msg.pausedAtStepLimit && !isStreamingThis && (
+                    <div
+                      className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-2xl px-4 py-2.5 text-[12.5px]"
+                      style={{
+                        backgroundColor: 'var(--hh-accent-soft)',
+                        border: '1px solid var(--hh-border)',
+                        color: 'var(--hh-fg)'
+                      }}
+                    >
+                      <span>
+                        已执行 {msg.usage?.steps ?? config.maxStepsPerTurn ?? 200} 步并暂停，任务尚未全部完成。
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => onSend(pane.id, '请继续执行未完成的任务。')}
+                        className="hh-btn-primary px-3 py-1 text-[12px]"
+                      >
+                        继续执行
+                      </button>
+                    </div>
                   )}
 
                   {msg.error && (() => {

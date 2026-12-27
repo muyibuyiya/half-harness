@@ -14,7 +14,7 @@ import {
   Terminal,
   XCircle
 } from 'lucide-react';
-import type { ToolCallRecord } from '../types';
+import type { ToolCallRecord, TraceStepRecord } from '../types';
 import { activeWork, elapsed, groupLabel, groupConsecutiveTools } from '../utils/toolProgress';
 import { DiffView } from './DiffView';
 
@@ -51,13 +51,14 @@ function ToolOutput({ text }: { text: string }) {
 
 export const WorkedForBlock: React.FC<{
   toolCalls: ToolCallRecord[];
+  traceSteps?: TraceStepRecord[];
   isRunning: boolean;
   durationMs?: number;
   focus?: string | null;
   defaultExpanded?: boolean;
   onInspectTool?: (toolCallId: string) => void;
   onInspectTurn?: () => void;
-}> = ({ toolCalls, isRunning, durationMs, focus, defaultExpanded = false, onInspectTool, onInspectTurn }) => {
+}> = ({ toolCalls, traceSteps, isRunning, durationMs, focus, defaultExpanded = false, onInspectTool, onInspectTurn }) => {
   const [override, setExpanded] = useState<boolean>();
   const [now, tick] = useState(Date.now);
   const expanded = override ?? (isRunning || defaultExpanded);
@@ -71,6 +72,13 @@ export const WorkedForBlock: React.FC<{
   }, [isRunning, toolCalls.length > 0]);
 
   const grouped = useMemo(() => groupConsecutiveTools(toolCalls), [toolCalls]);
+  const stepNarrations = useMemo(
+    () =>
+      (traceSteps ?? []).filter(
+        (s) => s.toolCallIds.length > 0 && Boolean(s.content && s.content.trim())
+      ),
+    [traceSteps]
+  );
 
   if (toolCalls.length === 0) return null;
 
@@ -270,9 +278,36 @@ export const WorkedForBlock: React.FC<{
 
       {expanded && (
         <div
-          className="mt-1 space-y-1 pl-3"
+          className="mt-1 space-y-1.5 pl-3"
           style={{ borderLeft: '1.5px solid var(--hh-border)' }}
         >
+          {stepNarrations.length > 0 && (
+            <div
+              className="mb-1.5 space-y-1.5 rounded-xl px-3 py-2 text-[12px] leading-[1.65]"
+              style={{
+                backgroundColor: 'var(--hh-well)',
+                border: '1px solid var(--hh-border)',
+                color: 'var(--hh-fg-secondary)'
+              }}
+            >
+              {stepNarrations.map((s) => (
+                <div key={s.stepIndex} className="flex items-start gap-2">
+                  <span
+                    className="hh-code-font mt-0.5 shrink-0 rounded px-1.5 py-0.5 text-[10px]"
+                    style={{
+                      backgroundColor: 'var(--hh-muted)',
+                      color: 'var(--hh-fg-subtle)'
+                    }}
+                  >
+                    步骤 {s.stepIndex + 1}
+                  </span>
+                  <div className="min-w-0 flex-1 whitespace-pre-wrap break-words">
+                    {s.content?.trim()}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
           {grouped.map((entry) => {
             if (entry.kind === 'single') {
               return renderToolRow(entry.tc);

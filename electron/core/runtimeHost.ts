@@ -126,7 +126,7 @@ export class InferenceRun {
   }
   private lastPrompt?: string;
   async turn(options: GuardedTurn, priority = 0) {
-    const { signal, endpoint, messages, model, systemPrompt, tools, reasoningEffort } = options;
+    const { signal, endpoint, messages, model, systemPrompt, promptCacheKey, tools, reasoningEffort } = options;
     return scheduler.withSlot(
       { type: 'endpoint', id: endpoint.id },
       signal,
@@ -147,7 +147,7 @@ export class InferenceRun {
                 ? {
                     ...header,
                     kind: 'start',
-                    input: { endpoint, model, messages, systemPrompt, tools, reasoningEffort }
+                    input: { endpoint, model, messages, systemPrompt, promptCacheKey, tools, reasoningEffort }
                   }
                 : {
                     ...header, kind: 'results', messages: messages.slice(this.offset),

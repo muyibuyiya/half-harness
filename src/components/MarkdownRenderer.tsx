@@ -126,7 +126,7 @@ export const MarkdownRenderer: React.FC<{
   const normalized = useMemo(() => preprocessMarkdown(content), [content]);
 
   return (
-    <div className="hh-prose">
+    <div className="hh-prose leading-[1.78] [&>p]:my-2.5 [&>ul]:my-2.5 [&>ol]:my-2.5">
       <React.Suspense fallback={<div className="whitespace-pre-wrap">{content}</div>}>
         <ReactMarkdown
           components={{

@@ -288,6 +288,11 @@ export function useAgentEvents(handlers: AgentEventHandlers): void {
                     messages: p.messages.map((m) => {
                       if (m.id !== ev.messageId) return m;
                       const steps = [...(m.traceSteps ?? [])];
+                      const prevHadTools =
+                        ev.stepIndex > 0 &&
+                        steps.some(
+                          (s) => s.stepIndex < ev.stepIndex && s.toolCallIds.length > 0
+                        );
                       const exists = steps.findIndex((s) => s.stepIndex === ev.stepIndex);
                       const draftStep = {
                         stepIndex: ev.stepIndex,
@@ -296,7 +301,14 @@ export function useAgentEvents(handlers: AgentEventHandlers): void {
                       };
                       if (exists >= 0) steps[exists] = { ...steps[exists], ...draftStep };
                       else steps.push(draftStep);
-                      return { ...m, traceSteps: steps };
+                      // Option A: once a tool-calling step finishes and the next step begins,
+                      // previous step narration stays archived inside traceSteps (WorkedForBlock),
+                      // keeping m.content clean for the current/final step.
+                      return {
+                        ...m,
+                        content: prevHadTools ? '' : m.content,
+                        traceSteps: steps
+                      };
                     })
                   }
                 : p
@@ -520,20 +532,28 @@ export function useAgentEvents(handlers: AgentEventHandlers): void {
                   questions: undefined,
                   focus: null,
                   pendingApproval: null,
-                  messages: p.messages.map((m) =>
-                    m.id === ev.messageId
-                      ? {
-                          ...m,
-                          usage: ev.usage ?? m.usage,
-                          reasoningDurationMs: ev.reasoningDurationMs ?? m.reasoningDurationMs,
-                          changedFiles:
-                            ev.changedFiles && ev.changedFiles.length > 0
-                              ? ev.changedFiles
-                              : m.changedFiles,
-                          error: ev.error ?? m.error
-                        }
-                      : m
-                  )
+                  messages: p.messages.map((m) => {
+                    if (m.id !== ev.messageId) return m;
+                    let resolvedContent = m.content;
+                    if (!resolvedContent.trim() && m.traceSteps && m.traceSteps.length > 0) {
+                      const lastTextStep = [...m.traceSteps]
+                        .reverse()
+                        .find((s) => s.content && s.content.trim());
+                      if (lastTextStep?.content) resolvedContent = lastTextStep.content;
+                    }
+                    return {
+                      ...m,
+                      content: resolvedContent,
+                      usage: ev.usage ?? m.usage,
+                      reasoningDurationMs: ev.reasoningDurationMs ?? m.reasoningDurationMs,
+                      changedFiles:
+                        ev.changedFiles && ev.changedFiles.length > 0
+                          ? ev.changedFiles
+                          : m.changedFiles,
+                      pausedAtStepLimit: ev.pausedAtStepLimit ?? m.pausedAtStepLimit,
+                      error: ev.error ?? m.error
+                    };
+                  })
                 };
               }),
             { persist: true }

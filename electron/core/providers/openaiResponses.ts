@@ -25,6 +25,7 @@ export async function runOpenAiResponsesTurn(opts: {
   model: string;
   reasoningEffort: ReasoningEffort;
   systemPrompt: string;
+  promptCacheKey?: string;
   messages: LlmMessage[];
   tools: ToolDefinition[];
   onTextDelta: (delta: string) => void;
@@ -37,6 +38,7 @@ export async function runOpenAiResponsesTurn(opts: {
     model,
     reasoningEffort,
     systemPrompt,
+    promptCacheKey,
     messages,
     tools,
     onTextDelta,
@@ -90,7 +92,8 @@ export async function runOpenAiResponsesTurn(opts: {
 
   const makeBody = (
     reasoningMode: 'with_summary' | 'effort_only' | 'none',
-    includeStore: boolean
+    includeStore: boolean,
+    includeCacheKey: boolean
   ): Record<string, unknown> => {
     const body: Record<string, unknown> = {
       model,
@@ -100,6 +103,9 @@ export async function runOpenAiResponsesTurn(opts: {
     };
     if (includeStore) {
       body.store = false;
+    }
+    if (includeCacheKey && promptCacheKey) {
+      body.prompt_cache_key = promptCacheKey;
     }
     if (systemPrompt.trim()) {
       body.instructions = systemPrompt;
@@ -128,28 +134,30 @@ export async function runOpenAiResponsesTurn(opts: {
     Authorization: `Bearer ${endpoint.apiKey.trim()}`
   };
 
-  const modes: Array<['with_summary' | 'effort_only' | 'none', boolean]> =
+  const modes: Array<['with_summary' | 'effort_only' | 'none', boolean, boolean]> =
     reasoningEffort === 'off'
       ? [
-          ['none', true],
-          ['none', false]
+          ['none', true, true],
+          ['none', true, false],
+          ['none', false, false]
         ]
       : [
-          ['with_summary', true],
-          ['effort_only', true],
-          ['none', false]
+          ['with_summary', true, true],
+          ['effort_only', true, true],
+          ['effort_only', true, false],
+          ['none', false, false]
         ];
 
   let res: Response | null = null;
   let lastErr = '';
   for (let i = 0; i < modes.length; i++) {
-    const [rMode, incStore] = modes[i];
+    const [rMode, incStore, incCacheKey] = modes[i];
     res = await fetchWithRetry(
       url,
       {
         method: 'POST',
         headers,
-        body: JSON.stringify(makeBody(rMode, incStore)),
+        body: JSON.stringify(makeBody(rMode, incStore, incCacheKey)),
         signal
       },
       { signal, onRetry }
@@ -159,7 +167,7 @@ export async function runOpenAiResponsesTurn(opts: {
     const canFallback =
       res.status === 400 &&
       i < modes.length - 1 &&
-      /reasoning|summary|effort|store|parallel_tool_calls|unsupported|xhigh|max|minimal|invalid/i.test(
+      /reasoning|summary|effort|store|prompt_cache_key|parallel_tool_calls|unsupported|xhigh|max|minimal|invalid/i.test(
         lastErr
       );
     if (!canFallback) {

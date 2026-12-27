@@ -428,6 +428,8 @@ export interface HarnessConfig {
   updateChannel?: 'stable' | 'beta';
   hideUnboundProjectBanner?: boolean;
   rightDrawerExpandMode?: 'outward' | 'inward';
+  /** Max tool-calling steps per assistant turn (default 200; 0 = unlimited). */
+  maxStepsPerTurn?: number;
   customModelPricing?: Record<string, CustomModelPrice>;
   usageCurrency?: 'USD' | 'CNY';
   activePromptProfileId: string;
@@ -554,6 +556,7 @@ export interface ChatMessage {
   model?: string;
   reasoningEffort?: ReasoningEffort;
   error?: string;
+  pausedAtStepLimit?: boolean;
   fromPaneHandle?: string;
   relayDepth?: number;
   feedback?: 'up' | 'down' | null;
@@ -1028,6 +1031,7 @@ type AgentPayload =
       reasoningDurationMs?: number;
       changedFiles?: FileChangeItem[];
       error?: string;
+      pausedAtStepLimit?: boolean;
       aborted?: boolean;
     };
 
