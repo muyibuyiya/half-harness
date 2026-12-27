@@ -63,9 +63,11 @@ export type RightDrawerTab =
   | 'undo'
   | 'mcp';
 
+type DynamicTabKind = RightDrawerTab | 'newtab';
+
 interface DynamicDrawerTab {
   id: string;
-  kind: RightDrawerTab;
+  kind: DynamicTabKind;
   title?: string;
   url?: string;
   favicon?: string;
@@ -233,15 +235,15 @@ export const RightDrawer: React.FC<{
   const [width, setWidth] = useState(440);
   const [isResizing, setIsResizing] = useState(false);
   const [isMaximized, setIsMaximized] = useState(false);
-  const [addMenuOpen, setAddMenuOpen] = useState(false);
-  const addBtnRef = useRef<HTMLButtonElement | null>(null);
-  const addMenuRef = useRef<HTMLDivElement | null>(null);
+  const [launcherQuery, setLauncherQuery] = useState('');
   const [tabs, setTabs] = useState<DynamicDrawerTab[]>(() => [
-    { id: activeTab === 'browser' ? 'browser-1' : activeTab, kind: activeTab, url: activeTab === 'browser' ? browserUrl : undefined }
+    { id: 'newtab-1', kind: 'newtab' }
   ]);
-  const [activeTabId, setActiveTabId] = useState<string>(activeTab === 'browser' ? 'browser-1' : activeTab);
-  const browserTabSeqRef = useRef(2);
+  const [activeTabId, setActiveTabId] = useState<string>('newtab-1');
+  const browserTabSeqRef = useRef(1);
+  const newTabSeqRef = useRef(2);
   const prevOpenRef = useRef(false);
+  const prevActiveTabPropRef = useRef<RightDrawerTab>(activeTab);
   const prevBrowserUrlPropRef = useRef(browserUrl);
 
   // Sync outward window expansion when drawer opens/closes (unless maximized inside window)
@@ -253,25 +255,35 @@ export const RightDrawer: React.FC<{
     }
     if (!isOpen) {
       setIsMaximized(false);
-      setAddMenuOpen(false);
     }
   }, [isOpen, expandMode]);
 
-  // Close + menu on outside click
-  useEffect(() => {
-    if (!addMenuOpen) return;
-    const onDown = (e: MouseEvent) => {
-      const target = e.target as Node | null;
-      if (addBtnRef.current?.contains(target) || addMenuRef.current?.contains(target)) return;
-      setAddMenuOpen(false);
-    };
-    window.addEventListener('mousedown', onDown);
-    return () => window.removeEventListener('mousedown', onDown);
-  }, [addMenuOpen]);
+  const openNewTabLauncher = () => {
+    const existing = tabs.find((t) => t.kind === 'newtab');
+    if (existing) {
+      setActiveTabId(existing.id);
+      setLauncherQuery('');
+      return;
+    }
+    const id = `newtab-${newTabSeqRef.current++}`;
+    setTabs((prev) => [...prev, { id, kind: 'newtab' }]);
+    setActiveTabId(id);
+    setLauncherQuery('');
+  };
 
-  const openOrFocusKind = (kind: RightDrawerTab, opts?: { newBrowser?: boolean; url?: string }) => {
+  const openOrFocusKind = (
+    kind: RightDrawerTab,
+    opts?: { newBrowser?: boolean; url?: string; replaceTabId?: string }
+  ) => {
     if (kind === 'browser') {
       setTabs((prev) => {
+        if (opts?.replaceTabId) {
+          const id = `browser-${browserTabSeqRef.current++}`;
+          setActiveTabId(id);
+          return prev.map((t) =>
+            t.id === opts.replaceTabId ? { id, kind: 'browser' as const, url: opts.url ?? '' } : t
+          );
+        }
         if (!opts?.newBrowser) {
           if (opts?.url) {
             const sameUrl = prev.find((t) => t.kind === 'browser' && t.url === opts.url);
@@ -304,9 +316,14 @@ export const RightDrawer: React.FC<{
       const existing = prev.find((t) => t.kind === kind);
       if (existing) {
         setActiveTabId(existing.id);
-        return prev;
+        return opts?.replaceTabId
+          ? prev.filter((t) => t.id !== opts.replaceTabId)
+          : prev;
       }
       setActiveTabId(kind);
+      if (opts?.replaceTabId) {
+        return prev.map((t) => (t.id === opts.replaceTabId ? { id: kind, kind } : t));
+      }
       return [...prev, { id: kind, kind }];
     });
     onTabChange(kind);
@@ -314,6 +331,8 @@ export const RightDrawer: React.FC<{
 
   // Sync external activeTab changes (from TopTitleBar, shortcuts, Agent events, etc.)
   useEffect(() => {
+    if (activeTab === prevActiveTabPropRef.current) return;
+    prevActiveTabPropRef.current = activeTab;
     const current = tabs.find((t) => t.id === activeTabId);
     if (current?.kind === activeTab) return;
     openOrFocusKind(activeTab, activeTab === 'browser' && browserUrl ? { url: browserUrl } : undefined);
@@ -325,8 +344,28 @@ export const RightDrawer: React.FC<{
     prevBrowserUrlPropRef.current = browserUrl;
     const current = tabs.find((t) => t.id === activeTabId);
     if (current?.kind === 'browser' && current.url === browserUrl) return;
-    openOrFocusKind('browser', { url: browserUrl });
+    openOrFocusKind('browser', {
+      url: browserUrl,
+      replaceTabId: current?.kind === 'newtab' ? current.id : undefined
+    });
   }, [browserUrl]);
+
+  // Also jump to review / files when external preview or focusedFile arrives
+  useEffect(() => {
+    if (!externalPreviewFile?.relPath) return;
+    const current = tabs.find((t) => t.id === activeTabId);
+    openOrFocusKind('files', {
+      replaceTabId: current?.kind === 'newtab' ? current.id : undefined
+    });
+  }, [externalPreviewFile?.nonce]);
+
+  useEffect(() => {
+    if (!focusedFile) return;
+    const current = tabs.find((t) => t.id === activeTabId);
+    openOrFocusKind('review', {
+      replaceTabId: current?.kind === 'newtab' ? current.id : undefined
+    });
+  }, [focusedFile?.filePath]);
 
   const closeTab = (id: string) => {
     setTabs((prev) => {
@@ -335,19 +374,22 @@ export const RightDrawer: React.FC<{
       const next = prev.filter((t) => t.id !== id);
       if (next.length === 0) {
         onCloseDrawer?.();
-        return [{ id: 'review', kind: 'review' }];
+        const freshId = `newtab-${newTabSeqRef.current++}`;
+        setActiveTabId(freshId);
+        return [{ id: freshId, kind: 'newtab' }];
       }
       if (activeTabId === id) {
         const fallback = next[Math.min(idx, next.length - 1)];
         setActiveTabId(fallback.id);
-        onTabChange(fallback.kind);
+        if (fallback.kind !== 'newtab') onTabChange(fallback.kind);
       }
       return next;
     });
   };
 
-  const tabKindLabel = (kind: RightDrawerTab) => {
+  const tabKindLabel = (kind: DynamicTabKind) => {
     switch (kind) {
+      case 'newtab': return '新标签页';
       case 'review': return t('drawer.review');
       case 'files': return t('drawer.files');
       case 'terminal': return t('drawer.terminal');
@@ -359,8 +401,9 @@ export const RightDrawer: React.FC<{
     }
   };
 
-  const tabKindIcon = (kind: RightDrawerTab) => {
+  const tabKindIcon = (kind: DynamicTabKind) => {
     switch (kind) {
+      case 'newtab': return Plus;
       case 'review': return FileDiff;
       case 'files': return FolderOpen;
       case 'terminal': return TerminalIcon;
@@ -374,8 +417,15 @@ export const RightDrawer: React.FC<{
 
   const browserTabs = useMemo(() => tabs.filter((t) => t.kind === 'browser'), [tabs]);
   const currentTab = tabs.find((t) => t.id === activeTabId) ?? tabs[0];
-  const effectiveKind: RightDrawerTab = currentTab?.kind ?? activeTab;
+  const effectiveKind: DynamicTabKind = currentTab?.kind ?? 'newtab';
   const [reviewSubTab, setReviewSubTab] = useState<'session' | 'git'>('git');
+
+  // Auto-prefer session changes in Review tab when not a Git repo or Git has 0 changes
+  useEffect(() => {
+    if ((!gitStatus.isRepo || gitStatus.files.length === 0) && artifacts.length > 0) {
+      setReviewSubTab('session');
+    }
+  }, [gitStatus.isRepo, gitStatus.files.length, artifacts.length]);
   const [fileFilter, setFileFilter] = useState('');
   const [expandedDirs, setExpandedDirs] = useState<Set<string>>(new Set());
   const [previewPath, setPreviewPath] = useState<string | null>(null);
@@ -406,10 +456,10 @@ export const RightDrawer: React.FC<{
   }, [projectContext.memoryContent]);
 
   useEffect(() => {
-    if (isOpen && activeTab === 'terminal') {
+    if (isOpen && effectiveKind === 'terminal') {
       void window.halfHarness.ensureTerminal();
     }
-  }, [isOpen, activeTab]);
+  }, [isOpen, effectiveKind]);
 
   useEffect(() => {
     if (externalPreviewFile?.relPath) {
@@ -641,7 +691,7 @@ export const RightDrawer: React.FC<{
                   key={tab.id}
                   onClick={() => {
                     setActiveTabId(tab.id);
-                    onTabChange(tab.kind);
+                    if (tab.kind !== 'newtab') onTabChange(tab.kind);
                   }}
                   title={tab.url || displayTitle}
                   className="group flex max-w-[150px] shrink-0 cursor-pointer items-center gap-1.5 rounded-full px-2.5 py-1 text-[11.5px] font-medium transition"
@@ -682,74 +732,15 @@ export const RightDrawer: React.FC<{
               );
             })}
 
-            {/* Add / Switch Panel Menu Button */}
-            <div className="relative shrink-0">
-              <button
-                ref={addBtnRef}
-                type="button"
-                title="新建浏览器标签或打开工作面板"
-                onClick={() => setAddMenuOpen((v) => !v)}
-                className="hh-btn-icon !h-6 !w-6"
-              >
-                <Plus className="h-3.5 w-3.5" />
-              </button>
-              {addMenuOpen &&
-                createPortal(
-                  <div
-                    ref={addMenuRef}
-                    className="hh-popover-surface fixed z-[10050] w-44 rounded-2xl p-1.5 shadow-xl"
-                    style={{
-                      top: (addBtnRef.current?.getBoundingClientRect().bottom ?? 50) + 6,
-                      left: Math.min(
-                        window.innerWidth - 190,
-                        Math.max(12, (addBtnRef.current?.getBoundingClientRect().left ?? 100) - 40)
-                      )
-                    }}
-                  >
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setAddMenuOpen(false);
-                        openOrFocusKind('browser', { newBrowser: true });
-                      }}
-                      className="flex w-full items-center gap-2 rounded-xl px-2.5 py-1.5 text-left text-[12px] font-medium transition hover:bg-black/5 dark:hover:bg-white/10"
-                      style={{ color: 'var(--hh-accent)' }}
-                    >
-                      <Globe className="h-3.5 w-3.5" />
-                      新建浏览器标签
-                    </button>
-                    <div className="my-1 h-px" style={{ backgroundColor: 'var(--hh-divider)' }} />
-                    {(
-                      [
-                        ['review', FileDiff, t('drawer.review')],
-                        ['files', FolderOpen, t('drawer.files')],
-                        ['terminal', TerminalIcon, t('drawer.terminal')],
-                        ...(pluginPanels.length > 0
-                          ? ([['plugins', Sparkles, `扩展 (${pluginPanels.length})`]] as const)
-                          : []),
-                        ['collab', ArrowRightLeft, t('drawer.collab')],
-                        ['undo', History, t('drawer.undo')],
-                        ['mcp', Plug, t('drawer.mcp')]
-                      ] as const
-                    ).map(([kind, Icon, label]) => (
-                      <button
-                        key={kind}
-                        type="button"
-                        onClick={() => {
-                          setAddMenuOpen(false);
-                          openOrFocusKind(kind);
-                        }}
-                        className="flex w-full items-center gap-2 rounded-xl px-2.5 py-1.5 text-left text-[12px] transition hover:bg-black/5 dark:hover:bg-white/10"
-                        style={{ color: 'var(--hh-fg)' }}
-                      >
-                        <Icon className="h-3.5 w-3.5 opacity-75" />
-                        {label}
-                      </button>
-                    ))}
-                  </div>,
-                  document.body
-                )}
-            </div>
+            {/* Open New Tab Launcher Button */}
+            <button
+              type="button"
+              title="新标签页（搜索文件、打开网页或工具面板）"
+              onClick={openNewTabLauncher}
+              className="hh-btn-icon !h-6 !w-6 shrink-0"
+            >
+              <Plus className="h-3.5 w-3.5" />
+            </button>
           </div>
 
           {/* Right-aligned Window Controls: Expand Mode + Maximize + Close */}
@@ -797,6 +788,248 @@ export const RightDrawer: React.FC<{
           </div>
         </div>
 
+      {/* New Tab Launcher (Antigravity + Codex inspired) */}
+      {effectiveKind === 'newtab' && (() => {
+        const q = launcherQuery.trim();
+        const looksLikeUrl =
+          /^https?:\/\//i.test(q) ||
+          /^(localhost|127\.0\.0\.1)(:\d+)?(\/|$)/i.test(q) ||
+          (/^[^\s]+\.[a-z]{2,}(\/|$)/i.test(q) && !/\.(ts|tsx|js|jsx|json|md|css|py|cs|rs|go)$/i.test(q));
+        const quickFiles = q && !looksLikeUrl
+          ? workspaceFiles.filter((f) => f.toLowerCase().includes(q.toLowerCase())).slice(0, 6)
+          : [];
+        const reviewBadge = (gitStatus.isRepo ? gitStatus.files.length : 0) + artifacts.length;
+        const connectedMcp = mcpStatus.filter((m) => m.connected).length;
+        const replaceId = currentTab?.id;
+
+        const handleLauncherSubmit = (e: React.FormEvent) => {
+          e.preventDefault();
+          if (!q) return;
+          if (looksLikeUrl) {
+            const normalized = /^https?:\/\//i.test(q)
+              ? q
+              : /^(localhost|127\.0\.0\.1)/i.test(q)
+                ? `http://${q}`
+                : `https://${q}`;
+            setLauncherQuery('');
+            openOrFocusKind('browser', { url: normalized, replaceTabId: replaceId });
+            return;
+          }
+          if (quickFiles.length > 0) {
+            const picked = quickFiles[0];
+            setLauncherQuery('');
+            openOrFocusKind('files', { replaceTabId: replaceId });
+            void openFilePreview(picked);
+            return;
+          }
+          // Fallback: open in browser as search or URL
+          const fallbackUrl = `https://www.google.com/search?q=${encodeURIComponent(q)}`;
+          setLauncherQuery('');
+          openOrFocusKind('browser', { url: fallbackUrl, replaceTabId: replaceId });
+        };
+
+        return (
+          <div className="flex min-h-0 flex-1 flex-col overflow-y-auto px-5 py-6">
+            {/* Omni Search / URL Input */}
+            <form onSubmit={handleLauncherSubmit} className="relative">
+              <Search
+                className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 opacity-55"
+                style={{ color: 'var(--hh-fg-muted)' }}
+              />
+              <input
+                autoFocus
+                value={launcherQuery}
+                onChange={(e) => setLauncherQuery(e.target.value)}
+                placeholder="搜索项目文件或输入网址 URL…"
+                className="w-full rounded-full py-2.5 pl-10 pr-4 text-[13px] outline-none transition"
+                style={{
+                  backgroundColor: 'var(--hh-well)',
+                  border: '1px solid var(--hh-border)',
+                  color: 'var(--hh-fg)'
+                }}
+              />
+            </form>
+
+            {/* Live File Search Matches */}
+            {quickFiles.length > 0 && (
+              <div
+                className="mt-2 space-y-0.5 rounded-2xl p-1.5"
+                style={{ backgroundColor: 'var(--hh-card)', border: '1px solid var(--hh-border)' }}
+              >
+                {quickFiles.map((f) => (
+                  <button
+                    key={f}
+                    type="button"
+                    onClick={() => {
+                      setLauncherQuery('');
+                      openOrFocusKind('files', { replaceTabId: replaceId });
+                      void openFilePreview(f);
+                    }}
+                    className="flex w-full items-center gap-2 rounded-xl px-2.5 py-1.5 text-left text-[12px] transition hover:bg-black/5 dark:hover:bg-white/10"
+                    style={{ color: 'var(--hh-fg)' }}
+                  >
+                    <FileCode2 className="h-3.5 w-3.5 shrink-0 opacity-65" />
+                    <span className="hh-code-font truncate">{f}</span>
+                  </button>
+                ))}
+              </div>
+            )}
+
+            {/* 2x2 Primary Workspace Cards */}
+            <div className="mt-6">
+              <div className="mb-2.5 text-[11.5px] font-medium" style={{ color: 'var(--hh-fg-subtle)' }}>
+                打开工作面板
+              </div>
+              <div className="grid grid-cols-2 gap-2.5">
+                {[
+                  {
+                    kind: 'browser' as const,
+                    icon: Globe,
+                    title: t('drawer.browser'),
+                    sub: '网页预览与多标签',
+                    badge: browserTabs.length > 0 ? String(browserTabs.length) : undefined
+                  },
+                  {
+                    kind: 'review' as const,
+                    icon: FileDiff,
+                    title: t('drawer.review'),
+                    sub: 'Git Diff 与会话变更',
+                    badge: reviewBadge > 0 ? String(reviewBadge) : undefined
+                  },
+                  {
+                    kind: 'files' as const,
+                    icon: FolderOpen,
+                    title: t('drawer.files'),
+                    sub: workspaceFiles.length > 0 ? `${workspaceFiles.length} 个文件` : '浏览项目目录',
+                    badge: undefined
+                  },
+                  {
+                    kind: 'terminal' as const,
+                    icon: TerminalIcon,
+                    title: t('drawer.terminal'),
+                    sub: terminalStatus.running ? '运行中' : '交互式终端',
+                    badge:
+                      backgroundProcesses.filter((p) => p.status === 'running').length > 0
+                        ? String(backgroundProcesses.filter((p) => p.status === 'running').length)
+                        : undefined
+                  }
+                ].map(({ kind, icon: Icon, title, sub, badge }) => (
+                  <button
+                    key={kind}
+                    type="button"
+                    onClick={() =>
+                      openOrFocusKind(kind, {
+                        newBrowser: kind === 'browser',
+                        replaceTabId: replaceId
+                      })
+                    }
+                    className="group flex flex-col items-start gap-1.5 rounded-2xl p-3.5 text-left transition hover:brightness-[0.98] dark:hover:brightness-110"
+                    style={{
+                      backgroundColor: 'var(--hh-card)',
+                      border: '1px solid var(--hh-border)'
+                    }}
+                  >
+                    <div className="flex w-full items-center justify-between">
+                      <Icon className="h-4 w-4 opacity-80" style={{ color: 'var(--hh-accent)' }} />
+                      {badge && (
+                        <span
+                          className="hh-code-font rounded-full px-1.5 py-0.5 text-[10px] font-medium"
+                          style={{
+                            backgroundColor: 'var(--hh-accent-soft)',
+                            color: 'var(--hh-accent)'
+                          }}
+                        >
+                          {badge}
+                        </span>
+                      )}
+                    </div>
+                    <div className="text-[13px] font-medium" style={{ color: 'var(--hh-fg)' }}>
+                      {title}
+                    </div>
+                    <div className="truncate text-[11px]" style={{ color: 'var(--hh-fg-muted)' }}>
+                      {sub}
+                    </div>
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* Secondary Quick Pills */}
+            <div className="mt-4 flex flex-wrap gap-1.5">
+              {(
+                [
+                  ['collab', ArrowRightLeft, t('drawer.collab'), undefined],
+                  ['undo', History, t('drawer.undo'), snapshots.length > 0 ? snapshots.length : undefined],
+                  ['mcp', Plug, t('drawer.mcp'), connectedMcp > 0 ? connectedMcp : undefined],
+                  ...(pluginPanels.length > 0
+                    ? ([['plugins', Sparkles, '插件扩展', pluginPanels.length]] as const)
+                    : [])
+                ] as const
+              ).map(([kind, Icon, label, count]) => (
+                <button
+                  key={kind}
+                  type="button"
+                  onClick={() => openOrFocusKind(kind, { replaceTabId: replaceId })}
+                  className="inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-[11.5px] font-medium transition hover:opacity-90"
+                  style={{
+                    backgroundColor: 'var(--hh-well)',
+                    border: '1px solid var(--hh-border)',
+                    color: 'var(--hh-fg-secondary)'
+                  }}
+                >
+                  <Icon className="h-3.5 w-3.5 opacity-75" />
+                  <span>{label}</span>
+                  {count !== undefined && (
+                    <span className="hh-code-font text-[10px] opacity-65">{count}</span>
+                  )}
+                </button>
+              ))}
+            </div>
+
+            {/* Recent Background Tasks / Session Changes */}
+            {(backgroundProcesses.length > 0 || artifacts.length > 0) && (
+              <div className="mt-6 space-y-2">
+                <div className="text-[11.5px] font-medium" style={{ color: 'var(--hh-fg-subtle)' }}>
+                  最近动态
+                </div>
+                <div className="space-y-1">
+                  {backgroundProcesses.slice(0, 3).map((proc) => (
+                    <button
+                      key={proc.id}
+                      type="button"
+                      onClick={() => openOrFocusKind('terminal', { replaceTabId: replaceId })}
+                      className="flex w-full items-center gap-2 rounded-xl px-2.5 py-1.5 text-left text-[12px] transition hover:bg-black/5 dark:hover:bg-white/10"
+                      style={{ color: 'var(--hh-fg-secondary)' }}
+                    >
+                      <TerminalIcon className="h-3.5 w-3.5 shrink-0 opacity-70" />
+                      <span className="hh-code-font min-w-0 flex-1 truncate">{proc.command}</span>
+                      <span className="shrink-0 text-[10.5px] opacity-60">
+                        {proc.status === 'running' ? '运行中' : '已结束'}
+                      </span>
+                    </button>
+                  ))}
+                  {artifacts.slice(-3).reverse().map((art) => (
+                    <button
+                      key={art.id}
+                      type="button"
+                      onClick={() => {
+                        onSelectArtifact(art);
+                        openOrFocusKind('review', { replaceTabId: replaceId });
+                      }}
+                      className="flex w-full items-center gap-2 rounded-xl px-2.5 py-1.5 text-left text-[12px] transition hover:bg-black/5 dark:hover:bg-white/10"
+                      style={{ color: 'var(--hh-fg-secondary)' }}
+                    >
+                      <FileDiff className="h-3.5 w-3.5 shrink-0 opacity-70" />
+                      <span className="hh-code-font min-w-0 flex-1 truncate">{art.title}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+        );
+      })()}
+
       {/* Keep-alive Embedded Chromium Browser Tabs */}
       {browserTabs.map((bTab) => {
         const isBrowserActive = effectiveKind === 'browser' && bTab.id === activeTabId;
@@ -842,7 +1075,7 @@ export const RightDrawer: React.FC<{
       })}
 
       {/* Tab: Sandboxed Programmable Plugin UI Panels */}
-      {activeTab === 'plugins' && (
+      {effectiveKind === 'plugins' && (
         <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
           {pluginPanels.length === 0 ? (
             <div className="flex flex-1 flex-col items-center justify-center p-6 text-center text-[12.5px]" style={{ color: 'var(--hh-fg-muted)' }}>
@@ -895,7 +1128,7 @@ export const RightDrawer: React.FC<{
       )}
 
       {/* Tab: Diff Review + Real Git Workspace & Worktree */}
-      {activeTab === 'review' && (
+      {effectiveKind === 'review' && (
         <div className="flex min-h-0 flex-1 flex-col overflow-hidden p-3">
           <div className="mb-2.5 flex items-center justify-between gap-2">
             <div className="hh-segmented text-[11px]">
@@ -1002,7 +1235,7 @@ export const RightDrawer: React.FC<{
       )}
 
       {/* Tab: Workspace Files Browser + Project Rules & Memory */}
-      {activeTab === 'files' && (
+      {effectiveKind === 'files' && (
         <div className="flex min-h-0 flex-1 flex-col overflow-hidden p-3 text-xs">
           {/* Project Rules & Persistent Memory Bar */}
           {workspaceFiles.length > 0 && (
@@ -1166,7 +1399,7 @@ export const RightDrawer: React.FC<{
       )}
 
       {/* Tab: Built-in Real Interactive PTY Terminal (xterm.js + ConPTY) */}
-      {activeTab === 'terminal' && (
+      {effectiveKind === 'terminal' && (
         <div className="flex min-h-0 flex-1 flex-col overflow-hidden p-3 text-xs">
           <div className="mb-2 flex items-center justify-between gap-2">
             <div className="flex min-w-0 items-center gap-1.5">
@@ -1313,14 +1546,14 @@ export const RightDrawer: React.FC<{
             <TerminalView
               chunks={terminalLogs}
               clearNonce={termClearNonce}
-              active={activeTab === 'terminal'}
+              active={effectiveKind === 'terminal'}
             />
           </React.Suspense>
         </div>
       )}
 
       {/* Tab: Collab Bus & Shared Board */}
-      {activeTab === 'collab' && (
+      {effectiveKind === 'collab' && (
         <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-3 text-xs">
           <div
             className="rounded-2xl p-3"
@@ -1421,7 +1654,7 @@ export const RightDrawer: React.FC<{
       )}
 
       {/* Tab: Undo Snapshots */}
-      {activeTab === 'undo' && (
+      {effectiveKind === 'undo' && (
         <div className="min-h-0 flex-1 space-y-2 overflow-y-auto p-3 text-xs">
           {snapshots.length === 0 ? (
             <div className="rounded-2xl p-6 text-center text-[12px]" style={{ color: 'var(--hh-fg-muted)' }}>
@@ -1458,7 +1691,7 @@ export const RightDrawer: React.FC<{
       )}
 
       {/* Tab: MCP Servers */}
-      {activeTab === 'mcp' && (
+      {effectiveKind === 'mcp' && (
         <div className="min-h-0 flex-1 space-y-2.5 overflow-y-auto p-3 text-xs">
           <div className="flex items-center justify-between">
             <span className="text-[11.5px] font-medium" style={{ color: 'var(--hh-fg-muted)' }}>
