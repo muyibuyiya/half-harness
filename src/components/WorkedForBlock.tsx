@@ -336,20 +336,20 @@ export const WorkedForBlock: React.FC<{
           type="button"
           aria-expanded={expanded}
           onClick={() => setExpanded(!expanded)}
-          className="tabular-nums inline-flex min-h-7 items-center gap-1.5 rounded-lg px-2 py-1 text-[12.5px] transition"
+          className="tabular-nums inline-flex min-h-7 min-w-0 max-w-full items-center gap-1.5 rounded-lg px-2 py-1 text-[12.5px] transition"
           style={{ color: 'var(--hh-fg-muted)' }}
           onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = 'var(--hh-muted)')}
           onMouseLeave={(e) => (e.currentTarget.style.backgroundColor = 'transparent')}
         >
-          {isRunning && <Loader2 className="h-3.5 w-3.5 animate-spin" style={{ color: 'var(--hh-accent)' }} />}
-          <span>
+          {isRunning && <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" style={{ color: 'var(--hh-accent)' }} />}
+          <span className="min-w-0 truncate whitespace-nowrap">
             {isRunning
               ? `${current || focus || '正在处理'} · 已完成 ${done}/${toolCalls.length} · ${formatDuration(computedMs)}`
               : `已工作 ${formatDuration(computedMs)} · ${toolCalls.length} 步`}
           </span>
           {errorCount > 0 && (
             <span
-              className="inline-flex items-center gap-0.5 rounded-full px-1.5 py-0.5 text-[10.5px] font-medium"
+              className="inline-flex shrink-0 items-center gap-0.5 rounded-full px-1.5 py-0.5 text-[10.5px] font-medium"
               style={{ backgroundColor: 'var(--hh-amber-bg)', color: 'var(--hh-amber)' }}
             >
               <AlertTriangle className="h-2.5 w-2.5" />
@@ -357,7 +357,7 @@ export const WorkedForBlock: React.FC<{
             </span>
           )}
           <ChevronRight
-            className={`h-3.5 w-3.5 transition-transform duration-200 ${expanded ? 'rotate-90' : ''}`}
+            className={`h-3.5 w-3.5 shrink-0 transition-transform duration-200 ${expanded ? 'rotate-90' : ''}`}
           />
         </button>
 
@@ -366,7 +366,7 @@ export const WorkedForBlock: React.FC<{
             type="button"
             onClick={onInspectTurn}
             title="在轨迹视图中检查完整时间轴与详情"
-            className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] opacity-65 transition hover:opacity-100"
+            className="inline-flex shrink-0 items-center gap-1 rounded-lg px-2 py-1 text-[11px] opacity-65 transition hover:opacity-100"
             style={{ color: 'var(--hh-accent)' }}
           >
             <Activity className="h-3 w-3" />

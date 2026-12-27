@@ -1629,7 +1629,9 @@ export class AgentRunner {
             this.emit({ type: 'tool_start', paneId: ctx.paneId, messageId, toolCall: { ...record } });
           }
 
-          this.emit({ type: 'focus', paneId: ctx.paneId, focus: `正在执行 · ${preview.summary}` });
+          const shortFocus =
+            preview.summary.length > 64 ? `${preview.summary.slice(0, 64)}…` : preview.summary;
+          this.emit({ type: 'focus', paneId: ctx.paneId, focus: `正在执行 · ${shortFocus}` });
 
           const toolResultMsg = await executeOneToolCall(
             tc,

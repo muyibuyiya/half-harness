@@ -202,6 +202,23 @@ export const FloatingComposer: React.FC<{
   const projectMenuRef = useRef<HTMLDivElement | null>(null);
   const telemetryBarRef = useRef<HTMLDivElement | null>(null);
 
+  // Auto-grow composer textarea smoothly up to ~9 lines (single) / ~6 lines (compact)
+  useEffect(() => {
+    const el = textareaRef.current;
+    if (!el) return;
+    const syncHeight = () => {
+      const minH = compact ? 40 : 48;
+      const maxH = compact ? 132 : 220;
+      el.style.height = 'auto';
+      const nextH = Math.min(maxH, Math.max(minH, el.scrollHeight));
+      el.style.height = `${nextH}px`;
+      el.style.overflowY = el.scrollHeight > maxH ? 'auto' : 'hidden';
+    };
+    syncHeight();
+    window.addEventListener('resize', syncHeight);
+    return () => window.removeEventListener('resize', syncHeight);
+  }, [text, compact]);
+
   useEffect(() => {
     if (!openMetricPopover) return;
     const onDown = (e: MouseEvent) => {
@@ -1177,7 +1194,7 @@ export const FloatingComposer: React.FC<{
                     : t('comp.placeholderEnter')
             }
             className={`w-full resize-none bg-transparent outline-none ${
-              compact ? 'text-[13px] leading-5' : 'text-[14px] leading-6'
+              compact ? 'min-h-[40px] max-h-[132px] text-[13px] leading-5' : 'min-h-[48px] max-h-[220px] text-[14px] leading-6'
             }`}
             style={{ color: 'var(--hh-fg)' }}
           />
