@@ -1070,7 +1070,10 @@ export const App: React.FC = () => {
     setTimeout(() => {
       void handleSend(
         paneId,
-        '我已批准上述计划，请切换到执行模式按步骤依次落地，并在每步完成后调用 update_plan 更新进度。'
+        '我已批准上述计划，请切换到执行模式按步骤依次落地，并在每步完成后调用 update_plan 更新进度。',
+        undefined,
+        false,
+        true
       );
     }, 60);
   };
@@ -1424,7 +1427,13 @@ export const App: React.FC = () => {
     showToast
   });
 
-  const handleSend = async (paneId: string, raw: string, images?: ImageAttachment[], unified=false) => {
+  const handleSend = async (
+    paneId: string,
+    raw: string,
+    images?: ImageAttachment[],
+    unified = false,
+    preservePlan = false
+  ) => {
     const target = panesRef.current.find((p) => p.id === paneId);
     if (!target || !config) return;
 
@@ -1540,11 +1549,22 @@ export const App: React.FC = () => {
       createdAt: Date.now()
     };
 
-    const nextPanes = panesRef.current.map((p) =>
-      p.id === paneId
-        ? { ...p, messages: [...p.messages, userMsg], hasPausedInbox: false }
-        : p
-    );
+    const isContinuePrompt = /^(继续|接着|continue|resume)\b/i.test(raw.trim());
+    const nextPanes = panesRef.current.map((p) => {
+      if (p.id !== paneId) return p;
+      const keepPlan =
+        preservePlan ||
+        (isContinuePrompt &&
+          Boolean(
+            p.plan?.steps.some((s) => s.status === 'pending' || s.status === 'in_progress')
+          ));
+      return {
+        ...p,
+        messages: [...p.messages, userMsg],
+        plan: keepPlan ? p.plan : null,
+        hasPausedInbox: false
+      };
+    });
     panesRef.current=nextPanes;
     setPanes(nextPanes);
 
