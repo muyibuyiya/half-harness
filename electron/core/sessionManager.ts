@@ -10,6 +10,7 @@ import type { ConversationRecord, NotesAction } from './types';
 import { readSavedTasks, TaskBoard, type TaskResult } from './taskBoard';
 import type { TaskAction } from './types';
 import crypto from 'node:crypto';
+import { QuestionBroker } from './questions';
 import { AgentRunner, summarizeHistoryForCompaction, workerGuard, WorkerAuthorizationError } from './agent';
 import type { ModelCatalog } from './catalog';
 import type { McpManager } from './mcp';
@@ -852,13 +853,22 @@ export class SessionManager {
       : projectMode;
     const approvalAtSubmit = pane.descriptor.approvalMode;
     const executionAtSubmit = pane.descriptor.executionMode;
+    let consumed = 0;
     const text = await pane.runner.run(
       {
         paneId: pane.descriptor.id,
+        questions: this.questions,
+        localComputer: !ceiling && !!userMessageId && !userMessageId.startsWith('remote-'),
         temporary: pane.descriptor.temporary,
         canInvite: () =>
           !!effectiveConvId && !this.suggestions?.conversation(effectiveConvId)?.muteEnsembleSuggestions,
         taskId: pane.task?.inputId === userMessageId ? pane.task?.id : undefined,
+        onInstructions: (assistant, items) => {
+          if (pane.generation !== generation) return;
+          if (assistant) pane.history.push({ role: 'assistant', content: assistant });
+          consumed += assistant.length;
+          pane.history.push(...items);
+        },
         checkStart: () => {
           const current = this.metadata(effectiveConvId, workspaceId);
           if (
@@ -898,7 +908,7 @@ export class SessionManager {
     }
     if (text && generation === pane.generation) {
       pane.lastAssistantText = text;
-      pane.history = [...pane.history, { role: 'assistant', content: text }];
+      if (text.length > consumed) pane.history.push({ role: 'assistant', content: text.slice(consumed) });
     }
   }
 
@@ -922,6 +932,18 @@ export class SessionManager {
   isCurrentRun(paneId: string, cid: string, run: string): boolean {
     const pane = this.panes.get(paneId);
     return !!pane && pane.conversationId === cid && !!run && pane.runner.currentRunId === run;
+  }
+
+  private readonly questions = new QuestionBroker();
+
+  answerQuestions(paneId: string, input: import('../../shared/questions').AnswerInput) {
+    return !!input?.cid && this.isCurrentRun(paneId, input.cid, input.run) && this.questions.answer(paneId, input);
+  }
+
+  instructPane(paneId: string, input: import('../../shared/types').RunInstruction) {
+    if (!input?.cid || !this.isCurrentRun(paneId, input.cid, input.run)) return false;
+    const pane = this.panes.get(paneId)!;
+    return !pane.descriptor.temporary && pane.runner.instruct(input);
   }
 
   interruptForPrompt(paneId: string, conversationId: string, expectedRun: string) {

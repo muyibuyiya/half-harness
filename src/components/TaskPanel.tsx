@@ -2,11 +2,12 @@ import { Interruptions } from './RuntimeControls';
 import { Workspaces, useWorkspaceLabels, type Bind } from './Workspaces';
 import type { WorktreeInfo } from '../types';
 import { CheckReport, ReviewActions, VerificationFields, readPlan } from './TaskVerification';
-import { useEffect, useState } from 'react';
+import { lazy, Suspense, useEffect, useState } from 'react';
 import { ChevronDown, ListChecks, Plus } from 'lucide-react';
 import { useI18n } from '../i18n';
 import type { AgentTask, PaneState, TaskAction } from '../types';
 
+const DecisionInbox = lazy(() => import('./DecisionInbox'));
 const messages = {
   'zh-CN': {
     tasks: '任务',
@@ -138,12 +139,18 @@ export function TaskPanel({
   id,
   panes,
   bind,
+  reveal,
+  background,
+  showBackground,
   draft,
   alwaysShow = true
 }: {
   id: string;
   panes: PaneState[];
   bind: Bind;
+  reveal: (id: string) => void;
+  background: number;
+  showBackground: () => void;
   draft: (pane: string, text: string) => void;
   alwaysShow?: boolean;
 }) {
@@ -168,7 +175,8 @@ export function TaskPanel({
       current = false;
     };
   }, [id]);
-  const t = messages[useI18n().locale];
+  const locale = useI18n().locale;
+  const t = messages[locale];
   const [tasks, setTasks] = useState<AgentTask[]>([]);
   const [open, expand] = useState(false);
   const [adding, add] = useState(false);
@@ -214,28 +222,34 @@ export function TaskPanel({
   const failed = tasks.filter((x) => x.status === 'failed').length;
   const paused = tasks.filter((x) => x.status === 'paused').length;
   const review = tasks.filter((x) => x.status === 'reviewing').length;
-  if (!alwaysShow && tasks.length === 0 && items.length === 0 && !hasInterruptions && !open && !adding) {
+  const attention = tasks.filter(x => ['reviewing','failed','paused'].includes(x.status));
+  const inbox = attention.length > 0 || panes.some(p => p.pendingApproval || p.questions?.length ||
+    (!p.running && (p.hasPausedInbox || (p.executionMode === 'plan' && p.plan?.steps.length))));
+  const openTask = (task: string) => {
+    expand(true);
+    requestAnimationFrame(() => {
+      const details = document.getElementById('task-record-' + task);
+      if (details instanceof HTMLDetailsElement) {
+        details.open = true;
+        details.scrollIntoView({ block: 'nearest' });
+      }
+    });
+  };
+  const compact = !background && !alwaysShow && tasks.length === 0 && items.length === 0 && !hasInterruptions && !open && !adding;
+  if (!inbox && compact) {
     return null;
   }
   return (
     <section className="shrink-0 max-h-[45%] overflow-y-auto text-xs border-b border-[var(--hh-border)]">
+      {inbox && <Suspense fallback={null}><DecisionInbox cid={id} panes={panes} tasks={attention} openTask={openTask} reveal={reveal}/></Suspense>}
       <Interruptions
         tasks={tasks}
         id={id}
         panes={panes}
         draft={draft}
-        openTask={(task) => {
-          expand(true);
-          requestAnimationFrame(() => {
-            const details = document.getElementById('task-record-' + task);
-            if (details instanceof HTMLDetailsElement) {
-              details.open = true;
-              details.scrollIntoView({ block: 'nearest' });
-            }
-          });
-        }}
+        openTask={openTask}
       />
-      <div className="flex flex-wrap items-center px-3 py-1.5 gap-2">
+      <div className={compact ? "hidden" : "flex flex-wrap items-center px-3 py-1.5 gap-2"}>
         <button
           className="flex gap-2 items-center font-medium"
           aria-expanded={open}
@@ -255,6 +269,9 @@ export function TaskPanel({
           {paused > 0 && <span>{paused} {t.paused}</span>}
           <ChevronDown size={14} className={open ? 'rotate-180' : ''} />
         </button>
+        {background > 0 && <button type="button" className="text-[var(--hh-accent)]" onClick={showBackground}>
+          {{'zh-CN':'后台进程','zh-TW':'背景程序','ja-JP':'バックグラウンド','en-US':'Background processes'}[locale]} · {background}
+        </button>}
         <Workspaces {...{ id, panes, bind, items, setItems }} />
         <button
           className={btn + ' ml-auto'}

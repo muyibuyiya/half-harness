@@ -54,6 +54,18 @@ export async function verifyUpdate({ root, file, name, tag, version, notes, dige
         },
       });
     };
+    const match = /^v(.+-beta\.)(\d+)$/.exec(tag);
+    if (match && Number(match[2]) > 1) {
+      const prior = new AppUpdater(match[1] + (Number(match[2])-1), () => {}, 'win32', 'x64');
+      prior.setChannel('beta', true);
+      const next = await prior.checkForUpdates();
+      assert.equal(next.status, 'available', next.error);
+      assert.equal(next.latestVersion, tag.slice(1));
+      assert.equal(next.expectedSha256,digest);
+    }
+    const current = new AppUpdater(tag.slice(1), () => {}, 'win32', 'x64');
+    current.setChannel('beta', true);
+    assert.equal((await current.checkForUpdates()).status,'up-to-date');
     const updater = new AppUpdater(version, () => {}, 'win32', 'x64');
     updater.setChannel('beta');
     const check = await updater.checkForUpdates();

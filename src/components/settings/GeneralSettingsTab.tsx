@@ -85,7 +85,7 @@ export const GeneralSettingsTab: React.FC<{
           className="rounded-2xl"
           style={{ backgroundColor: 'var(--hh-card)', border: '1px solid var(--hh-border)' }}
         >
-          <div className="flex items-center justify-between gap-4 px-4 py-3.5">
+          <div className="flex flex-wrap items-center justify-between gap-4 px-4 py-3.5">
             <div>
               <div className="text-[13px] font-medium" style={{ color: 'var(--hh-fg)' }}>
                 {t('set.queueMsg')}
@@ -98,9 +98,10 @@ export const GeneralSettingsTab: React.FC<{
               value={config.queueBehavior}
               options={[
                 { value: 'queue', label: t('set.queueOption') },
+                { value: 'append', label: t('set.appendOption') },
                 { value: 'steer', label: t('set.steerOption') }
               ]}
-              onChange={(v) => void onUpdateConfig({ queueBehavior: v as 'queue' | 'steer' })}
+              onChange={(v) => void onUpdateConfig({ queueBehavior: v as 'queue' | 'steer' | 'append' })}
             />
           </div>
 

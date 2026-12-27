@@ -1,4 +1,4 @@
-import { ListPlus, Pencil, ArrowRight, Trash2 } from 'lucide-react';
+import { ListPlus, CornerDownRight, Pencil, ArrowRight, Trash2 } from 'lucide-react';
 import { useI18n } from '../i18n';
 import type { PaneState, QueuedPrompt, QueueAction } from '../types';
 
@@ -47,7 +47,15 @@ export function PromptQueue({
   pane: PaneState;
   onAction: (id: string, item: QueuedPrompt, action: QueueAction) => void;
 }) {
-  const t = labels[useI18n().locale];
+  const locale = useI18n().locale;
+  const t = labels[locale];
+  const [append, waiting, interrupt] = {
+    'zh-CN': ['追加到本轮，不中断任务', '待追加', '中断并发送'],
+    'zh-TW': ['追加至本回合，不中斷工作', '待追加', '中斷並傳送'],
+    'en-US': ['Add to this turn without interrupting', 'Adding', 'Interrupt and send'],
+    'ja-JP': ['中断せずにこのターンに追加', '追加待ち', '中断して送信']
+  }[locale];
+  const send = pane.running ? interrupt : t[2];
   if (!pane.queuedPrompts.length) return null;
   const button =
     'inline-flex items-center justify-center shrink-0 size-7 rounded-md hover:bg-[var(--hh-well)] disabled:opacity-50';
@@ -76,7 +84,7 @@ export function PromptQueue({
                 title={title + ' · ' + t[1]}
                 onClick={() => onAction(pane.id, q, 'recall')}
               >
-                {i + 1}. {title}
+                {q.appendRun ? waiting + ' · ' : (i + 1) + '. '}{title}
                 {q.images?.length ? ' · ' + t[5] + ' × ' + q.images.length : ''}
               </button>
               <button
@@ -88,10 +96,16 @@ export function PromptQueue({
               >
                 <Pencil size={15} aria-hidden="true" />
               </button>
+              {pane.activeRunId && !pane.temporary && !q.appendRun && pane.protocol !== 'local-cli' && (
+                <button type="button" className={button} title={append} aria-label={append}
+                  disabled={!!pane.dispatching} onClick={() => onAction(pane.id, q, 'append')}>
+                  <CornerDownRight size={15} aria-hidden="true" />
+                </button>
+              )}
               <button
                 type="button"
-                aria-label={t[2]}
-                title={t[2]}
+                aria-label={send}
+                title={send}
                 disabled={!!pane.dispatching}
                 className={button + ' text-[var(--hh-accent)]'}
                 onClick={() => {

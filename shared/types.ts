@@ -105,7 +105,15 @@ export type ReasoningProfileKind =
 
 export type SendShortcut = 'enter' | 'ctrl+enter';
 
-export type QueueBehavior = 'queue' | 'steer';
+// Keep the historical "steer" preference as interrupt-and-send.
+export type QueueBehavior = 'queue' | 'steer' | 'append';
+export interface RunInstruction {
+  cid: string;
+  run: string;
+  id: string;
+  text?: string; // Omitted when withdrawing a pending instruction.
+  images?: ImageAttachment[];
+}
 
 export type LayoutDensity = 'engineering' | 'knowledge';
 
@@ -404,6 +412,7 @@ export interface ProjectCustomizationSummary {
 }
 
 export interface HarnessConfig {
+  assistantModels?: import('./assistantModels').AssistantModels;
   theme: ThemeMode;
   glassTint?: GlassTint;
   layoutDensity: LayoutDensity;
@@ -525,6 +534,7 @@ export interface TraceStepRecord {
 }
 
 export interface ChatMessage {
+  instructionFor?: string;
   id: string;
   role: 'user' | 'assistant';
   content: string;
@@ -548,6 +558,7 @@ export interface ChatMessage {
 }
 
 export interface UsageRecord {
+  purpose?: 'prediction' | 'vision';
   id: string;
   timestamp: number;
   projectId: string | null;
@@ -962,6 +973,9 @@ type AgentPayload =
       reasoningEffort: ReasoningEffort;
     }
   | { type: 'focus'; conversationId?: string | null; paneId: string; focus: string }
+  | { type: 'questions'; conversationId?: string | null; paneId: string; questions: import('./questions').QuestionSet[] }
+  | { type: 'instructions_applied'; conversationId?: string | null; paneId: string;
+      previousId: string; messageId: string; items: ChatMessage[] }
   | { type: 'step_start'; conversationId?: string | null; paneId: string; messageId: string; stepIndex: number; startedAt: number }
   | { type: 'step_end'; conversationId?: string | null; paneId: string; messageId: string; step: TraceStepRecord }
   | { type: 'reasoning_delta'; conversationId?: string | null; paneId: string; messageId: string; delta: string }

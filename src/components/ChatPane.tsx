@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   Activity,
   ArrowRightLeft,
+  ArrowDown,
   BookmarkPlus,
   Check,
   Copy,
@@ -145,7 +146,7 @@ export const ChatPane: React.FC<{
   onSaveToMemory: (content: string) => void;
   onClosePane: (paneId: string) => void;
   onSend: (paneId: string, text: string, images?: ImageAttachment[]) => void;
-  onQueuePrompt: (paneId:string,text:string,images?:ImageAttachment[],draft?:QueuedPrompt['draft'],immediate?:boolean)=>void;
+  onQueuePrompt: (paneId:string,text:string,images?:ImageAttachment[],draft?:QueuedPrompt['draft'],behavior?:import('../../shared/types').QueueBehavior)=>void;
   onQueueAction:(paneId:string,item:QueuedPrompt,action:QueueAction)=>void;
   onAbort: (paneId: string) => void;
   onDecideApproval: (paneId: string, requestId: string, decision: ApprovalDecision) => void;
@@ -219,7 +220,12 @@ export const ChatPane: React.FC<{
 }) => {
   const { t,locale } = useI18n();
   const { openContextMenu } = useContextMenu();
-  const bottomRef = useRef<HTMLDivElement | null>(null);
+  const streamRef = useRef<HTMLDivElement | null>(null);
+  const composerRef = useRef<HTMLDivElement | null>(null);
+  const following = useRef(true);
+  const previousTop = useRef(0);
+  const [away, setAway] = useState(false);
+  const latest = { 'zh-CN':'回到最新', 'zh-TW':'回到最新', 'en-US':'Jump to latest', 'ja-JP':'最新へ' }[locale];
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const scrollRafRef = useRef<number | null>(null);
   const [activeTurnId, setActiveTurnId] = useState<string | null>(null);
@@ -258,6 +264,15 @@ export const ChatPane: React.FC<{
   };
 
   const handleMessageScroll = () => {
+    const el = scrollContainerRef.current;
+    if (el) {
+      // A scroll event queued by the previous render can arrive after more tokens.
+      // Only an upward move should detach a reader already following the stream.
+      const nearEnd = el.scrollHeight - el.clientHeight - el.scrollTop < 48;
+      following.current = nearEnd || (following.current && el.scrollTop >= previousTop.current);
+      previousTop.current = el.scrollTop;
+      setAway(!following.current);
+    }
     if (scrollRafRef.current !== null) return;
     scrollRafRef.current = window.requestAnimationFrame(() => {
       scrollRafRef.current = null;
@@ -271,15 +286,44 @@ export const ChatPane: React.FC<{
     };
   }, []);
 
+  // Observe rendered height, including lazy Markdown and the variable-height composer.
+  // A stream can grow without changing the message count.
+  const hasMessages = pane.messages.length > 0;
+  React.useLayoutEffect(() => {
+    const viewport = scrollContainerRef.current;
+    const stream = streamRef.current;
+    const composer = composerRef.current;
+    following.current = true;
+    setAway(false);
+    if (!viewport || !stream || !composer) return;
+    const resize = () => {
+      viewport.style.paddingBottom = (composer.offsetHeight + 28) + 'px';
+      if (following.current) {
+        viewport.scrollTop = viewport.scrollHeight;
+        previousTop.current = viewport.scrollTop;
+      }
+    };
+    resize();
+    const observer = new ResizeObserver(resize);
+    observer.observe(stream);
+    observer.observe(viewport);
+    observer.observe(composer);
+    return () => {
+      observer.disconnect();
+      viewport.style.paddingBottom = '';
+    };
+  }, [pane.id, conversationId, hasMessages]);
+
   useEffect(() => {
-    bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
+    if (!following.current) return;
     const lastUser = [...pane.messages].reverse().find((m) => m.role === 'user');
     if (lastUser) setActiveTurnId(lastUser.id);
-  }, [pane.messages.length, pane.pendingApproval, pane.focus]);
+  }, [pane.id, conversationId, pane.messages.length]);
 
   const otherPeers = peers.filter((p) => p.id !== pane.id);
 
   const jumpToMessage = (id: string) => {
+    following.current = false;
     setActiveTurnId(id);
     const el = document.getElementById(`msg-${pane.id}-${id}`);
     el?.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -293,6 +337,7 @@ export const ChatPane: React.FC<{
 
   return (
     <div
+      id={'chat-pane-' + pane.id}
       className={`relative flex min-h-0 flex-1 flex-col ${
         isSplitMode ? 'hh-sheet-surface min-w-[290px] rounded-[14px]' : 'min-w-0'
       }`}
@@ -535,7 +580,7 @@ export const ChatPane: React.FC<{
             )}
           </div>
         ) : (
-          <div className={`mx-auto w-full space-y-6 ${isSplitMode ? '' : 'max-w-[768px]'}`}>
+          <div ref={streamRef} className={`mx-auto w-full space-y-6 ${isSplitMode ? '' : 'max-w-[768px]'}`}>
             {pane.messages.map((msg, idx) => {
               const proposal=msg.toolCalls?.find(c=>(c.name==='propose_ensemble'||c.name==='spawn_pane')&&c.status==='done'&&c.ensembleSuggestion)?.ensembleSuggestion;
               const isLast = idx === pane.messages.length - 1;
@@ -605,6 +650,11 @@ export const ChatPane: React.FC<{
                         border: '1px solid var(--hh-border)'
                       }}
                     >
+                      {msg.instructionFor && <div className="mb-1 text-xs text-[var(--hh-accent)]">
+                        {/^(remote-)?answer-/.test(msg.id) ?
+                          {'zh-CN':'已回答','zh-TW':'已回答','en-US':'Answered','ja-JP':'回答済み'}[locale] :
+                          {'zh-CN':'已追加到当前轮次','zh-TW':'已附加至當前回合','en-US':'Added to this turn','ja-JP':'このターンに追加済み'}[locale]}
+                      </div>}
                       {msg.fromPaneHandle && (
                         <div
                           className="hh-code-font mb-1 flex items-center gap-1 text-[11px] font-semibold"
@@ -707,7 +757,7 @@ export const ChatPane: React.FC<{
                     <ThinkingBlock
                       reasoning={msg.reasoning}
                       durationMs={msg.reasoningDurationMs}
-                      isStreaming={isStreamingThis && !msg.content}
+                      isStreaming={isStreamingThis && !msg.content && !msg.toolCalls?.length}
                     />
                   )}
 
@@ -715,6 +765,7 @@ export const ChatPane: React.FC<{
                   <WorkedForBlock
                     toolCalls={msg.toolCalls ?? []}
                     isRunning={isStreamingThis}
+                    focus={pane.focus}
                     durationMs={msg.usage?.durationMs}
                     defaultExpanded={config.stepDetailLevel === 'detailed'}
                     onInspectTool={
@@ -728,8 +779,7 @@ export const ChatPane: React.FC<{
                   />
 
                   {isStreamingThis &&
-                    !msg.content &&
-                    !msg.reasoning &&
+                    ((!msg.content && !msg.reasoning) || pane.focus?.includes('自动重试') || pane.focus === '等待你的回答') &&
                     (msg.toolCalls?.length ?? 0) === 0 && (
                     <div
                       className="flex items-center gap-2 py-1 text-[13px]"
@@ -934,17 +984,26 @@ export const ChatPane: React.FC<{
                 </div>
               );
             })}
-            <div ref={bottomRef} />
+
           </div>
         )}
       </div>
 
       {/* True Floating Bottom Overlay — zero horizontal slab bar; chat content scrolls behind */}
       <div
+        ref={composerRef}
         className={`pointer-events-none absolute inset-x-0 bottom-0 z-20 ${
           isSplitMode ? 'px-3 pb-2.5 pt-1' : 'px-8 pb-3 pt-1'
         }`}
       >
+        {away && <button type="button" title={latest} aria-label={latest}
+          className="pointer-events-auto absolute bottom-full left-1/2 mb-1 -translate-x-1/2 rounded-full border border-[var(--hh-border)] bg-[var(--hh-card)] p-2 shadow-md"
+          onClick={() => {
+            following.current = true;
+            setAway(false);
+            const el = scrollContainerRef.current;
+            if (el) el.scrollTop = el.scrollHeight;
+          }}><ArrowDown size={16}/></button>}
         {pane.plan && pane.plan.steps.length > 0 && (
           <div className="pointer-events-auto">
             <PlanCard

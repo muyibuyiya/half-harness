@@ -1,3 +1,6 @@
+import { AssistantService } from '../core/assistantModels';
+import type { AssistantRequest } from '../../shared/assistantModels';
+import { askUserTool } from '../../shared/questions';
 import { BrowserWindow, dialog, ipcMain } from 'electron';
 import { writeFileSync } from 'node:fs';
 import type { Preset, PresetAction } from '../../shared/ensemblePresets';
@@ -35,6 +38,7 @@ import type {
 
 export interface PaneIpcDeps {
   getMainWindow: () => BrowserWindow | null;
+  recordUsage: (record: import('../core/types').UsageRecord) => void;
   getConfig: () => HarnessConfig;
   getWorkspaceStore: () => WorkspaceStore;
   getPresetStore: () => PresetStore;
@@ -47,7 +51,7 @@ export interface PaneIpcDeps {
  * Registers Multi-Pane execution, Ensemble presets/invitations, White-Box Context Inspector,
  * Project Notes, Task Board, Verification Gates, Worktree actions, and Shared Board IPC handlers.
  */
-export function registerPaneIpc(deps: PaneIpcDeps): void {
+export function registerPaneIpc(deps: PaneIpcDeps): AssistantService {
   const {
     getMainWindow,
     getConfig,
@@ -57,6 +61,18 @@ export function registerPaneIpc(deps: PaneIpcDeps): void {
     sessionManager,
     mcpManager
   } = deps;
+
+  const assistant = new AssistantService({
+    config: getConfig, store: () => getWorkspaceStore().getData(),
+    usage: deps.recordUsage, estimate: (...args) => getModelCatalog().estimateCost(...args)
+  });
+  ipcMain.handle('assistant:request', (event, req: AssistantRequest) => {
+    if (event.sender !== getMainWindow()?.webContents) return '';
+    return assistant.run(req);
+  });
+  ipcMain.on('assistant:cancel', (event, id: string) => {
+    if (event.sender === getMainWindow()?.webContents) assistant.cancel(id);
+  });
 
   // --- Ensemble Presets & Team Invitations IPC ---
   ipcMain.handle('ensemble:export', async (_event, preset: Preset) => {
@@ -142,6 +158,13 @@ export function registerPaneIpc(deps: PaneIpcDeps): void {
     }
   );
 
+  ipcMain.handle('pane:answer', (_event, paneId: string, input: import('../../shared/questions').AnswerInput) =>
+    ({ ok: sessionManager.answerQuestions(paneId, input) })
+  );
+  ipcMain.handle('pane:instruct', (_event, paneId: string, input: import('../../shared/types').RunInstruction) =>
+    ({ ok: sessionManager.instructPane(paneId, input) })
+  );
+
   ipcMain.handle(
     'pane:abort',
     (_event, paneId: string, expected?: { cid: string; run: string }) => {
@@ -218,6 +241,7 @@ export function registerPaneIpc(deps: PaneIpcDeps): void {
       const pluginTools = toolRegistry.getDefinitions();
       const collabTools = [
         ...COLLAB_TOOLS,
+        ...(cid && !descriptor.temporary && descriptor.protocol !== 'local-cli' ? [askUserTool] : []),
         ...(cid &&
         descriptor.protocol !== 'local-cli' &&
         cur.ensemble.suggestions !== 'off' &&
@@ -508,4 +532,5 @@ export function registerPaneIpc(deps: PaneIpcDeps): void {
     sessionManager.setSharedBoard(content, id);
     return { ok: true };
   });
+  return assistant;
 }

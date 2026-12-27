@@ -17,7 +17,7 @@ import type {
   QueuedPrompt,
   WorkspaceStoreData
 } from '../types';
-import { takeQueuedPrompt } from '../utils/promptQueue';
+import { applyInstructions, takeQueuedPrompt } from '../utils/promptQueue';
 import { playNotificationChime } from '../utils/sound';
 
 export interface AgentEventHandlers {
@@ -113,6 +113,18 @@ export function useAgentEvents(handlers: AgentEventHandlers): void {
           }
           break;
 
+        case 'questions':
+          h.updateConvPanes(ev.conversationId, prev => prev.map(p =>
+            p.id === ev.paneId && p.activeRunId === ev.stamp?.runId ? { ...p,
+              questions: ev.questions.map(s => p.questions?.find(q => q.id === s.id) ?? s)
+            } : p));
+          break;
+
+        case 'instructions_applied':
+          h.updateConvPanes(ev.conversationId,
+            prev => prev.map(p => applyInstructions(p, ev)), { persist: true });
+          break;
+
         case 'run_start':
           h.updateConvPanes(ev.conversationId, (prev) =>
             prev.map((p) =>
@@ -121,6 +133,7 @@ export function useAgentEvents(handlers: AgentEventHandlers): void {
                     ...p,
                     running: true,
                     activeRunId: ev.runId,
+                    predictionFor: undefined,
                     dispatching: undefined,
                     hasPausedInbox: false,
                     messages: [
@@ -482,15 +495,24 @@ export function useAgentEvents(handlers: AgentEventHandlers): void {
         case 'run_end': {
           const targetCid = ev.conversationId ?? h.activeConvIdRef.current;
           const isBackground = Boolean(targetCid && targetCid !== h.activeConvIdRef.current);
+          let missedAppend = false;
           const finished = h.updateConvPanes(
             targetCid,
             (prev) =>
               prev.map((p) => {
                 if (p.id !== ev.paneId) return p;
+                // An instruction racing the end of a run must never be replayed as a new request.
+                missedAppend = p.queuedPrompts[0]?.appendRun === ev.runId;
                 return {
                   ...p,
                   running: !!p.dispatching,
+                  queuedPrompts: p.queuedPrompts.map(q =>
+                    q.appendRun === ev.runId ? { ...q, appendRun: undefined } : q),
                   activeRunId: undefined,
+                  predictionFor: !isBackground && !ev.error && !ev.aborted && !ev.stamp?.taskId &&
+                    !p.queuedPrompts.length && h.configRef.current?.assistantModels?.predictionEnabled
+                    ? ev.messageId : undefined,
+                  questions: undefined,
                   focus: null,
                   pendingApproval: null,
                   messages: p.messages.map((m) =>
@@ -513,7 +535,7 @@ export function useAgentEvents(handlers: AgentEventHandlers): void {
           );
 
           const pane = finished.find((p) => p.id === ev.paneId);
-          const next = pane && targetCid ? takeQueuedPrompt(pane, ev) : pane;
+          const next = pane && targetCid && !missedAppend ? takeQueuedPrompt(pane, ev) : pane;
           if (targetCid && pane && next && next !== pane) {
             h.sendQueued(targetCid, pane, next, pane.queuedPrompts[0]);
           } else if (!ev.aborted) {

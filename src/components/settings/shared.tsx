@@ -33,13 +33,15 @@ export const ACCENT_PRESETS: Array<{ label: string; value: string }> = [
   { label: '绯红莓果', value: '#e11d48' }
 ];
 
-export const ToggleSwitch: React.FC<{ checked: boolean; onChange: (val: boolean) => void }> = ({
+export const ToggleSwitch: React.FC<{ label?: string; checked: boolean; onChange: (val: boolean) => void }> = ({
+  label,
   checked,
   onChange
 }) => (
   <button
     type="button"
     role="switch"
+    aria-label={label}
     aria-checked={checked}
     onClick={() => onChange(!checked)}
     className="relative inline-flex h-[22px] w-[40px] shrink-0 cursor-pointer items-center rounded-full transition-colors duration-200"

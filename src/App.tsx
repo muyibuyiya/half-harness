@@ -59,6 +59,7 @@ import {
   toDescriptor,
   toSavedPane
 } from './utils/paneState';
+import { configurationLocked } from './utils/promptQueue';
 import { clampEffortForProfile, inferReasoningProfile } from './utils/reasoning';
 import type {QueuedPrompt, QueueAction} from './types';
 import {dispatchPrompt,recallDraft,paneHistory, returnQueuedPrompt } from './utils/promptQueue';
@@ -67,6 +68,7 @@ import { matchesShortcut } from './utils/shortcuts';
 const AutomationsView = React.lazy(() => import('./components/AutomationsView').then(m => ({ default: m.AutomationsView })));
 const ContextInspectorView = React.lazy(() => import('./components/ContextInspectorView').then(m => ({ default: m.ContextInspectorView })));
 const PluginsView = React.lazy(() => import('./components/PluginsView').then(m => ({ default: m.PluginsView })));
+const ComputerDialog = React.lazy(() => import('./components/ComputerDialog'));
 const SettingsModal = React.lazy(() => import('./components/SettingsModal').then(m => ({ default: m.SettingsModal })));
 const TrajectoryView = React.lazy(() => import('./components/TrajectoryView').then(m => ({ default: m.TrajectoryView })));
 
@@ -80,6 +82,11 @@ export const App: React.FC = () => {
   const [activeConvId, setActiveConvId] = useState<string | null>(null);
   const [panes, setPanes] = useState<PaneState[]>([]);
   const [centerView, setCenterView] = useState<CenterView>('chat');
+  const [computerAvailable, setComputerAvailable] = useState(false);
+  const [computer, setComputer] = useState<{cid:string|null; paneId:string; proposal?: import('../shared/computer').ComputerProposal}>();
+  useEffect(() => {
+    void window.halfHarness.computer?.available().then(setComputerAvailable).catch(() => {});
+  }, []);
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [rightDrawerOpen, setRightDrawerOpen] = useState(false);
   const [rightTab, setRightTab] = useState<RightDrawerTab>('review');
@@ -331,7 +338,7 @@ export const App: React.FC = () => {
     const awaitingApproval = new Set<string>();
     for (const [cid, list] of livePanesByConvRef.current.entries()) {
       if (list.some((p) => p.running)) running.add(cid);
-      if (list.some((p) => Boolean(p.pendingApproval))) awaitingApproval.add(cid);
+      if (list.some((p) => Boolean(p.pendingApproval || p.questions?.length))) awaitingApproval.add(cid);
     }
     setRunningConvIds(running);
     setApprovalConvIds(awaitingApproval);
@@ -446,7 +453,7 @@ export const App: React.FC = () => {
           (prev) =>
             prev.map((p) => {
               if (p.id !== next.id) return p;
-              const restored = returnQueuedPrompt(p, message, item, index);
+              const restored = returnQueuedPrompt(p, message, item.appendRun ? { ...item, appendRun: undefined } : item, index);
               // A direct remote submission is still in the phone draft on failure.
               return index < 0 ? { ...restored, queuedPrompts: p.queuedPrompts } : restored;
             }),
@@ -457,27 +464,77 @@ export const App: React.FC = () => {
       });
   };
 
-  const queueAction=(id:string,item:QueuedPrompt,action:QueueAction)=>{
-    const cid=activeConvIdRef.current;
-    const pane=panesRef.current.find(p=>p.id===id);
-    if(!cid||!pane||!pane.queuedPrompts.includes(item))return;
-    if(action==='send'){
-      sendQueued(cid,pane,dispatchPrompt(pane,item),item,pane.activeRunId);
-      return;
+  const livePane = (cid: string, pid: string) =>
+    (cid === activeConvIdRef.current ? panesRef.current : livePanesByConvRef.current.get(cid))
+      ?.find(p => p.id === pid);
+
+  const appendPrompt = async (cid: string, pane: PaneState, item: QueuedPrompt, fresh = false) => {
+    const run = pane.activeRunId;
+    if (!run || pane.dispatching || pane.protocol === 'local-cli' || pane.temporary ||
+        item.appendRun || livePane(cid, pane.id) !== pane) return { ok: false };
+    const marked = { ...item, appendRun: run };
+    updateConvPanes(cid, prev => prev.map(p => p !== pane ? p : {
+      ...p, queuedPrompts: fresh ? [...p.queuedPrompts, marked]
+        : p.queuedPrompts.map(q => q === item ? marked : q)
+    }));
+    const result = await window.halfHarness.instructPane(pane.id, {
+      cid, run, id: item.id, text: item.text, images: item.images
+    }).catch(() => ({ok: false}));
+    if (!result.ok) {
+      updateConvPanes(cid, prev => prev.map(p => p.id !== pane.id ? p : {
+        ...p, queuedPrompts: fresh ? p.queuedPrompts.filter(q => q.id !== item.id)
+          : p.queuedPrompts.map(q => q === marked ? item : q)
+      }));
     }
-    if(action==='recall'){
-      updateComposerDraft(getDraftKey(cid,pane),prev=>recallDraft(prev,item));
-      setEnsembleUnifiedInput(false);
-    }
-    updateConvPanes(cid,prev=>prev.map(p=>p===pane?{...p,queuedPrompts:p.queuedPrompts.filter(q=>q!==item)}:p));
+    return result;
   };
 
-  const queuePrompt=(id:string,text:string,images?:ImageAttachment[],draft?:QueuedPrompt['draft'],immediate=false)=>{
+  const actOnPrompt = async (cid: string, id: string, item: QueuedPrompt, action: QueueAction) => {
+    let pane = livePane(cid, id);
+    if (!pane?.queuedPrompts.includes(item)) return {ok: false};
+    if (action === 'append') return appendPrompt(cid, pane, item);
+    if (item.appendRun) {
+      // Cancellation must win at the runner before a draft can be restored or resent.
+      const res = await window.halfHarness.instructPane(id, {
+        cid, run: item.appendRun, id: item.id
+      }).catch(() => ({ok: false}));
+      pane = livePane(cid, id);
+      if (!res.ok || !pane?.queuedPrompts.includes(item)) return {ok: false};
+    }
+    if (action === 'send') {
+      if (item.appendRun && pane.dispatching) {
+        updateConvPanes(cid, list => list.map(t => t === pane ? {
+          ...t, queuedPrompts: t.queuedPrompts.map(q => q === item ? {...q, appendRun: undefined} : q)
+        } : t));
+        return {ok: false};
+      }
+      return sendQueued(cid, pane, dispatchPrompt(pane, item), item, pane.activeRunId);
+    }
+    if (action === 'recall') {
+      updateComposerDraft(getDraftKey(cid,pane),prev=>recallDraft(prev,item));
+      if (cid === activeConvIdRef.current) setEnsembleUnifiedInput(false);
+    }
+    updateConvPanes(cid,prev=>prev.map(p=>p===pane?{...p,queuedPrompts:p.queuedPrompts.filter(q=>q!==item)}:p));
+    return {ok: true};
+  };
+  const queueAction = (id: string, item: QueuedPrompt, action: QueueAction) => {
+    const cid = activeConvIdRef.current;
+    if (!cid) return;
+    void actOnPrompt(cid, id, item, action).then(result => {
+      if (!result.ok && action === 'append') showToast({
+        'zh-CN':'本轮无法追加，请查看待发送队列', 'zh-TW':'本回合無法追加，請查看待傳送佇列',
+        'en-US':'Could not add to this turn. Check the queue.', 'ja-JP':'追加できません。送信待ちを確認してください。'
+      }[resolveEffectiveLocale(configRef.current?.language)]);
+    });
+  };
+
+  const queuePrompt=(id:string,text:string,images?:ImageAttachment[],draft?:QueuedPrompt['draft'],behavior:HarnessConfig['queueBehavior']='queue')=>{
     const item={id:crypto.randomUUID(),text,images,draft};
     const updated=updateConvPanes(activeConvIdRef.current,prev=>prev.map(p=>
       p.id===id?{...p,queuedPrompts:[...p.queuedPrompts,item]}:p));
     const pane=updated.find(p=>p.id===id);
-    if(pane && (immediate || !pane.running))queueAction(id,item,'send');
+    if (pane && (behavior === 'steer' || !pane.running)) queueAction(id,item,'send');
+    else if (behavior === 'append' && pane?.protocol !== 'local-cli') queueAction(id,item,'append');
   };
 
   useEffect(
@@ -493,22 +550,48 @@ export const App: React.FC = () => {
           cmd.cid === activeConvIdRef.current
             ? panesRef.current
             : livePanesByConvRef.current.get(cmd.cid);
+        const panes = live ?? record.panes.map((p) => fromSavedPane(p, cfg));
         if (cmd.kind === 'queue') {
-          const visible = (live ?? []).filter(t => !t.temporary).slice(0, 8);
+          const visible = panes.filter(t => !t.temporary).slice(0, 8);
           const runs = visible.flatMap(t =>
             t.activeRunId ? [{ pid: t.id, run: t.activeRunId }] : []
           );
           const items = visible.flatMap(t =>
             t.queuedPrompts
               .filter(q => q.id.startsWith('remote-' + cmd.owner + '-'))
-              .map(q => ({ pid: t.id, id: q.id, text: q.text }))
+              .map(q => ({ pid: t.id, id: q.id, text: q.text, ...(q.appendRun ? {adding: true} : {}) }))
           );
-          return { ok: true, items, runs };
+          const { inspectRemote } = await import('./utils/remotePane');
+          const tasks = await window.halfHarness.listTasks(record.id);
+          const info = await Promise.all(visible.map(async (t): Promise<import('../shared/remoteBeta').RemotePaneInfo> => {
+            const assigned = tasks.filter(row => row.projectId === record.projectId && row.paneId === t.id);
+            return {
+              ...await inspectRemote(t, record.id, record.projectId, cfg),
+              questions: t.questions,
+              waiting: t.focus === '等待你的回答' ? 'answer' : t.focus?.includes('自动重试') ? 'retry' :
+                t.focus === '等待执行名额' ? 'slot' : undefined,
+              attention: {
+                approval: !!t.pendingApproval,
+                plan: !!(!t.running && t.executionMode === 'plan' && t.plan?.steps.length),
+                review: assigned.filter(row => row.status === 'reviewing').length,
+                paused: Number(!!t.hasPausedInbox) + assigned.filter(row => ['failed','paused'].includes(row.status)).length
+              }
+            };
+          }));
+          return { ok: true, items, runs, info };
         }
-        const panes = live ?? record.panes.map((p) => fromSavedPane(p, cfg));
         const p = panes.find((t) => t.id === cmd.pid && !t.temporary);
         if (!p || p.model !== cmd.model) return failed;
+        if (cmd.expected && (p.endpointId !== (cmd.expected.endpointId ?? cfg.defaultEndpointId) ||
+            p.reasoningEffort !== (cmd.expected.effort ?? cfg.defaultReasoningEffort))) return failed;
         const cid = record.id;
+        if (cmd.kind === 'answer') {
+          if (!cmd.run || cmd.run !== p.activeRunId || !cmd.request || !cmd.answers ||
+              !p.questions?.some(set => set.id === cmd.request)) return failed;
+          return window.halfHarness.answerQuestions(p.id, {
+            cid, run: cmd.run, id: cmd.request, remote: true, answers: cmd.answers, note: cmd.note
+          });
+        }
         if (cmd.kind === 'stop') {
           if (!cmd.run || p.activeRunId !== cmd.run) return failed;
           return window.halfHarness.abortPane(p.id, { cid, run: cmd.run });
@@ -523,23 +606,17 @@ export const App: React.FC = () => {
             return failed;
           return window.halfHarness.resolveApproval(p.id, cmd.request, cmd.kind);
         }
-        if (cmd.kind === 'withdraw' || cmd.kind === 'interrupt') {
+        if (cmd.kind === 'withdraw' || cmd.kind === 'interrupt' || (cmd.kind === 'append' && cmd.item)) {
           const item = p.queuedPrompts.find(
             (i) => i.id === cmd.item && i.id.startsWith('remote-' + cmd.owner + '-')
           );
           if (!item) return failed;
-          if (cmd.kind === 'withdraw') {
-            updateConvPanes(cid, (list) =>
-              list.map((t) =>
-                t === p ? { ...p, queuedPrompts: p.queuedPrompts.filter((q) => q !== item) } : t
-              )
-            );
-            return { ok: true };
-          }
-          if (p.dispatching || p.activeRunId !== cmd.run || p.pendingApproval) return failed;
-          return sendQueued(cid, p, dispatchPrompt(p, item), item, p.activeRunId);
+          if (cmd.kind === 'withdraw') return actOnPrompt(cid, p.id, item, 'remove');
+          if (p.dispatching || p.activeRunId !== cmd.run) return failed;
+          if (cmd.kind === 'append') return actOnPrompt(cid, p.id, item, 'append');
+          if (p.pendingApproval) return failed;
+          return actOnPrompt(cid, p.id, item, 'send');
         }
-        if (!cmd.text?.trim()) return failed;
         const ep = cfg.endpoints.find(
           (e) => e.id === (cmd.target?.endpointId ?? p.endpointId) && e.enabled
         );
@@ -550,6 +627,23 @@ export const App: React.FC = () => {
           !ep.models.some((m) => m.enabled && m.id === model)
         )
           return failed;
+        const profile = ep.models.find(m => m.id === model)?.reasoningProfile ??
+          inferReasoningProfile(model, ep.protocol);
+        const reasoningEffort = clampEffortForProfile(cmd.target?.effort ??
+          (cmd.kind === 'create' ? cfg.defaultReasoningEffort : p.reasoningEffort), profile);
+        if (cmd.target?.effort && cmd.target.effort !== reasoningEffort) return failed;
+        if (cmd.kind === 'configure') {
+          if (!cmd.target || !cmd.expected || configurationLocked(p)) return failed;
+          if (!live) livePanesByConvRef.current.set(cid, panes);
+          const changed = { ...p, endpointId: ep.id, protocol: ep.protocol, model, reasoningEffort };
+          const next = updateConvPanes(cid, list => list.map(t => t === p ? changed : t));
+          await Promise.all([
+            window.halfHarness.syncPane(toDescriptor(changed), cid, live ? undefined : paneHistory(p)),
+            persistConversationById(cid, next, { keepActive: true })
+          ]);
+          return { ok: true };
+        }
+        if (!cmd.text?.trim()) return failed;
         const item: QueuedPrompt = {
           id: 'remote-' + cmd.owner + '-' + crypto.randomUUID(),
           text: cmd.text
@@ -561,6 +655,7 @@ export const App: React.FC = () => {
             endpointId: ep.id,
             protocol: ep.protocol,
             model,
+            reasoningEffort,
             approvalMode: 'read-only' as const,
             id: 'pane-' + crypto.randomUUID(),
             queuedPrompts: [item]
@@ -600,13 +695,14 @@ export const App: React.FC = () => {
           return { ok: result.ok, created: id };
         }
         if (
-          cmd.kind !== 'send' ||
+          (cmd.kind !== 'send' && cmd.kind !== 'append') ||
           p.dispatching ||
           p.activeRunId !== cmd.run ||
           p.queuedPrompts.length >= 20
         )
           return failed;
         if (!live) livePanesByConvRef.current.set(cid, panes);
+        if (cmd.kind === 'append') return appendPrompt(cid, p, item, true);
         const queued = { ...p, queuedPrompts: [...p.queuedPrompts, item] };
         if (p.running || p.pendingApproval) {
           updateConvPanes(cid, (list) => list.map((t) => (t === p ? queued : t)));
@@ -1586,6 +1682,30 @@ export const App: React.FC = () => {
         });
     }
   };
+  const computerPanes = (centerView === 'ensemble' ? panes : panes.slice(0,1)).filter(p => !p.temporary);
+  useEffect(() => {
+    if (!computerAvailable) return;
+    const api = window.halfHarness.computer;
+    const off = api.onProposal(request => {
+      if (computer || request.cid !== activeConvId || !computerPanes.some(p => p.id === request.paneId) ||
+          !['chat','ensemble'].includes(centerView) || document.querySelector('dialog[open]')) {
+        api.decline(request.id);
+        return;
+      }
+      setComputer({ cid: request.cid, paneId: request.paneId, proposal: request });
+    });
+    const end = api.onDismiss(id => setComputer(old => old?.proposal?.id === id ? undefined : old));
+    return () => { off(); end(); };
+  }, [computerAvailable, activeConvId, computer, computerPanes, centerView]);
+  useEffect(() => {
+    const id = computer?.proposal?.id;
+    if (id) return () => window.halfHarness.computer.decline(id);
+  }, [computer]);
+  const computerPane = computer && computer.cid === activeConvId
+    ? computerPanes.find(p => p.id === computer.paneId) : undefined;
+  useEffect(() => {
+    if (computer && !computerPane) setComputer(undefined);
+  }, [computer, computerPane]);
   const inspected=panes.find(p=>p.id===inspectedPane) ?? panes[0];
   const contextProject=store?.projects.find(p=>p.id===(activeConvId ? activeConv?.projectId : draftProjectId));
   const runningCount = Array.from(livePanesByConvRef.current.values()).reduce(
@@ -1634,6 +1754,27 @@ export const App: React.FC = () => {
           </filter>
         </defs>
       </svg>
+      {config && computerPane && <React.Suspense fallback={null}>
+        <ComputerDialog key={JSON.stringify([activeConvId, computerPane.id, computerPane.endpointId, computerPane.model,
+          config.assistantModels?.vision])}
+          config={config} cid={activeConvId} pane={computerPane} proposal={computer?.proposal}
+          panes={computer?.proposal ? [computerPane] : computerPanes}
+          selectPane={paneId => setComputer({cid:activeConvId,paneId})}
+          close={() => setComputer(undefined)}
+          settings={() => { setComputer(undefined); setSettingsModal({open:true,tab:'models'}); }}
+          insert={text => {
+            updateComposerDraft(getDraftKey(activeConvId,computerPane), draft => ({
+              ...draft, text:[draft.text,text].filter(Boolean).join('\n\n')
+            }));
+            if (centerView === 'ensemble') {
+              setEnsembleUnifiedInput(false);
+              setFocusedEnsemblePaneId(computerPane.id);
+            }
+            setComputer(undefined);
+            requestAnimationFrame(() => document.getElementById('chat-pane-' + computerPane.id)
+              ?.querySelector('textarea')?.focus());
+          }}/>
+      </React.Suspense>}
       {/* Unified Full-Width Transparent Top Title Bar — Zero Window-Control Overlap */}
       {showPresets && config && <PresetDialog config={config} panes={panes} project={contextProject} unified={ensembleUnifiedInput}
         muted={activeConv?.muteEnsembleSuggestions}
@@ -1704,6 +1845,12 @@ export const App: React.FC = () => {
             aria-hidden={!sidebarOpen}
           >
           <Sidebar
+            onComputer={computerAvailable && computerPanes.length && (centerView === 'chat' || centerView === 'ensemble')
+              ? () => setComputer({cid:activeConvId, paneId:(
+                  computerPanes.find(p=>p.id===focusedEnsemblePaneId) ??
+                  computerPanes.find(p=>p.role==='orchestrator') ?? computerPanes[0]
+                ).id})
+              : undefined}
             projects={store.projects}
             conversations={store.conversations}
             activeProjectId={store.activeProjectId}
@@ -1807,6 +1954,17 @@ export const App: React.FC = () => {
                 draft={(pane, text) => {
                   if (panes.length > 1) setCenterView('ensemble');
                   pushDraftToPane(pane, text);
+                }}
+                background={backgroundProcesses.filter(proc => proc.status === 'running').length}
+                showBackground={() => { setRightTab('terminal'); setRightDrawerOpen(true); }}
+                reveal={pid => {
+                  setFocusedEnsemblePaneId(pid);
+                  if (panes.length > 1) setCenterView('ensemble');
+                  requestAnimationFrame(() => {
+                    const pane = document.getElementById('chat-pane-' + pid);
+                    pane?.scrollIntoView({block:'nearest', inline:'nearest'});
+                    pane?.animate([{outline:'2px solid var(--hh-accent)'},{outline:'2px solid transparent'}], 1300);
+                  });
                 }}
                 bind={(id, workspaceId) => handleUpdatePane(id, { workspaceId })}
               />
@@ -2132,7 +2290,8 @@ export const App: React.FC = () => {
                         const target=panesRef.current.find(p=>p.id===pid);
                         if(!target)continue;
                         if(target.running && !promptText.startsWith('/')){
-                          queuePrompt(pid,promptText);
+                          // A broadcast never interrupts the other seats.
+                          queuePrompt(pid,promptText,undefined,undefined,config.queueBehavior === 'append' ? 'append' : 'queue');
                           queued++;
                         }else{
                           const pending=handleSend(pid,promptText,undefined,true);

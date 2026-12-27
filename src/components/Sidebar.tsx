@@ -16,6 +16,7 @@ import {
   LayoutGrid,
   Loader2,
   MessageSquare,
+  MonitorCog,
   Palette,
   Pin,
   Plug,
@@ -76,6 +77,7 @@ export const Sidebar: React.FC<{
   onOpenAutomations: () => void;
   onOpenPlugins: () => void;
   onOpenSplitCollab: () => void;
+  onComputer?: () => void;
   onCycleTheme: () => void;
 }> = ({
   projects,
@@ -107,6 +109,7 @@ export const Sidebar: React.FC<{
   onOpenAutomations,
   onOpenPlugins,
   onOpenSplitCollab,
+  onComputer,
   onCycleTheme
 }) => {
   const { t } = useI18n();
@@ -292,7 +295,7 @@ export const Sidebar: React.FC<{
             <div className="flex shrink-0 items-center gap-1">
               {isAwaitingApproval ? (
                 <span
-                  title="等待执行审批"
+                  title="有待处理的请求"
                   className="h-2 w-2 animate-pulse rounded-full"
                   style={{ backgroundColor: 'var(--hh-amber)' }}
                 />
@@ -849,14 +852,22 @@ export const Sidebar: React.FC<{
           })()}
         </div>
 
-        <button
-          type="button"
-          onClick={onCycleTheme}
-          title={`当前主题: ${theme}（点击快速切换）`}
-          className="hh-btn-icon shrink-0"
-        >
-          <Palette className="h-3.5 w-3.5" />
-        </button>
+        <div className="flex shrink-0 items-center gap-1">
+          <button
+            type="button"
+            onClick={onCycleTheme}
+            title={`当前主题: ${theme}（点击快速切换）`}
+            className="hh-btn-icon shrink-0"
+          >
+            <Palette className="h-3.5 w-3.5" />
+          </button>
+          {onComputer && (
+            <button type="button" onClick={onComputer} className="hh-btn-icon"
+              title="Computer Use" aria-label="Computer Use" aria-haspopup="dialog">
+              <MonitorCog size={17} />
+            </button>
+          )}
+        </div>
       </div>
     </aside>
   );

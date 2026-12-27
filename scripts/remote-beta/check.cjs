@@ -4,8 +4,12 @@ const path = require('node:path'),
   assert = require('node:assert/strict');
 const dir = process.argv[2],
   publicTrial = process.argv[3] === 'public-relay',
-  encrypted = publicTrial || process.argv[3] === 'relay',
+  packaged = process.argv[3] === 'packaged-relay',
+  encrypted = publicTrial || packaged || process.argv[3] === 'relay',
   phase = encrypted ? 'workspace' : process.argv[3];
+const savedModule = packaged
+  ? require('node:url').pathToFileURL(path.join(process.argv[4], 'scripts/remote-beta/saved.mjs')).href
+  : './saved.mjs';
 app.setPath(
   'userData',
   publicTrial
@@ -58,7 +62,7 @@ app
     const actions = [];
     let router, saved, persist;
     if (phase === 'workspace') {
-      const { workspaceSource, pilotRouter } = await import('./saved.mjs');
+      const { workspaceSource, pilotRouter } = await import(savedModule);
       const other = {
         id: 'second',
         projectId: null,
@@ -133,12 +137,22 @@ app
       assert.equal(host.id, second.id);
       assert.equal(host.publicKey, second.publicKey);
       assert.equal(second.privateKey.extractable, false);
-      if (!publicTrial)
+      if (!publicTrial) {
+        const assets = await mobileAssets();
+        if (packaged) {
+          for (const [route, [mime, expected]] of assets) {
+            const file = route === '/' ? 'index.html' : route.slice(1);
+            const bytes = require('node:fs').readFileSync(path.join(process.argv[5], file));
+            assert.ok(bytes.equals(expected), 'Stale mobile asset ' + file);
+            assets.set(route, [mime, bytes]);
+          }
+        }
         proxy = await relay({
           port: 17864,
-          assets: await mobileAssets(),
+          assets,
           hosts: new Map([[host.id, digest(host.token)]]),
         });
+      }
       const start = (identity) =>
         new Promise((resolve, reject) => {
           const timer = setTimeout(() => reject(Error('Host handshake timed out')), 15000);
@@ -158,7 +172,7 @@ app
       restart = async () => {
         session.stop();
         router.stop();
-        const { pilotRouter } = await import('./saved.mjs');
+        const { pilotRouter } = await import(savedModule);
         router = pilotRouter({ origin, stateDir: path.join(dir, 'devices'), notify: () => {} });
         router.share(saved);
         assert.equal(api.route, router.active.route);

@@ -20,7 +20,9 @@ import {
 import { APP_VERSION } from '../../shared/version';
 import { useI18n } from '../i18n';
 import {presetLabels} from './presetLabels';
-import { BrandLogo } from './BrandLogo';
+import { BrandLogo, PrereleaseLogo, titleBrandStage } from './BrandLogo';
+
+const brandStage = titleBrandStage(APP_VERSION);
 
 export type CenterViewMode = 'chat' | 'trajectory' | 'context' | 'ensemble' | 'automations' | 'plugins';
 
@@ -79,6 +81,9 @@ export const TopTitleBar: React.FC<{
 }) => {
   const { t,locale } = useI18n();
   const isMac = window.halfHarness?.platform === 'darwin';
+  const brandLayout = brandStage
+    ? (isMac ? 'w-[318px] pl-[78px] pr-[6px]' : 'w-[248px] pl-2 pr-[6px]')
+    : (isMac ? 'w-[308px] pl-[78px] pr-2' : 'w-[248px] pl-3 pr-2');
   const modKey = isMac ? '⌘' : 'Ctrl';
   const [remote,setRemote]=useState('');
   useEffect(()=>window.halfHarness.onRemoteStatus((enabled,pending)=>{
@@ -123,16 +128,16 @@ export const TopTitleBar: React.FC<{
       {/* Left Zone: Keep outer flex-1 DRAGGABLE! Only interactive controls get no-drag. */}
       <div className="flex min-w-0 flex-1 items-center">
         {/* Fixed Brand + Nav block — constant spacing whether sidebar is open or collapsed; leaves traffic-light inset on macOS */}
-        <div
-          className={`flex shrink-0 items-center justify-between pr-2 ${
-            isMac ? 'w-[308px] pl-[78px]' : 'w-[248px] pl-3'
-          }`}
-        >
+        <div className={`flex shrink-0 items-center justify-between ${brandLayout}`}>
           <div className="flex items-center gap-2" title={`Half Harness v${APP_VERSION}`}>
-            <BrandLogo variant="lockup" size={16} className="shrink-0" />
+            {brandStage ? (
+              <PrereleaseLogo stage={brandStage} />
+            ) : (
+              <BrandLogo variant="lockup" size={16} className="shrink-0" />
+            )}
           </div>
 
-          <div className="no-drag flex items-center gap-0.5">
+          <div className={`no-drag flex items-center ${brandStage ? 'hh-compact-nav' : 'gap-0.5'}`}>
             <button
               type="button"
               onClick={onToggleSidebar}

@@ -2,6 +2,18 @@
 
 **当前邀请测试使用 V2 统一入口。** 用户操作见 [Windows 内测包](#v2-邀请制-windows-内测包)。本页前半部分保留早期本地实验记录。首次连接按桌面设置中的「登记电脑 → 选择权限 → 手机配对」进行。电脑邀请码仅供登记，手机输入六位配对码。固定入口为 https://remote.relay-beta.halfharness.cn/ 。
 
+## Beta 2 · 对话控制
+
+手机端需要「对话控制」或「对话控制与文件审批」权限。输入框下方可切换当前分屏的模型、调整支持的思考档位并查看上下文估算。分屏运行中、有待审批或排队消息时不可切换。发送后会话上下文会交给所选的模型服务商。仅查看权限保持原有范围。
+
+运行时点发送箭头会排队。输入文字后可点「追加指令」，当前工具组完成后在下一步推理前加入本轮，沿用同一检查点。点击待追加消息可撤回编辑。已加入上下文的消息显示「已追加到本轮」，这只表示已纳入推理输入。排队消息也可选择中断并发送，已经执行的操作会保留。桌面端在常规设置中选择默认行为。本地 CLI 仅支持排队与中断。
+
+当 Agent 调用 `ask_user` 时，在「待处理」里查看问题。推荐项不会自动选中。一次可回答 1–5 个问题，支持单选、多选、自由输入和补充说明。同一对话内多个分屏同时提出完全相同的问题组时，确认列出的分屏后只需提交一次。回答以用户消息加入原轮次，不能批准工具执行。手机上每题最多输入 400 字，补充说明最多 300 字，请勿填写密钥、口令等敏感信息。
+
+默认等待回答。模型可指定 `wait: false` 先推进独立工作，收到回答后在下一步推理前读取。等待本身没有自动确认或超时默认值。切换分屏或短暂断线后可在当前运行中继续回答。停止运行或桌面进程退出后旧请求失效。原生 CLI、临时席位、无人值守任务不提供此工具。涉及计划、任务验收和人工接管的事项在电脑处理。仅查看设备没有回答权限。
+
+在仓库根目录运行 `npm run build` 后用 `npm run remote:verify-workspace` 验收。该流程只使用回环中继、临时项目与模拟模型。发布时需要同步更新 V2 中继网页资源和桌面客户端。单独更新安装包不会替换托管的手机网页。旧桌面客户端仍使用原有的手机控件。
+
 ## 准备 Windows 预发布
 
 使用 Windows x64、Node 24 和项目锁文件，在仓库根目录执行以下命令。
@@ -17,9 +29,10 @@ node scripts/remote-beta/verify.mjs
 npm run prepare:remote-beta
 ```
 
-- 正式版本读取 package.json 的 version。邀请测试读取 remoteBetaVersion，当前为 1.3.0-beta.1。Beta 的临时构建位于 release/.unified-build，不改写常规 dist 和 dist-electron。
+- 正式版本读取 package.json 的 version。邀请测试读取 remoteBetaVersion，当前为 1.3.0-beta.2。Beta 的临时构建位于 release/.unified-build，不改写常规 dist 和 dist-electron。
 - 准备命令会生成安装包、按字节计算 SHA-256，然后通过本地模拟的 GitHub 接口让应用更新器分片读取真实安装包，核对版本、哈希及通道切换。命令不会启动安装器或上传文件。只更新说明时，可对本批次已有安装包执行 node scripts/remote-beta/prepare-release.mjs。
-- 预发布只附加 release/v1.3.0-beta.1/assets 中的两个文件。RELEASE_NOTES.md 用作正文，GEMINI_HANDOFF.md 仅供内部交接。不要修改校验文件的换行、文件名或正文中的哈希行。安装包重建后整套替换。
+- 预发布只附加 release/v1.3.0-beta.2/assets 中的两个文件。RELEASE_NOTES.md 用作正文，GEMINI_HANDOFF.md 仅供内部交接。不要修改校验文件的换行、文件名或正文中的哈希行。安装包重建后整套替换。
+- 交付目录中的 mobile-web 是 V2 手机静态资源。用 MOBILE_SHA256SUMS.txt 核对，备份旧版后只替换网关挂载的 web 目录内容，不要覆盖设备数据或登记服务。不要将这些文件上传到 GitHub Release。
 - 官网项目的 functions/api/beta.js 固定当前标签，后续换版同步更新脚本及 scripts/beta-test.mjs。仅在预发布状态、文件名、下载地址、附件摘要和发布正文一致时展示下载。正式下载沿用 latest。另需完成文末验收。
 
 ## 历史实验与本地调试
@@ -149,6 +162,22 @@ Windows x64 执行 npm run package:remote-beta:installer。Beta 与正式版打�
 6. 服务保留只读 registry/hosts.json。accounts 目录需由容器用户 1001 独占可写，备份时应包含 devices.sqlite 的一致性快照。登记接口仅接收短 JSON，按来源与全局限流。邀请码和令牌只保存摘要。登记总上限含原试点共 100 台，属于内测名额限制，未验证公网同时在线容量。
 7. 运维验证用 node scripts/remote-beta/relay/verify-registration.cjs。要求已经构建新版目录并有 hh-beta SSH 权限。它会实际签发一张短期邀请，使用临时空配置和成品模块测试连接，结束时撤销临时身份。不要在用户环境自动执行。
 
+### 辅助模型与 Windows Computer Use 联调
+
+执行 npm run build 后运行 node scripts/remote-beta/verify-workspace.mjs --assistants。脚本使用临时配置、回环模型与隐藏窗口。在 Windows 上，测试进程将桌面来源替换为 Lumen 测试窗口的固定画面，无法安装替身时直接退出。设置 HH_LAB_SCREENSHOT=1 可保存界面截图到 release/board-test/beta2/。不要与公网试点一起运行。
+
+测试会检查取消、模拟锁屏、整屏延时取消、放大预览、模型接收范围、切换分屏和草稿编辑。发布前仍需用 Windows Beta 实机检查不同 DPI、受保护窗口、双屏和真实视觉模型。建议使用无敏感内容的测试窗口，发送前先核对接收方。Computer Use 仅限本机，手机不能批准或执行桌面动作。
+
+Windows 下执行 npm run build:electron 时会使用 .NET Framework 4 的 x64 csc 共同编译 electron/native/ComputerStep.cs 与 electron/native/ForegroundStep.cs。scripts/package-release.mjs 将 hh-computer.exe 放入 Windows Beta 交付目录，正式通道打包时过滤它。不要把 ComputerFixture.exe 放进应用包。
+
+- 执行 node scripts/remote-beta/check-computer.mjs 可单独验证原生助手。测试会在临时目录编译一个独立 WPF 测试窗口，验证按钮、单行中文输入、密码框及非空字段过滤、上下滚动、控件改名和重复执行拦截。只使用此测试进程提供的窗口句柄。
+- --assistants 在 Windows 上还会使用相同测试窗口和程序内生成的示例画面。验证回环模型只能建议已列出的控件，倒计时取消后实际点击为零，再次发起并授权后点击成功。此测试会短时注册 Ctrl + Alt + Shift + X，退出或执行完毕即释放。未模拟系统键盘输入。
+- 「指针操作」仅限手动选择可用的命名按钮。悬停会把系统指针移到按钮中央并留在那里。点击经命中检查后调用该按钮的 UI Automation Invoke，不向系统发送按键或任意坐标点击。两者分开审批，不支持批量或模型建议。测试程序不移动实际鼠标。隐藏窗口为空时预览测试使用生成的 Lumen 图片。
+- 「前台导航」需在窗口列表单独选择。仅限手动确认一次切窗、Page Up、Page Down、Home、End 或上下滚轮。倒计时期间 HH 失焦仍会终止。切窗后不会自动切回 HH。导航键针对当前焦点控件，滚轮针对客户区中心命中的窗口。部分应用不处理定向消息，需人工核对执行结果。没有向系统注入全局键鼠。屏幕模式不可用此功能。
+- 窗口权限默认逐步确认。仅观察禁止读取操作菜单。仅翻页可一次批准同一控件、同一方向的 1 到 3 次翻页，期间主进程逐页检查，原生端核对上次滚动方向和位移。到达边界会提前结束。跨窗口 Agent 请求共用 8 步预算，最多 120 秒。中断或部分执行不能当成全部完成。
+- 在倒计时移动鼠标或按键会暂停，可以重新观察后再选动作。已经发出动作时接管会中断余下步骤，先核查应用，不要直接重试。
+- 实测时在侧栏 Computer Use 中选择窗口、截取预览并进入单步操作。先检查应用、窗口、控件和输入文字，再批准一次。倒计时内可点立即停止、按 Esc 或使用上面的紧急快捷键。在其他窗口切换焦点将中断待执行步骤。已派发的动作无法撤回，请勿在涉及真实支付、发送或删除的应用中试验。操作结果以目标窗口为准。
+
 ### V2 发布前验收
 
 - 先执行 npm run prepare:remote-beta。预发布应使应用版本 X.Y.Z-beta.N、预发布标签 vX.Y.Z-beta.N、安装包 Half-Harness-X.Y.Z-beta.N-unified-beta-Setup.exe 和该文件的 SHA-256 一致。更新器按标签和文件名匹配完整下载地址，同一标签同时提供旧版和 V2 时优先 V2。正式通道排除两种 Beta 包。早期客户端可能没有通道选择或仅能识别旧命名，不能直接假定支持自动迁移。
@@ -160,3 +189,7 @@ Windows x64 执行 npm run package:remote-beta:installer。Beta 与正式版打�
 - 测试会用 Playwright 启动已安装的真实桌面程序，短暂显示测试窗口。使用独立用户配置，不接入真实模型，无需邀请码。检查全新 Beta 安装、正式版升级、重启后设备名、未登记时共享关闭、回切正式版后远程入口隐藏和原有文件保留。测试结束自动清理临时目录。使用 Node 24 和开发依赖，playwright-core 无需下载浏览器。
 - 手动运行 GitHub Actions 的 CI 时，Windows 作业会从同一提交构建两个通道并复测安装。此步骤不上传文件，不能代替使用历史正式包和最终交付包的本地验收。
 - 发布前另在干净的 Windows 测试环境复核资源管理器中的实际菜单、任务栏图标、安装器直接启动与自动重启。公开预发布之后再核实实际 GitHub 下载、版本和校验值。测试时不要把邀请码、配对链接或真实项目内容放入工单。
+
+### 安装包与手机网页兼容性
+
+执行 npm run remote:verify-installed 时，脚本还会把交付目录 mobile-web 的资源逐项与当前构建比对，再通过本地加密中继与安装包中的远程路由模块联测。测试使用独立临时配置和模拟项目。保留 release/v1.3.0-beta.1/assets 下原始的 Beta 1 安装包即可一并验证旧版路由与升级，缺少该样本时会明确提示跳过。测试需要本机 17864 端口空闲。

@@ -247,23 +247,35 @@ it('runs real child inference, exchanges tool results, handles cancellation and 
   expect(first.toolCalls[0].name).toBe('read_file');
   opts.messages.push(
     { role: 'assistant', content: '', toolCalls: first.toolCalls },
-    { role: 'tool', toolCallId: 'call1', toolName: 'read_file', content: 'tool-result' }
+    { role: 'tool', toolCallId: 'call1', toolName: 'read_file', content: 'tool-result' },
+    {role: 'user', content: 'between steps'}
   );
   expect((await run.turn({ ...opts, systemPrompt: 'Task updates: T1 reviewing' })).text).toBe('finished');
   expect(requests[0]).not.toContain('T1 reviewing');
   expect(requests[1]).toContain('T1 reviewing');
+  expect(requests[1]).toContain('between steps');
   expect(text).toHaveBeenCalledWith('finished');
+  opts.messages.push({role: 'assistant', content: 'finished'}, {role: 'user', content: 'more work'});
+  expect((await run.turn(opts)).text).toBe('finished');
+  expect(requests[2]).toContain('more work');
+  const mismatch = new InferenceRun(randomUUID(), lost, host);
+  const clean = { ...opts, messages: opts.messages.slice(0, 1) };
+  const tool = await mismatch.turn(clean);
+  clean.messages.push({role: 'assistant', content: '', toolCalls: tool.toolCalls},
+    {role:'user', content:'not a tool result'});
+  await expect(mismatch.turn(clean)).rejects.toThrow('Tool result mismatch');
+  mismatch.close();
   run.close();
   const stalled = { ...opts, messages: [{ role: 'user' as const, content: 'stall' }] };
   const abort = new AbortController();
   const cancelRun = new InferenceRun(randomUUID(), lost, host);
   const cancelled = cancelRun.turn({ ...stalled, signal: abort.signal });
-  await vi.waitFor(() => expect(requests).toHaveLength(3));
+  await vi.waitFor(() => expect(requests).toHaveLength(5));
   abort.abort();
   await expect(cancelled).rejects.toThrow();
   const crashRun = new InferenceRun(randomUUID(), lost, host);
   const failed = crashRun.turn(stalled);
-  await vi.waitFor(() => expect(requests).toHaveLength(4));
+  await vi.waitFor(() => expect(requests).toHaveLength(6));
   const pid = host.pid!;
   process.kill(pid);
   await expect(failed).rejects.toBeInstanceOf(RuntimeInterrupted);
@@ -271,6 +283,6 @@ it('runs real child inference, exchanges tool results, handles cancellation and 
   const next = new InferenceRun(randomUUID(), lost, host);
   expect((await next.turn(opts)).text).toBe('finished');
   expect(host.pid).not.toBe(pid);
-  expect(requests).toHaveLength(5);
+  expect(requests).toHaveLength(7);
   next.close();
 }, 20000);

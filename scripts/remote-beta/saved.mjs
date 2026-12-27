@@ -202,11 +202,13 @@ export function workspaceSource({
     const records = (store ? store.conversations.map(metadata).filter(Boolean) : disk(index))
       .filter((r) => groups.has(r.projectId))
       .sort((a, b) => b.updated - a.updated);
+    const attention = new Set(control ? store.conversations.filter(c => metadata(c) && control.pending(c)).map(c => c.id) : []);
     const threads = records.map((c) => ({
       key: opaque([c.projectId, c.id]),
       group: groups.get(c.projectId).key,
       title: c.title,
       running: !!streams.get(c.id)?.source.running(),
+      ...(attention.has(c.id) ? {pending:true} : {}),
     }));
     const idx = Math.max(
       0,
@@ -214,7 +216,7 @@ export function workspaceSource({
     );
     return { groups, threads, idx, records };
   }
-  function snapshot(version, requested, items = [], selected = selection(requested)) {
+  function snapshot(version, requested, { items = [], info = [] } = {}, selected = selection(requested)) {
     const { groups, threads, idx, records } = selected;
     const view = records.length
       ? reader(records[idx]).snapshot()
@@ -222,11 +224,11 @@ export function workspaceSource({
     const workspace = { groups: [...groups.values()], threads, active: threads[idx]?.key || null };
     if (deviceName) workspace.deviceName = deviceName();
     if (control) {
-      workspace.control = control.describe(records[idx]);
+      workspace.control = control.describe(records[idx], info);
       for (const pane of workspace.control.panes) {
         pane.queue = items
           .filter((item) => opaque(item.pid) === pane.key)
-          .map(({ id, text }) => ({ id, text }));
+          .map(({ id, text, adding }) => ({ id, text, adding }));
       }
     }
     const revision = opaque([workspace, view.revision]);

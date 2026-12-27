@@ -81,6 +81,120 @@ afterEach(() => {
   toolRegistry.unregisterByPlugin('lifecycle-test');
 });
 
+describe('user decisions', () => {
+  const questions = [{prompt:'Color?',options:['blue','purple'],recommended:0},
+    {prompt:'Parts?',options:['1','2'],multiple:true},{prompt:'Name?'}];
+  it.each([true,false])('resumes the same run after one validated answer, wait=%s', async wait => {
+    const {run,manager,events} = setup();
+    turn.mockResolvedValueOnce(call('ask_user',{questions,wait}));
+    const done = run();
+    await vi.waitFor(() => expect(events.some(e=>e.type==='questions')).toBe(true));
+    expect(turn).toHaveBeenCalledTimes(wait ? 1 : 2);
+    expect(scheduler.size).toBe(0);
+    const event = events.find(e=>e.type==='questions')!;
+    const input = {run:event.stamp!.runId,cid:'c',id:event.questions[0].id, remote:true,
+      answers:[{choices:[1],text:''},{choices:[0,1],text:''},{choices:[],text:'sunset'}],note:'note'};
+    expect(manager.answerQuestions('p',{...input,run:'old'})).toBe(false);
+    expect(manager.answerQuestions('p',{...input,answers:[]})).toBe(false);
+    expect(manager.answerQuestions('p',{...input,answers:[{choices:[0,1],text:''},...input.answers.slice(1)]})).toBe(false);
+    expect(manager.answerQuestions('p',input)).toBe(true);
+    expect(manager.answerQuestions('p',input)).toBe(false);
+    await done;
+    expect(events.filter(e=>e.type==='run_start')).toHaveLength(1);
+    expect(events.filter(e=>e.type==='questions').at(-1)?.questions).toEqual([]);
+    expect(events.find(e=>e.type==='instructions_applied')?.items[0].id).toMatch(/^remote-answer-/);
+    expect(turn.mock.calls.at(-1)![0].messages.find((m:{role:string;content:string})=>
+      m.role==='user' && m.content.includes('purple') && m.content.includes('sunset') && m.content.includes('note'))).toBeTruthy();
+  });
+  it('limits permissions after remote answers and refuses to resume after a project switch', async () => {
+    for (const moved of [false, true]) {
+      turn.mockReset();
+      const {run,manager,events,pane,project} = setup();
+      pane.approvalMode = 'unrestricted';
+      turn.mockResolvedValueOnce(call('ask_user',{questions:[{prompt:'Which layout?'}]}))
+        .mockResolvedValueOnce(call('get_capabilities'));
+      const done = run();
+      await vi.waitFor(() => expect(events.some(e => e.type==='questions')).toBe(true));
+      const event = events.find(e => e.type==='questions')!;
+      if (moved) project.id = 'other';
+      expect(manager.answerQuestions('p',{cid:'c',id:event.questions[0].id,run:event.stamp!.runId,
+        answers:[{choices:[],text:'compact'}],remote:true})).toBe(true);
+      await done;
+      if (moved) {
+        expect(turn).toHaveBeenCalledOnce();
+        expect(events.find(e=>e.type==='run_end')?.error).toMatch(/工作区/);
+      } else {
+        const report = JSON.parse(turn.mock.calls[2][0].messages.at(-2).content);
+        expect(report.approvalMode).toBe('ask');
+        expect(report.delegationLimit).toBe('ask');
+        expect(pane.approvalMode).toBe('unrestricted');
+      }
+    }
+  });
+  it('cancels a pending question without choosing the recommendation', async () => {
+    const {run,manager,events} = setup();
+    turn.mockResolvedValueOnce(call('ask_user',{questions}));
+    const done = run();
+    await vi.waitFor(() => expect(events.some(e=>e.type==='questions')).toBe(true));
+    manager.abortPane('p');
+    await done;
+    expect(turn).toHaveBeenCalledOnce();
+    expect(events.filter(e=>e.type==='questions').at(-1)?.questions).toEqual([]);
+    expect(events.at(-1)).toMatchObject({type:'run_end',aborted:true});
+  });
+});
+
+describe('in-flight instructions', () => {
+  it.each([true, false])('preserves the current turn and applies pending instructions after tools=%s', async tools => {
+    const { run, events, manager } = setup();
+    const gate = createGate();
+    turn.mockImplementationOnce(async () => {
+      await gate.promise;
+      return tools ? call('get_capabilities') : finish;
+    });
+    const done = run();
+    await vi.waitFor(() => expect(turn).toHaveBeenCalledOnce());
+    const start = events.find(e => e.type === 'run_start')!;
+    const input = { cid:'c', run:start.runId, id:'a', text:'first' };
+    expect(manager.instructPane('other', input)).toBe(false);
+    expect(manager.instructPane('p', {...input, cid:'other'})).toBe(false);
+    expect(manager.instructPane('p', {...input, run:'old'})).toBe(false);
+    expect(manager.instructPane('p', input)).toBe(true);
+    expect(manager.instructPane('p', input)).toBe(false);
+    expect(manager.instructPane('p', {...input, id:'x', text:'ignored'})).toBe(true);
+    expect(manager.instructPane('p', {...input, id:'x', text:undefined})).toBe(true);
+    expect(manager.instructPane('p', {...input, id:'b', text:'second'})).toBe(true);
+    gate.resolve();
+    await done;
+    expect(turn).toHaveBeenCalledTimes(2);
+    const messages = turn.mock.calls[1][0].messages;
+    expect(messages.slice(-3,-1)).toMatchObject([{role:'user',content:'first'}, {role:'user',content:'second'}]);
+    expect(messages.at(-4).role).toBe(tools ? 'tool' : 'assistant');
+    expect(events.filter(e => e.type === 'run_start')).toHaveLength(1);
+    const applied = events.find(e => e.type === 'instructions_applied')!;
+    expect(applied).toMatchObject({previousId:start.messageId, items:[{id:'a',instructionFor:'msg'},{id:'b'}]});
+    expect(events.filter(e => e.type === 'run_end')).toMatchObject([{runId:start.runId,
+      messageId:applied.messageId,aborted:false,usage:{steps:2}}]);
+    expect(manager.instructPane('p', input)).toBe(false);
+  });
+  it('limits remote instructions to ask even on an unrestricted desktop run', async () => {
+    const { run, events, manager, pane } = setup();
+    pane.approvalMode = 'unrestricted';
+    turn.mockImplementationOnce(async () => {
+      const start = events.find(e => e.type === 'run_start')!;
+      expect(manager.instructPane('p', {cid:'c', run:start.runId, id:'remote-phone-1', text:'check'})).toBe(true);
+      return finish;
+    }).mockResolvedValueOnce(call('get_capabilities'));
+    await run();
+    const report = JSON.parse(turn.mock.calls[2][0].messages.at(-2).content);
+    expect(report.workerApprovalCeiling).toBe('ask');
+    expect(report.approvalMode).toBe('ask');
+    expect(report.delegationLimit).toBe('ask');
+    expect(report.tools).toBeDefined();
+    expect(pane.approvalMode).toBe('unrestricted');
+  });
+});
+
 describe('read-only agent inspection', () => {
   const result = () => JSON.parse(turn.mock.calls.at(-1)![0].messages.at(-2).content);
 

@@ -153,6 +153,87 @@ function saveDrafts() {
   }
   while (drafts.size > 32) drafts.delete(drafts.keys().next().value);
 }
+function chevron(root, closed = false) {
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  svg.setAttribute('viewBox', '0 0 16 16');
+  svg.setAttribute('aria-hidden', 'true');
+  svg.setAttribute('class', 'chevron');
+  const path = document.createElementNS(svg.namespaceURI, 'path');
+  path.setAttribute('d', closed ? 'M6 3.5 10.5 8 6 12.5' : 'M3.5 6 8 10.5 12.5 6');
+  svg.append(path);
+  root.append(svg);
+}
+const levels = { off: '关', minimal: '极低', low: '低', medium: '中', high: '高', xhigh: '超高', max: '最大' };
+function levelName(model, value) {
+  return model?.efforts?.length === 2 && value === 'medium' ? '开' : levels[value];
+}
+function showContext(context, model) {
+  const sections = { core: '系统提示词', rules: '项目规则', notes: '项目笔记', memory: '项目记忆',
+    skills: '技能索引', tools: '工具定义', history: '对话历史' };
+  sheet.replaceChildren();
+  add(sheet, 'h2', '上下文用量');
+  add(sheet, 'p', model);
+  add(sheet, 'strong', context.total.toLocaleString() + ' / ' + context.limit.toLocaleString() + ' tokens');
+  add(sheet, 'p', '已用上下文构成');
+  for (const { id, tokens } of context.sections) {
+    const row = add(sheet, 'div', '', 'contextRow');
+    add(row, 'span', sections[id] || '其他');
+    const meter = add(row, 'span', '', 'contextMeter');
+    add(meter, 'span', '').style.width = Math.min(100, tokens * 100 / Math.max(1, context.total)) + '%';
+    add(row, 'span', tokens.toLocaleString());
+  }
+  add(sheet, 'p', '按电脑端当前会话估算，实际用量以模型服务商为准。');
+  dialog.showModal();
+}
+function modelControls(t, pane, status) {
+  const hint = $('#hint');
+  hint.replaceChildren();
+  const controls = add(hint, 'div', '', 'modelControls');
+  const models = workspace.control.models;
+  const current = models.find(m => m.key === pane.current);
+  const blocked = () => {
+    if (!pane.locked) return false;
+    menu('暂时无法切换', ['知道了'], () => {});
+    add(sheet, 'p', '当前分屏有任务、审批或待发送消息。处理完成后即可切换。');
+    return true;
+  };
+  const choose = (title, list, key, select) => {
+    if (blocked() || !list.length) return;
+    menu(title, list.map(m => m.label), i => {
+      if (key !== list[i].key) select(list[i].key);
+    }, list.findIndex(m => m.key === key));
+    if (list === models) {
+      const note = add(sheet, 'p', '切换后，下次发送会将当前会话上下文交给所选模型。');
+      sheet.querySelector('h2').after(note);
+    }
+  };
+  const model = action(controls, '', () => choose('切换模型', models, pane.current,
+    target => issue(t, 'configure', { target })));
+  model.id = 'modelChoice';
+  model.disabled = busy || !models.length;
+  model.setAttribute('aria-label', '模型 · ' + t.model + ' · ' + status);
+  add(model, 'span', status, 'statusDot' + (t.run ? ' active' : ''));
+  add(model, 'span', current?.label || t.model || '选择模型', 'modelLabel');
+  if (models.length) chevron(model);
+  if (current?.efforts?.length) {
+    const values = current.efforts.map(key => ({ key, label: levelName(current, key) }));
+    const button = action(controls, '思考 · ' + (levelName(current, pane.effort) || '默认'), () =>
+      choose('思考程度', values, pane.effort, effort => issue(t, 'configure', { target: pane.current, effort })));
+    button.id = 'effortChoice';
+    button.disabled = busy;
+    chevron(button);
+  }
+  if (pane.context?.limit > 0) {
+    const pct = Math.min(100, Math.round(pane.context.total * 100 / pane.context.limit));
+    const button = action(controls, '', () => showContext(pane.context, t.model));
+    button.id = 'contextChoice';
+    button.setAttribute('aria-label', '上下文已用 ' + pct + '%');
+    const ring = add(button, 'span', '', 'usageRing');
+    ring.style.setProperty('--used', pct + '%');
+    button.append(pct + '%');
+  }
+  if (busy) add(hint, 'span', '正在提交…', 'srStatus');
+}
 function target() {
   const pane = workspace?.control?.panes.find((p) => p.key === active()?.key);
   return (
@@ -161,10 +242,95 @@ function target() {
       pane: pane.key,
       run: pane.run,
       model: pane.model,
+      revision: pane.revision,
       approval: pane.approval,
     }
   );
 }
+// Keep drafts only in this page, and only until the decision is no longer pending.
+const answerDrafts = new Map();
+function answerSheet(t, set, names) {
+  sheet.replaceChildren();
+  add(sheet, 'h2', names + ' · 待回答');
+  add(sheet, 'p', '回答只用于对话，不授予操作权限。');
+  const draft = answerDrafts.get(set.key) || {
+    thread:t.thread, answers:set.questions.map(() => ({choices:[],text:''})), note:''
+  };
+  answerDrafts.set(set.key, draft);
+  const {answers} = draft;
+  const check = () => { submit.disabled = busy || answers.some(a => !a.choices.length && !a.text.trim()); };
+  function textBox(label, max) {
+    const field = add(sheet, 'textarea', '');
+    field.placeholder = label;
+    field.setAttribute('aria-label', label);
+    field.rows = 1;
+    field.maxLength = max;
+    return field;
+  }
+  set.questions.forEach((q,i) => {
+    const a = answers[i];
+    add(sheet, 'p', (i+1) + '. ' + q.prompt + (q.multiple ? '（可多选）' : ''), 'questionPrompt');
+    const buttons = q.options.map((o,k) => {
+      const b = action(sheet, o + (k === q.recommended ? ' · 推荐' : ''), () => {
+        a.choices = a.choices.includes(k) ? a.choices.filter(j => j !== k) : q.multiple ? [...a.choices,k] : [k];
+        buttons.forEach((button,j) => button.setAttribute('aria-pressed', String(a.choices.includes(j))));
+        check();
+      });
+      b.setAttribute('aria-pressed', String(a.choices.includes(k)));
+      return b;
+    });
+    const field = textBox(q.options.length ? '其他回答或补充' : '输入回答', 400);
+    field.value = a.text;
+    field.setAttribute('aria-label', q.prompt);
+    field.oninput = () => { a.text = field.value; check(); };
+  });
+  const note = textBox('补充说明（可选）', 300);
+  note.value = draft.note;
+  note.oninput = () => { draft.note = note.value; };
+  const submit = action(sheet, '提交回答', () => {
+    if (busy) return;
+    dialog.close();
+    void issue(t, 'answer', {request:set.key, answers, note:note.value});
+  });
+  submit.id = 'submitAnswers';
+  submit.dataset.pending = set.key;
+  check();
+  dialog.showModal();
+}
+
+function pendingActions(bar) {
+  const list = [], groups = new Map();
+  for (const p of workspace.control.panes) {
+    const index = session.panes.findIndex(v => v.key === p.key);
+    if (index < 0) continue;
+    const name = session.panes[index].name;
+    for (const s of p.questions || []) {
+      if (!groups.has(s.key)) groups.set(s.key, {s, names:[], index});
+      groups.get(s.key).names.push(name);
+    }
+    const state = p.attention;
+    if (p.approval) list.push({label:name + ' · 待审批', open: () => {
+      select(index);
+      document.querySelector('#reviewAction')?.click();
+    }});
+    const desktop = [state?.approval && !p.approval && '待审批', state?.plan && '确认计划',
+      state?.review && state.review + ' 待验收', state?.paused && state.paused + ' 需要接管'].filter(Boolean);
+    if (desktop.length) list.push({label:name + ' · ' + desktop.join(' · ') + '（电脑端）', open:() => select(index)});
+  }
+  for (const {s,names,index} of groups.values()) {
+    list.unshift({label:names.join(' / ') + ' · ' + s.questions[0].prompt, open:() => {
+      select(index);
+      answerSheet(target(), s, names.join(' / '));
+    }});
+  }
+  if (!list.length || (list.length === 1 && target()?.approval)) return;
+  const b = action(bar, '待处理 ' + list.length, () => {
+    if (groups.size && list.length === 1) list[0].open();
+    else menu('待处理', list.map(v => v.label), i => list[i].open());
+  });
+  b.id = 'decisionInbox';
+}
+
 function controlBar() {
   const bar = $('#remoteBar');
   bar.replaceChildren();
@@ -173,7 +339,22 @@ function controlBar() {
   $('#send').disabled = busy || !input.value.trim();
   $('#send').setAttribute('aria-label', t.run ? '排队发送' : '发送消息');
   const label = t.run ? '运行中 · 发送将排队' : '已连接';
-  $('#hint').textContent = busy ? '正在提交…' : t.model + ' · ' + label;
+  const pane = workspace.control.panes.find(p => p.key === t.pane);
+  if (t.revision) modelControls(t, pane, label);
+  else $('#hint').textContent = busy ? '正在提交…' : t.model + ' · ' + label;
+  pendingActions(bar);
+  if (pane.canAppend) {
+    const button = action(bar, '追加指令', () => {
+      const text = input.value.trim();
+      if (text) void issue(t, 'append', { text });
+    });
+    button.id = 'appendPrompt';
+    button.setAttribute('aria-label', '追加指令，不中断当前任务');
+    button.disabled = busy || !input.value.trim();
+    button.hidden = !input.value.trim();
+    input.placeholder = '发给 ' + active().name + ' · ↑ 排队发送';
+  }
+  if (!pane.canAppend) input.placeholder = '发给 ' + active().name;
   if (t.run)
     action(bar, '停止', () => confirmAction('停止当前任务？', '确认停止', () => issue(t, 'stop')));
   const a = t.approval;
@@ -194,14 +375,20 @@ function controlBar() {
         issue(t, 'reject', { request: a.key });
       });
       dialog.showModal();
-    });
-  const queue = workspace.control.panes.find((p) => p.key === t.pane)?.queue || [];
+    }).id = 'reviewAction';
+  const queue = pane.queue || [];
   for (const entry of queue) {
     const item = entry.id;
-    action(bar, '排队 · ' + entry.text.slice(0, 8), () => {
-      menu('排队消息', ['撤回并编辑', '立即发送并中断当前任务'], (i) =>
-        issue(t, i ? 'interrupt' : 'withdraw', { item }, entry.text),
-      );
+    action(bar, (entry.adding ? '待追加 · ' : '排队 · ') + entry.text.slice(0, 8), () => {
+      const options = [['撤回并编辑', 'withdraw']];
+      if (pane.canAppend && !entry.adding) options.push(['追加到本轮，不中断任务', 'append']);
+      if (!t.approval) options.push([t.run ? '中断当前任务并发送' : '立即发送', 'interrupt']);
+      menu(entry.adding ? '等待下一步推理' : '排队消息', options.map(o => o[0]), i => {
+        const kind = options[i][1];
+        const send = () => issue(t, kind, { item }, entry.text);
+        if (kind === 'interrupt' && t.run) confirmAction('中断会保留已经执行的操作', '中断并发送', send);
+        else send();
+      });
       add(sheet, 'p', entry.text);
     });
   }
@@ -223,7 +410,7 @@ async function issue(t, kind, extra = {}, recalled = '') {
       workspace?.active === address.thread && session.panes.find((p) => p.key === address.pane);
     const key = draftKey(address.thread, address.pane);
     let draft = current ? current.draft : drafts.get(key) || '';
-    if (kind === 'send' && draft.trim() === extra.text) draft = '';
+    if ((kind === 'send' || kind === 'append') && draft.trim() === extra.text) draft = '';
     if (kind === 'withdraw') draft = [draft, recalled].filter(Boolean).join('\n');
     if (current) current.draft = draft;
     if (draft) drafts.set(key, draft);
@@ -237,9 +424,14 @@ async function issue(t, kind, extra = {}, recalled = '') {
       new CustomEvent('reader-select', { detail: result.thread || workspace.active }),
     );
   } catch (e) {
-    if (!demo.hidden)
-      $('#hint').textContent =
-        e === 409 ? '状态已变化，请刷新核对' : '提交结果未确认，请先核对电脑状态';
+    if (!demo.hidden) {
+      busy = false;
+      controlBar();
+      if (!dialog.open) {
+        menu(e === 409 ? '状态已变化，请核对后重试' : '提交结果未确认，请先核对电脑状态',
+          ['刷新'], () => window.dispatchEvent(new CustomEvent('reader-select', { detail: workspace.active })));
+      }
+    }
     return;
   } finally {
     busy = false;
@@ -256,8 +448,20 @@ function startConversation() {
   add(sheet, 'p', projectName + ' · 使用只读工具权限');
   const select = add(sheet, 'select', '');
   select.setAttribute('aria-label', '模型');
-  select.add(new Option('当前模型 · ' + t.model, ''));
+  const current = workspace.control.panes.find(p => p.key === t.pane)?.current;
+  if (!current) select.add(new Option('当前模型 · ' + t.model, ''));
   for (const model of workspace.control.models) select.add(new Option(model.label, model.key));
+  if (current) select.value = current;
+  const effort = add(sheet, 'select', '');
+  effort.setAttribute('aria-label', '思考程度');
+  select.onchange = () => {
+    const model = workspace.control.models.find(m => m.key === select.value);
+    effort.replaceChildren(new Option('思考程度 · 电脑默认', ''));
+    for (const value of model?.efforts || [])
+      effort.add(new Option('思考 · ' + levelName(model, value), value));
+    effort.hidden = effort.options.length < 2;
+  };
+  select.onchange();
   const text = add(sheet, 'textarea', '');
   text.maxLength = 4000;
   text.placeholder = '输入第一条消息';
@@ -265,7 +469,7 @@ function startConversation() {
   const send = action(sheet, '新建并发送', () => {
     if (!text.value.trim()) return;
     dialog.close();
-    issue(t, 'create', { text: text.value.trim(), target: select.value });
+    issue(t, 'create', { text: text.value.trim(), target: select.value, effort: effort.value || undefined });
   });
   send.disabled = true;
   text.oninput = () => (send.disabled = !text.value.trim());
@@ -274,6 +478,11 @@ function startConversation() {
 }
 
 function size() {
+  const append = $('#appendPrompt');
+  if (append) {
+    append.hidden = !input.value.trim();
+    append.disabled = busy || append.hidden;
+  }
   input.style.height = 'auto';
   input.style.height = input.scrollHeight + 'px';
   $('#send').disabled = busy || !input.value.trim();
@@ -303,6 +512,19 @@ $('#send').onclick = () => {
   size();
   p.page.scrollTop = p.page.scrollHeight;
 };
+const latest = action($('#viewport'), '↓', () => {
+  const page = active().page;
+  page.scrollTop = page.scrollHeight;
+  showLatest();
+});
+latest.id = 'backToLatest';
+latest.hidden = true;
+latest.setAttribute('aria-label','回到最新');
+function showLatest() {
+  const page = session?.panes?.[session.index]?.page;
+  latest.hidden = !page || page.scrollHeight - page.clientHeight - page.scrollTop < 100;
+}
+track.addEventListener('scroll', showLatest, true);
 function move(dx = 0) {
   track.style.transform = 'translate3d(calc(' + -100 * session.index + '% + ' + dx + 'px),0,0)';
 }
@@ -311,17 +533,18 @@ function select(i) {
   track.classList.remove('drag');
   session.index = i;
   move();
+  showLatest();
   session.panes.forEach(({ page }, n) => {
     page.inert = n !== i;
     tabs.children[n].setAttribute('aria-pressed', String(i === n));
   });
   const p = active();
   $('#heading strong').textContent = session.title;
-  $('#heading small').textContent =
-    projectName +
-    ' · ' +
-    (tabs.hidden ? p.name : '协奏 ' + (i + 1) + ' / ' + session.panes.length) +
-    ' ﹀';
+  const heading = $('#heading small');
+  heading.replaceChildren();
+  add(heading, 'span', projectName + ' · ' +
+    (tabs.hidden ? p.name : '协奏 ' + (i + 1) + ' / ' + session.panes.length));
+  chevron(heading);
   input.value = p.draft;
   input.placeholder = '发给 ' + p.name;
   input.setAttribute('aria-label', input.placeholder);
@@ -376,7 +599,11 @@ function drawWorkspace(term) {
       head.className = 'groupTitle';
       head.setAttribute('aria-expanded', String(!closed));
       add(head, 'strong', group.name);
-      add(head, 'small', items.length + (closed ? '  ›' : '  ﹀'));
+      const count = add(head, 'small', String(items.length));
+      if (term) {
+        head.disabled = true;
+        head.removeAttribute('aria-expanded');
+      } else chevron(count, closed);
       if (closed) continue;
     }
     for (const t of items) {
@@ -387,7 +614,8 @@ function drawWorkspace(term) {
         window.dispatchEvent(new CustomEvent('reader-select', { detail: t.key }));
       });
       add(b, 'strong', t.title || '未命名会话');
-      if (t.running) add(b, 'small', '运行中');
+      if (t.pending) add(b, 'small', '待处理', 'pending');
+      else if (t.running) add(b, 'small', '运行中');
       if (t.key === workspace.active) b.setAttribute('aria-current', 'true');
     }
   }
@@ -416,6 +644,7 @@ export function showReader(data, render, submit) {
   $('#projectName').textContent = projectName;
   const writable = !!workspace?.control?.panes.length;
   $('#newChat').hidden = $('#create').hidden = $('.composer').hidden = !writable;
+  if (!writable) $('#remoteBar').replaceChildren();
   $('.drawerFoot small').textContent = writable ? '远程对话' : '只读会话';
   $('#hint').textContent = data.saved
     ? '只读 · 仅同步电脑已保存的消息'
@@ -457,12 +686,27 @@ export function showReader(data, render, submit) {
   session.title = data.title;
   $('#heading strong').textContent = data.title;
   data.panes.forEach((record, i) => {
+    const state = workspace?.control?.panes.find(p => p.key === record.key);
+    if (state?.run) record.running = true;
+    if (state?.attention?.approval) record.waiting = '等待操作审批';
+    else if (state?.waiting) record.waiting = {answer:'等待你的回答',retry:'等待自动重试',slot:'等待执行名额'}[state.waiting];
     updatePage(session.panes[i], record, render);
     if (restored)
       session.panes[i].page.scrollTop = restored.scroll[i] ?? session.panes[i].page.scrollTop;
     tabs.children[i].classList.toggle('busy', record.running);
   });
+  for (const [id,draft] of answerDrafts) {
+    if (draft.thread === workspace?.active &&
+        !workspace.control?.panes.some(p => p.questions?.some(q => q.key === id))) {
+      answerDrafts.delete(id);
+      if ($('#submitAnswers')?.dataset.pending === id) {
+        dialog.close();
+        sheet.replaceChildren();
+      }
+    }
+  }
   if (writable) controlBar();
+  showLatest();
   if (!drawer.inert) renderDrawer();
 }
 export function showDemo(data) {
@@ -483,6 +727,7 @@ export function hideDemo(reset = false) {
   stopPlayback();
   remember();
   if (reset) {
+    answerDrafts.clear();
     drafts.clear();
     positions.clear();
     folded.clear();
@@ -917,6 +1162,8 @@ for (const root of [demo, dialog]) {
 function resize() {
   const v = window.visualViewport;
   if (v) {
+    demo.classList.toggle('keyboard', innerHeight - v.height > 120);
+    dialog.style.setProperty('--visible-height', v.height + 'px');
     demo.style.height = v.height + 'px';
     demo.style.top = v.offsetTop + 'px';
   }

@@ -896,7 +896,7 @@ export const UsageTab: React.FC<{
                       )}
                     </div>
                     <div className="mt-0.5 text-[10.5px]" style={{ color: 'var(--hh-fg-subtle)' }}>
-                      {new Date(r.timestamp).toLocaleString()} · {r.endpointName} · 入{' '}
+                      {new Date(r.timestamp).toLocaleString()} · {r.endpointName}{r.purpose === 'vision' ? ' · 视觉辅助' : r.purpose === 'prediction' ? ' · 输入预测' : ''} · 入{' '}
                       {formatTokens(r.inputTokens)} / 出 {formatTokens(r.outputTokens)}
                     </div>
                   </div>

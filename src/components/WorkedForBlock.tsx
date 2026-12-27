@@ -15,6 +15,7 @@ import {
   XCircle
 } from 'lucide-react';
 import type { ToolCallRecord } from '../types';
+import { activeWork, elapsed, groupLabel, groupConsecutiveTools } from '../utils/toolProgress';
 import { DiffView } from './DiffView';
 
 function formatDuration(ms?: number): string {
@@ -39,87 +40,44 @@ function extractToolBrief(tc: ToolCallRecord): string {
   return '';
 }
 
-function friendlyGroupLabel(toolName: string, count: number): string {
-  if (toolName === 'web_search') return `已完成 ${count} 次网页搜索`;
-  if (toolName === 'web_fetch') return `已抓取 ${count} 个网页`;
-  if (toolName === 'read_file') return `已读取 ${count} 个文件`;
-  if (toolName === 'search_files') return `已执行 ${count} 次代码检索`;
-  if (toolName === 'list_dir') return `已浏览 ${count} 个目录`;
-  return `已执行 ${count} 次 ${toolName}`;
+function ToolOutput({ text }: { text: string }) {
+  const [full, show] = useState(false);
+  if (full || text.length <= 4000) return <>{text}</>;
+  return <>{text.slice(0,2000)}{'\n…\n'}{text.slice(-2000)}{'\n'}
+    <button type="button" className="text-[var(--hh-accent)]" onClick={() => show(true)}>
+      展开完整输出（{text.length.toLocaleString()} 字符）
+    </button></>;
 }
 
-type ToolDisplayItem =
-  | { kind: 'single'; tc: ToolCallRecord }
-  | { kind: 'batch'; key: string; name: string; items: ToolCallRecord[] };
-
-/**
- * Collapse consecutive runs of >= 3 identical read-only tool calls (like 6x web_search)
- * into a single clean summary pill while preserving 1-click drilldown.
- */
-function groupConsecutiveTools(toolCalls: ToolCallRecord[]): ToolDisplayItem[] {
-  const out: ToolDisplayItem[] = [];
-  let i = 0;
-  while (i < toolCalls.length) {
-    const cur = toolCalls[i];
-    if (cur.risk === 'read') {
-      let j = i + 1;
-      while (j < toolCalls.length && toolCalls[j].name === cur.name && toolCalls[j].risk === 'read') {
-        j++;
-      }
-      if (j - i >= 3) {
-        out.push({
-          kind: 'batch',
-          key: `batch-${cur.id}-${j}`,
-          name: cur.name,
-          items: toolCalls.slice(i, j)
-        });
-        i = j;
-        continue;
-      }
-    }
-    out.push({ kind: 'single', tc: cur });
-    i++;
-  }
-  return out;
-}
-
-/**
- * Antigravity / Codex signature "已工作 Xs >" auto-collapsing tool timeline:
- * - Inline keyword/path/URL summaries on every row
- * - Consecutive >=3 identical read-only calls collapsed into a crisp summary pill
- * - Failed calls show a clean warning badge instead of dumping raw HTTP 403 blobs inline
- */
 export const WorkedForBlock: React.FC<{
   toolCalls: ToolCallRecord[];
   isRunning: boolean;
   durationMs?: number;
+  focus?: string | null;
   defaultExpanded?: boolean;
   onInspectTool?: (toolCallId: string) => void;
   onInspectTurn?: () => void;
-}> = ({ toolCalls, isRunning, durationMs, defaultExpanded = false, onInspectTool, onInspectTurn }) => {
-  const [expanded, setExpanded] = useState(isRunning || defaultExpanded);
+}> = ({ toolCalls, isRunning, durationMs, focus, defaultExpanded = false, onInspectTool, onInspectTurn }) => {
+  const [override, setExpanded] = useState<boolean>();
+  const [now, tick] = useState(Date.now);
+  const expanded = override ?? (isRunning || defaultExpanded);
   const [openToolId, setOpenToolId] = useState<string | null>(null);
   const [expandedBatches, setExpandedBatches] = useState<Set<string>>(new Set());
 
   useEffect(() => {
-    if (isRunning) {
-      setExpanded(true);
-    } else {
-      setExpanded(defaultExpanded);
-    }
-  }, [isRunning, defaultExpanded]);
+    if (!isRunning || !toolCalls.length) return;
+    const timer = setInterval(() => tick(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, [isRunning, toolCalls.length > 0]);
 
   const grouped = useMemo(() => groupConsecutiveTools(toolCalls), [toolCalls]);
 
   if (toolCalls.length === 0) return null;
 
   const errorCount = toolCalls.filter((t) => t.status === 'error' || t.status === 'rejected').length;
-  const computedMs =
-    durationMs ??
-    toolCalls.reduce(
-      (sum, t) => sum + Math.max(0, (t.finishedAt ?? Date.now()) - t.startedAt),
-      0
-    );
+  const computedMs = durationMs ?? elapsed(toolCalls, Math.max(now, toolCalls.at(-1)!.startedAt));
+  const current = activeWork(toolCalls.find(t => t.status === 'pending_approval' || t.status === 'running'));
+  const done = toolCalls.filter(t => t.status === 'done').length;
 
   const renderToolRow = (tc: ToolCallRecord) => {
     const isOpen = openToolId === tc.id;
@@ -152,6 +110,7 @@ export const WorkedForBlock: React.FC<{
       >
         <button
           type="button"
+          aria-expanded={isOpen}
           onClick={() => setOpenToolId((cur) => (cur === tc.id ? null : tc.id))}
           className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-[12px] transition"
           onMouseEnter={(e) => {
@@ -240,7 +199,7 @@ export const WorkedForBlock: React.FC<{
                 border: '1px solid var(--hh-border)'
               }}
             >
-              {JSON.stringify(tc.args, null, 2)}
+              <ToolOutput text={JSON.stringify(tc.args, null, 2) || ''}/>
             </pre>
 
             {tc.diff && <DiffView diff={tc.diff} maxHeightClass="max-h-56" />}
@@ -254,7 +213,7 @@ export const WorkedForBlock: React.FC<{
                   border: '1px solid var(--hh-border)'
                 }}
               >
-                {tc.result}
+                <ToolOutput text={tc.result}/>
               </pre>
             )}
           </div>
@@ -268,7 +227,8 @@ export const WorkedForBlock: React.FC<{
       <div className="flex items-center gap-1.5">
         <button
           type="button"
-          onClick={() => setExpanded((v) => !v)}
+          aria-expanded={expanded}
+          onClick={() => setExpanded(!expanded)}
           className="tabular-nums inline-flex min-h-7 items-center gap-1.5 rounded-lg px-2 py-1 text-[12.5px] transition"
           style={{ color: 'var(--hh-fg-muted)' }}
           onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = 'var(--hh-muted)')}
@@ -277,7 +237,7 @@ export const WorkedForBlock: React.FC<{
           {isRunning && <Loader2 className="h-3.5 w-3.5 animate-spin" style={{ color: 'var(--hh-accent)' }} />}
           <span>
             {isRunning
-              ? `正在执行 · ${toolCalls.length} 个步骤`
+              ? `${current || focus || '正在处理'} · 已完成 ${done}/${toolCalls.length} · ${formatDuration(computedMs)}`
               : `已工作 ${formatDuration(computedMs)} · ${toolCalls.length} 步`}
           </span>
           {errorCount > 0 && (
@@ -318,18 +278,14 @@ export const WorkedForBlock: React.FC<{
               return renderToolRow(entry.tc);
             }
             const isBatchOpen = expandedBatches.has(entry.key);
-            const batchMs = entry.items.reduce(
-              (s, t) => s + Math.max(0, (t.finishedAt ?? Date.now()) - t.startedAt),
-              0
-            );
-            const batchErrors = entry.items.filter((t) => t.status === 'error' || t.status === 'rejected').length;
-            const batchRunning = entry.items.some((t) => t.status === 'running');
+            const batchMs = elapsed(entry.items, now);
             const firstBrief = extractToolBrief(entry.items[0]);
 
             return (
               <div key={entry.key} className="space-y-1">
                 <button
                   type="button"
+                  aria-expanded={isBatchOpen}
                   onClick={() =>
                     setExpandedBatches((prev) => {
                       const next = new Set(prev);
@@ -344,25 +300,13 @@ export const WorkedForBlock: React.FC<{
                     border: '1px solid var(--hh-border)'
                   }}
                 >
-                  {batchRunning ? (
-                    <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" style={{ color: 'var(--hh-accent)' }} />
-                  ) : (
-                    <Layers className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--hh-accent)' }} />
-                  )}
+                  <Layers className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--hh-accent)' }} />
                   <span className="shrink-0 font-medium" style={{ color: 'var(--hh-fg)' }}>
-                    {friendlyGroupLabel(entry.name, entry.items.length)}
+                    {groupLabel(entry.name, entry.items)}
                   </span>
                   {firstBrief && (
                     <span className="hh-code-font min-w-0 flex-1 truncate text-[11px]" style={{ color: 'var(--hh-fg-muted)' }}>
                       {firstBrief} 等
-                    </span>
-                  )}
-                  {batchErrors > 0 && (
-                    <span
-                      className="shrink-0 rounded-full px-1.5 py-0.5 text-[10px] font-medium"
-                      style={{ backgroundColor: 'var(--hh-amber-bg)', color: 'var(--hh-amber)' }}
-                    >
-                      {batchErrors} 项失败
                     </span>
                   )}
                   <span className="tabular-nums shrink-0 text-[11px]" style={{ color: 'var(--hh-fg-subtle)' }}>

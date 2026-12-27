@@ -35,9 +35,11 @@ function Expand-HarnessPayload([string]$File, [string]$Target, [bool]$Beta) {
             [object[]]@($stream, [long]($stream.Length - $length - 24), $length))
         $zip = [System.IO.Compression.ZipArchive]::new($sub, [System.IO.Compression.ZipArchiveMode]::Read)
         $hasClient = $false
+        $hasComputer = $false
         try {
             foreach ($entry in $zip.Entries) {
                 $name = $entry.FullName.Replace('\','/')
+                if ($name -eq 'resources/app/dist-electron/hh-computer.exe') { $hasComputer = $true }
                 if ($name -eq 'resources/app/scripts/remote-beta/relay/client.mjs') { $hasClient = $true }
                 if ($name -match '(^|/)(hh-tunwg.exe|relay-host.bin|registered.txt|devices.sqlite|registration.json|issue-invite.cmd)$') {
                     throw 'Unexpected private state, operator tool or legacy binary'
@@ -59,6 +61,9 @@ function Expand-HarnessPayload([string]$File, [string]$Target, [bool]$Beta) {
     $pkg = Get-Content (Join-Path $Target 'resources/app/package.json') -Raw | ConvertFrom-Json
     if (($Beta -and $checkBeta -and $pkg.version -ne $metadata.remoteBetaVersion) -or
         (!$Beta -and $checkStable -and $pkg.version -ne $version)) { throw 'Unexpected package version' }
+    if (($checkBeta -and $Beta -and !$hasComputer) -or (!$Beta -and $hasComputer)) {
+        throw 'Unexpected Computer Use helper in installer payload'
+    }
     if ($hasClient -ne $Beta -or [bool]$pkg.hhRemoteBeta -ne $Beta -or [bool]$pkg.hhUnifiedRelay -ne $Beta) {
         throw 'Unexpected channel in overlaid app'
     }

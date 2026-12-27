@@ -166,7 +166,7 @@ export const SettingsModal: React.FC<{
       {
         title: t('set.groupAgent'),
         items: [
-          { id: 'models' as SettingsTab, label: t('set.models'), icon: Sparkles, keywords: 'openai responses anthropic api 提供商 手动添加 models' },
+          { id: 'models' as SettingsTab, label: t('set.models'), icon: Sparkles, keywords: 'openai responses anthropic api 提供商 手动添加 辅助模型 预测 视觉 识图 models prediction vision' },
           { id: 'usage' as SettingsTab, label: t('set.usage'), icon: BarChart3, keywords: '用量 历史 token 费用 统计 csv usage' },
           { id: 'prompts' as SettingsTab, label: t('set.prompts'), icon: SlidersHorizontal, keywords: '内置提示词 方案 标准工程 代码审查 prompts' },
           { id: 'skills' as SettingsTab, label: t('set.skills'), icon: BookOpen, keywords: 'skills commands 技能包 自定义指令 斜杠' },

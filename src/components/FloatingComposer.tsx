@@ -1,6 +1,8 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowUp,
+  CornerDownRight,
+  ListPlus,
   AtSign,
   Brain,
   Check,
@@ -96,6 +98,7 @@ export const EMPTY_COMPOSER_DRAFT: ComposerDraft = {
 };
 
 import {allowedModel} from '../../shared/team';
+import { DescribeImages, usePrediction } from './ComposerAssist';
 import { paneHistory } from '../utils/promptQueue';
 
 export const FloatingComposer: React.FC<{
@@ -120,7 +123,7 @@ export const FloatingComposer: React.FC<{
   onUpdatePane: (patch: Partial<PaneState>) => void;
   onToggleOrchestrator?: () => void;
   onSend: (text: string, images?: ImageAttachment[]) => void;
-  onQueuePrompt: (text:string,images?:ImageAttachment[],draft?:import('../types').QueuedPrompt['draft'],immediate?:boolean)=>void;
+  onQueuePrompt: (text:string,images?:ImageAttachment[],draft?:import('../types').QueuedPrompt['draft'],behavior?:import('../../shared/types').QueueBehavior)=>void;
   onAbort: () => void;
   onDecideApproval: (requestId: string, decision: ApprovalDecision) => void;
   onOpenApiSettings: () => void;
@@ -187,6 +190,8 @@ export const FloatingComposer: React.FC<{
   const [openMetricPopover, setOpenMetricPopover] = useState<'stats' | 'tokens' | 'context' | null>(null);
   const [contextSnap, setContextSnap] = useState<ContextInspectionResult | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const prediction = usePrediction(config, pane, conversationId, !text && !images.length && !attachedFiles.length);
+  const [visionActive, setVisionActive] = useState(false);
   const contextMenuRef = useRef<HTMLDivElement | null>(null);
   const compactParamsRef = useRef<HTMLDivElement | null>(null);
   const projectMenuRef = useRef<HTMLDivElement | null>(null);
@@ -446,7 +451,11 @@ export const FloatingComposer: React.FC<{
     textareaRef.current?.focus();
   };
 
-  const handleSubmit = (override?: string) => {
+  const canAppend = pane.running && !!pane.activeRunId && !pane.dispatching &&
+    !pane.temporary && pane.protocol !== 'local-cli';
+  const sendBehavior = config.queueBehavior === 'append' && !canAppend ? 'queue' : config.queueBehavior;
+  const handleSubmit = (override?: string, behavior = sendBehavior) => {
+    if (visionActive && !override) return;
     const rawVal = (override ?? text).trim();
     const attachedImgs = override ? [] : images;
     const attachedDocs = override ? [] : attachedFiles;
@@ -467,7 +476,7 @@ export const FloatingComposer: React.FC<{
     }
     if (pane.running && !finalVal.startsWith('/')) {
       onQueuePrompt(finalVal,attachedImgs.length?attachedImgs:undefined,
-        {text:rawVal,attachedFiles:attachedDocs},config.queueBehavior==='steer');
+        {text:rawVal,attachedFiles:attachedDocs},behavior);
     } else {
       onSend(finalVal, attachedImgs.length ? attachedImgs : undefined);
     }
@@ -924,10 +933,37 @@ export const FloatingComposer: React.FC<{
             </div>
           )}
 
+          {!!images.length && !pane.temporary && config.assistantModels?.vision && (
+            <DescribeImages
+              key={JSON.stringify([conversationId,pane.id,config.assistantModels.vision,images.map(i=>i.id)])}
+              config={config} cid={conversationId} paneId={pane.id} images={images} onActive={setVisionActive}
+              replace={description => {
+                onDraftChange(prev => prev.images !== images ? prev : {
+                  ...prev, images: [], text: [prev.text, description].filter(Boolean).join('\n\n')
+                });
+                textareaRef.current?.focus();
+              }}/>
+          )}
+          <div className="relative">
+          {prediction.line && <div className="pointer-events-none absolute inset-x-0 top-0 flex items-start gap-2 text-[var(--hh-fg-subtle)]"
+            data-prediction title={prediction.line}>
+            <span className={compact ? 'line-clamp-2 text-[13px] leading-5' : 'line-clamp-2 text-[14px] leading-6'}>{prediction.line}</span>
+            <button type="button" tabIndex={-1} className="pointer-events-auto mt-0.5 shrink-0 rounded-md bg-[var(--hh-well)] px-1.5 py-0.5 text-[11px] hover:text-[var(--hh-accent)]"
+              onMouseDown={e => e.preventDefault()} onClick={() => { setText(prediction.line); prediction.dismiss(); }}>
+              Tab {prediction.accept}
+            </button>
+          </div>}
           <textarea
             ref={textareaRef}
+            onFocus={() => prediction.focus(true)}
+            onBlur={() => prediction.focus(false)}
+            onCompositionStart={prediction.dismiss}
+            aria-description={prediction.line ? prediction.line + ' · Tab ' + prediction.accept : undefined}
             value={text}
-            onChange={(e) => setText(e.target.value)}
+            onChange={(e) => {
+              prediction.dismiss();
+              setText(e.target.value);
+            }}
             onPaste={(e) => {
               const items = e.clipboardData?.items;
               if (!items) return;
@@ -989,7 +1025,16 @@ export const FloatingComposer: React.FC<{
               ])
             }
             onKeyDown={(e) => {
-              if (e.nativeEvent.isComposing) return;
+              if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+              if (e.key === 'Escape' && !text) prediction.dismiss();
+              if (prediction.line && !e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey &&
+                  (e.key === 'Tab' || e.key === 'Escape')) {
+                e.preventDefault();
+                e.stopPropagation();
+                if (e.key === 'Tab') setText(prediction.line);
+                prediction.dismiss();
+                return;
+              }
               const sendByCtrlEnter = config.sendShortcut === 'ctrl+enter';
               const isSendTrigger = sendByCtrlEnter
                 ? e.key === 'Enter' && (e.ctrlKey || e.metaKey)
@@ -1001,10 +1046,12 @@ export const FloatingComposer: React.FC<{
             }}
             rows={compact ? 2 : 2}
             placeholder={
-              pane.running
+              prediction.line ? '' : pane.running
                 ? config.queueBehavior === 'steer'
                   ? t('comp.placeholderSteer')
-                  : t('comp.placeholderQueue')
+                  : sendBehavior === 'append'
+                    ? t('comp.placeholderAppend')
+                    : t('comp.placeholderQueue')
                 : compact
                   ? `向 @${pane.handle} 提问，@ 引用，/ 指令`
                   : config.sendShortcut === 'ctrl+enter'
@@ -1016,6 +1063,7 @@ export const FloatingComposer: React.FC<{
             }`}
             style={{ color: 'var(--hh-fg)' }}
           />
+          </div>
 
           <div
             className={`mt-1.5 flex items-center justify-between gap-1.5 ${
@@ -1476,6 +1524,14 @@ export const FloatingComposer: React.FC<{
                 </>
               )}
 
+              {canAppend && !visionActive && !text.trim().startsWith('/') && (text.trim() || images.length || attachedFiles.length) ? (
+                <button type="button" className="hh-btn-secondary h-8 w-8 shrink-0 !p-0"
+                  title={sendBehavior === 'append' ? t('set.queueOption') : t('set.appendOption')}
+                  aria-label={sendBehavior === 'append' ? t('set.queueOption') : t('set.appendOption')}
+                  onClick={() => handleSubmit(undefined, sendBehavior === 'append' ? 'queue' : 'append')}>
+                  {sendBehavior === 'append' ? <ListPlus size={16} /> : <CornerDownRight size={16} />}
+                </button>
+              ) : null}
               {pane.running && !text.trim() && images.length === 0 && attachedFiles.length === 0 ? (
                 <button
                   type="button"
@@ -1489,9 +1545,12 @@ export const FloatingComposer: React.FC<{
               ) : (
                 <button
                   type="button"
-                  disabled={!text.trim() && images.length === 0 && attachedFiles.length === 0}
-                  onClick={() => handleSubmit()}
-                  title={pane.running ? config.queueBehavior==='steer'?'中断当前轮次并发送':'加入待发送队列' : '发送'}
+                  disabled={visionActive || (!text.trim() && images.length === 0 && attachedFiles.length === 0)}
+                  onClick={() => {
+                    handleSubmit();
+                    textareaRef.current?.focus();
+                  }}
+                  title={pane.running ? sendBehavior==='steer'?t('set.steerOption'):sendBehavior==='append'?t('set.appendOption'):t('set.queueOption') : '发送'}
                   className="hh-btn-primary h-8 w-8 shrink-0"
                 >
                   <ArrowUp className="h-4 w-4" />

@@ -26,6 +26,22 @@ function log(...args) {
 }
 const check = process.argv.includes('--check');
 const publicTrial = process.argv.includes('--public-test');
+const assistants = check && process.argv.includes('--assistants');
+if (assistants && publicTrial) throw Error('Local test only');
+// Only the isolated, hidden lab can supply this fixture. Never enumerate the real desktop.
+const computerFixture = { calls: [], requests: 0 };
+if (assistants && process.platform === 'win32') {
+  const { desktopCapturer } = require('electron');
+  const fake = async ({types, thumbnailSize}) => {
+    computerFixture.calls.push([types[0], thumbnailSize.width]);
+    if (computerFixture.source && types[0]==='window') return [computerFixture.source];
+    if (!computerFixture.frame) throw Error('Fixture not ready');
+    return (types[0] === 'window' ? ['Lumen · 工作台', 'Lumen · 离线阅读', 'Lumen · 项目计划'] : ['Display 1'])
+      .map((name,i) => ({id: types[0]+':'+i, name, display_id:String(i), thumbnail:computerFixture.frame}));
+  };
+  desktopCapturer.getSources = fake;
+  if (desktopCapturer.getSources !== fake) throw Error('Cannot isolate display sources');
+}
 const workflow = check && process.argv.includes('--workflow');
 if (workflow && (publicTrial || !process.argv.includes('--encrypted'))) throw Error('Local test only');
 const root = join(app.getPath('appData'), 'Half Harness Beta Relay Lab');
@@ -66,7 +82,7 @@ const server = createServer(async (req, res) => {
       body += chunk;
       if (body.length > 2000000) return res.writeHead(413).end();
     }
-    const { messages, model } = JSON.parse(body);
+    const { messages, model, tools } = JSON.parse(body);
     const last = messages.at(-1);
     if (!names.includes(model)) return res.writeHead(400).end();
     res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store' });
@@ -87,6 +103,59 @@ const server = createServer(async (req, res) => {
     const content = Array.isArray(last.content)
       ? last.content.map((x) => x.text).join('')
       : String(last.content);
+    if (assistants) {
+      if (last.role === 'user' && content.includes('本地桌面请求测试')) {
+        if (!tools?.some(t => t.function?.name === 'computer_use')) return done('stop');
+        emit({tool_calls:[{index:0, id:'call_' + randomUUID(), type:'function', function:{
+          name:'computer_use', arguments: JSON.stringify({ goal:'选择预览按钮' })
+        }}]});
+        return done('tool_calls');
+      }
+      if (last.role === 'tool' && content.includes('cancelled')) {
+        emit({content:'已取消桌面操作'});
+        return done('stop');
+      }
+      const aux = messages[0]?.content || '';
+      if (aux.startsWith('Choose one numbered control')) {
+        const request=JSON.parse(content);
+        if (tools?.length || messages.length!==2 || !last.content.some(c=>c.type==='image_url') ||
+          body.includes('PRIVATE_DRAFT') || body.includes('Private field') || request.controls.some(c=>c.label) ||
+          request.goal!=='选择预览按钮' || model!=='Echo') return res.destroy();
+        computerFixture.plans=(computerFixture.plans||0)+1;
+        emit({content:JSON.stringify({index:request.controls.find(c=>c.action==='click').index})});
+        return done('stop');
+      }
+      const kind = aux.startsWith('Predict one short') ? 'prediction' : aux.startsWith('Describe each') ? 'vision' : '';
+      if (kind) {
+        if (tools?.length || messages.length !== 2 || body.includes('PRIVATE_DRAFT')) return res.destroy();
+        if (kind === 'vision' && !last.content.some(c => c.type === 'image_url')) return res.destroy();
+        if (kind === 'vision' && body.includes('image/jpeg')) {
+          if (model!=='Echo' || body.includes('Lumen') || last.content.length!==2)
+            return res.destroy();
+          computerFixture.requests++;
+        }
+        if (kind === 'prediction' && content.includes('延迟')) await new Promise(r => setTimeout(r,1200));
+        emit({content:kind === 'prediction' ? '先用 ' + model + ' 检查一下移动端布局。' : model + ' 识别到一张示例图。'});
+      } else {
+        emit({content:'已经整理好待检查的界面。接下来可以检查移动端布局。'});
+      }
+      return done('stop');
+    }
+    if (workflow && last.role === 'user' && content.includes('测试滚动')) {
+      emit({content:'滚动段落\n\n'.repeat(40)});
+      await new Promise(r => setTimeout(r, 2500));
+      emit({content:'更多文字\n\n'.repeat(20) + '滚动结束'});
+      return done('stop');
+    }
+    if (last.role === 'user' && content.includes('测试提问')) {
+      emit({tool_calls:[{index:0, id:'call_' + randomUUID(), type:'function', function:{
+        name:'ask_user', arguments: JSON.stringify({ questions:[
+          { prompt:'先优化哪个界面？', options:['对话页','侧栏'], recommended:0 },
+          { prompt:'需要检查哪些主题？', options:['浅色','深色'], multiple:true }
+        ] })
+      }}]});
+      return done('tool_calls');
+    }
     if (last.role === 'user' && content.includes('测试审批')) {
       emit({
         tool_calls: [
@@ -204,7 +273,7 @@ server.listen(0, '127.0.0.1', () => {
       );
     });
   if (check) {
-    setTimeout(() => app.exit(1), workflow ? 75000 : 20000);
+    setTimeout(() => app.exit(1), workflow || assistants ? 75000 : 20000);
     app.once('browser-window-created', (_, win) => {
       win.hide();
       win.webContents.once('did-finish-load', () =>
@@ -227,6 +296,35 @@ server.listen(0, '127.0.0.1', () => {
               await win.webContents.executeJavaScript('document.body.innerText.slice(-400)'),
             );
             return app.exit(1);
+          }
+          if (assistants) {
+            try {
+              if (process.platform === 'win32') {
+                win.isFocused = () => true;
+                computerFixture.pointer = 0;
+                // Some headless Windows sessions return an empty hidden-window frame.
+                // Use only synthetic page content, never the user's desktop.
+                const frame = await win.webContents.capturePage();
+                if (frame.isEmpty()) {
+                  const url = await win.webContents.executeJavaScript(`(() => {
+                    const c = document.createElement('canvas');
+                    c.width = 900; c.height = 500;
+                    const g = c.getContext('2d');
+                    g.fillStyle = '#edf4ff'; g.fillRect(0,0,900,500);
+                    g.fillStyle = '#154578'; g.font = '28px sans-serif'; g.fillText('Lumen Lab',48,76);
+                    return c.toDataURL();
+                  })()`);
+                  computerFixture.frame = require('electron').nativeImage.createFromDataURL(url);
+                  log('Hidden lab returned an empty capture, using synthetic Lumen frame');
+                } else computerFixture.frame = frame.resize({width:900});
+                if (computerFixture.frame.isEmpty()) throw Error('Empty test frame');
+              }
+              await require('./assistant-check.cjs')(win, log, computerFixture);
+              return app.exit(0);
+            } catch (err) {
+              console.error('Assistant check failed', err.message);
+              return app.exit(1);
+            }
           }
           if (workflow) {
             try {
@@ -284,7 +382,22 @@ server.listen(0, '127.0.0.1', () => {
       );
     });
   }
-  require('../../dist-electron/main.cjs');
+  if (!assistants || process.platform !== 'win32') return require('../../dist-electron/main.cjs');
+  // Electron's screen is a lazy proxy. Supply a deterministic cursor only to the hidden lab bundle.
+  const Module = require('node:module');
+  const original = Module._load;
+  const lab = Object.create(require('electron'));
+  const display = Object.create(require('electron').screen);
+  Object.defineProperty(display, 'getCursorScreenPoint', { value: () => ({ x:computerFixture.pointer,y:0 }) });
+  Object.defineProperty(lab, 'screen', { value: display });
+  const main = require.resolve('../../dist-electron/main.cjs');
+  try {
+    Module._load = function(id, parent, ...rest) {
+      if (id === 'electron' && parent?.filename === main) return lab;
+      return original.call(this,id,parent,...rest);
+    };
+    require(main);
+  } finally { Module._load = original; }
 });
 app.on('before-quit', () => {
   server.close();

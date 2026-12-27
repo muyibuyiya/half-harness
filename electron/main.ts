@@ -1,3 +1,4 @@
+import { getAllowedEfforts, inferReasoningProfile } from './core/reasoning';
 import type { RemoteIntent, RemoteReceipt } from '../shared/remoteBeta';
 import {randomUUID as remoteId} from 'node:crypto';
 import {
@@ -48,6 +49,7 @@ import {
 import type { HarnessConfig, ThemeMode } from './core/types';
 import { AppUpdater } from './core/updater';
 import { UsageStore } from './core/usageStore';
+import { registerComputerIpc } from './ipc/registerComputerIpc';
 import { registerPaneIpc } from './ipc/registerPaneIpc';
 import { registerPluginsMcpIpc } from './ipc/registerPluginsMcpIpc';
 import { registerRuntimeIpc } from './ipc/registerRuntimeIpc';
@@ -574,7 +576,8 @@ registerPluginsMcpIpc({
   getWorkspaceStore: () => workspaceStore
 });
 
-registerPaneIpc({
+const assistant = registerPaneIpc({
+  recordUsage: record => usageStore?.record(record),
   getMainWindow: () => mainWindow,
   getConfig: () => currentConfig,
   getWorkspaceStore: () => workspaceStore,
@@ -614,6 +617,10 @@ app.whenReady().then(async () => {
   const packagedFlags = app.isPackaged && process.platform === 'win32'
     ? JSON.parse(readFileSync(path.join(app.getAppPath(), 'package.json'), 'utf8')) : {};
   const packagedBeta = packagedFlags.hhRemoteBeta === true;
+  registerComputerIpc({
+    enabled: process.platform === 'win32' && (!app.isPackaged || packagedBeta),
+    window: () => mainWindow, config: () => currentConfig, store: () => workspaceStore.getData(), assistant
+  });
   const unifiedRelay = packagedBeta && packagedFlags.hhUnifiedRelay === true;
   currentConfig.updateChannel ??= packagedBeta ? 'beta' : 'stable';
   appUpdater.setChannel(currentConfig.updateChannel, packagedBeta);
@@ -677,7 +684,10 @@ app.whenReady().then(async () => {
         },
         models: () => currentConfig.endpoints
           .filter(ep => ep.enabled && ep.protocol !== 'local-cli')
-          .flatMap(ep => ep.models.filter(m => m.enabled).map(m => ({endpointId:ep.id,model:m.id}))),
+          .flatMap(ep => ep.models.filter(m => m.enabled).map(m => ({
+            endpointId: ep.id, model: m.id,
+            efforts: getAllowedEfforts(m.reasoningProfile ?? inferReasoningProfile(m.id, ep.protocol))
+          }))),
         getStore: () => workspaceStore.getData(),
         connect: (notify: (message:string)=>void) => enrollment ? enrollment.connect(notify) : packagedBeta
           ? transport.deviceBridge(path.join(app.getAppPath(), 'scripts/remote-beta/hh-tunwg.exe'),

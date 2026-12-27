@@ -74,7 +74,8 @@ export const EnsembleHeaderBar: React.FC<{
             const ep = config.endpoints.find((e) => e.id === p.endpointId);
             const isOrch = p.role === 'orchestrator';
             const isFocused = focusMode && focusedPaneId === p.id;
-            const needsApproval = Boolean(p.pendingApproval);
+            const needsApproval = Boolean(p.pendingApproval || p.questions?.length);
+            const attention = p.pendingApproval ? '待审批' : '待回答';
             return (
               <button
                 type="button"
@@ -96,7 +97,7 @@ export const EnsembleHeaderBar: React.FC<{
                         : '1px solid var(--hh-border)',
                   color: isFocused ? 'var(--hh-accent-fg)' : 'var(--hh-fg)'
                 }}
-                title={`${p.handle} · ${p.model || '未选模型'} · ${needsApproval ? '等待审批' : p.running ? p.focus || '运行中' : '就绪'}${focusMode ? '（点击切换聚焦席位）' : ''}`}
+                title={`${p.handle} · ${p.model || '未选模型'} · ${needsApproval ? attention : p.running ? p.focus || '运行中' : '就绪'}${focusMode ? '（点击切换聚焦席位）' : ''}`}
               >
                 {p.running ? (
                   <Loader2
@@ -129,10 +130,13 @@ export const EnsembleHeaderBar: React.FC<{
                     className="rounded-full px-1.5 text-[10px] font-semibold"
                     style={{ backgroundColor: 'var(--hh-amber-bg)', color: 'var(--hh-amber)' }}
                   >
-                    待审批
+                    {attention}
                   </span>
                 )}
-                {p.model && (
+                {!needsApproval && p.running && p.focus && !isFocused && (
+                  <span className="max-w-[110px] truncate text-[11px] text-[var(--hh-accent)]">{p.focus}</span>
+                )}
+                {p.model && (!p.running || isFocused) && (
                   <>
                     <ModelBrandIcon modelId={p.model} providerName={ep?.name} size={13} />
                     <span

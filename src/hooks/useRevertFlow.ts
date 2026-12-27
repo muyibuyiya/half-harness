@@ -32,6 +32,9 @@ export function useRevertFlow(deps: {
 
   const handleRequestRevert = (paneId: string, message: ChatMessage) => {
     const targetPane = panesRef.current.find((p) => p.id === paneId);
+    // Inline instructions share the original turn's file checkpoint.
+    if (message.instructionFor)
+      message = targetPane?.messages.find(m => m.id === message.instructionFor) ?? message;
     const wasRunning = Boolean(targetPane?.running);
     if (wasRunning) {
       void window.halfHarness.abortPane(paneId);

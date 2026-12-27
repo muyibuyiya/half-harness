@@ -10,6 +10,8 @@ const ReactMarkdown = React.lazy(async () => {
 });
 
 const CodeBlock: React.FC<{ language?: string; code: string }> = ({ language, code }) => {
+  const [full, expand] = useState(false);
+  const long = code.length > 3200 || code.split('\n', 25).length >= 25;
   const [copied, setCopied] = useState(false);
 
   const handleCopy = () => {
@@ -34,6 +36,9 @@ const CodeBlock: React.FC<{ language?: string; code: string }> = ({ language, co
         }}
       >
         <span className="hh-code-font">{language || '代码块'}</span>
+        {long && <button type="button" aria-expanded={full} onClick={() => expand(!full)} className="hover:underline">
+          {full ? '收起代码' : '展开全部代码'}
+        </button>}
         <button
           type="button"
           onClick={handleCopy}
@@ -44,12 +49,18 @@ const CodeBlock: React.FC<{ language?: string; code: string }> = ({ language, co
           <span>{copied ? '已复制' : '复制'}</span>
         </button>
       </div>
-      <pre className="hh-code-font m-0 overflow-x-auto p-3 text-[12.5px] leading-[1.6]">
+      <pre className={'hh-code-font m-0 overflow-auto p-3 text-[12.5px] leading-[1.6] ' + (long && !full ? 'max-h-80' : '')}>
         <code>{code}</code>
       </pre>
     </div>
   );
 };
+
+function FencedCode({ children }: { children?: React.ReactNode }) {
+  if (!React.isValidElement<{className?: string; children?: React.ReactNode}>(children)) return <pre>{children}</pre>;
+  const { className, children: raw } = children.props;
+  return <CodeBlock language={/language-([^\s]+)/.exec(className || '')?.[1]} code={String(raw ?? '').replace(/\n$/, '')}/>;
+}
 
 /**
  * 1. Disable CommonMark 4-space indented code blocks outside fenced ``` blocks so natural
@@ -119,6 +130,7 @@ export const MarkdownRenderer: React.FC<{
       <React.Suspense fallback={<div className="whitespace-pre-wrap">{content}</div>}>
         <ReactMarkdown
           components={{
+            pre: FencedCode,
             a({ href, children, ...props }) {
               return (
                 <a
@@ -137,11 +149,6 @@ export const MarkdownRenderer: React.FC<{
             },
             code({ className, children, ...props }) {
               const raw = String(children ?? '');
-              const match = /language-(\w+)/.exec(className || '');
-              const isBlock = Boolean(match) || raw.includes('\n');
-              if (isBlock) {
-                return <CodeBlock language={match?.[1]} code={raw.replace(/\n$/, '')} />;
-              }
               const trimmed = raw.trim();
               if (FILE_EXT_RE.test(trimmed)) {
                 if (onOpenFile) {

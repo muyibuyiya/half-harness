@@ -1,3 +1,5 @@
+import { computerTasks, computerTool } from './computerTask';
+import { askUserTool, type QuestionSet } from '../../shared/questions';
 import crypto from 'node:crypto';
 import path from 'node:path';
 import { parseSuggestion,proposalTool } from '../../shared/ensembleSuggestions';
@@ -8,7 +10,8 @@ import type { ModelCatalog } from './catalog';
 import { cliSessionStore } from './cliSessionStore';
 import type { McpManager } from './mcp';
 import { allowedModel, validWorkerPool, workerLimit } from '../../shared/team';
-import { evaluateToolPolicy } from './policy';
+import type { RunInstruction } from '../../shared/types';
+import { evaluateToolPolicy, leastAuthority } from './policy';
 import { buildSystemPrompt, DEFAULT_PROMPT_PROFILES } from './prompts';
 import { InferenceRun, singleInference } from './runtimeHost';
 import { scheduler } from './scheduler';
@@ -194,6 +197,8 @@ function countDiffStats(diff: string): { additions: number; deletions: number } 
 }
 
 export interface PaneRunContext {
+  localComputer?: boolean;
+  questions?: import('./questions').QuestionBroker;
   paneId: string;
   handle: string;
   endpointId: string | null;
@@ -208,6 +213,7 @@ export interface PaneRunContext {
   canInvite?:()=>boolean;
   taskId?:string;
   checkStart?:()=>void;
+  onInstructions?: (assistant: string, items: LlmMessage[]) => void;
   promptProfileId: string;
   role: PaneRole;
   relayDepth: number;
@@ -248,6 +254,20 @@ export class AgentRunner {
   private approvalDirectory?: string;
   private sessionAutoApproved = new Set<string>();
   get currentRunId(){return this.isRunning ? this.activeRun?.id : undefined}
+  private instructions?: Map<string, RunInstruction>;
+
+  instruct(input: RunInstruction): boolean {
+    const pending = this.instructions;
+    if (!pending || this.abortController?.signal.aborted || !input.id ||
+        input.run !== this.currentRunId || input.cid !== this.activeConversationId) return false;
+    if (/^(remote-)?answer-/.test(input.id)) return false;
+    if (input.text === undefined) return pending.delete(input.id);
+    if (pending.size >= 20 || pending.has(input.id) ||
+        (!input.text.trim() && !input.images?.length)) return false;
+    pending.set(input.id, input);
+    return true;
+  }
+
   private activeRun?: { id: string; sequence: number; taskId?: string };
   private activeConversationId: string | null = null;
   public isRunning = false;
@@ -331,7 +351,7 @@ export class AgentRunner {
 
     const runId = crypto.randomUUID();
     this.activeRun = { id: runId, sequence: 0, taskId: ctx.taskId };
-    const messageId = crypto.randomUUID();
+    let messageId = crypto.randomUUID();
 
     if (!endpoint || (ctx.temporary && endpoint.id !== ctx.endpointId)) {
       this.emit({
@@ -400,6 +420,35 @@ export class AgentRunner {
     });
     const priority = ctx.unattended ? 3 : ctx.relayDepth > 0 ? 2 : ctx.taskId ? 1 : 0;
     let release: (() => void) | undefined;
+    const pending = new Map<string, RunInstruction>();
+    if (endpoint.protocol !== 'local-cli' && !ctx.temporary && !ctx.unattended)
+      this.instructions = pending;
+    const broker = this.instructions && ctx.conversationId ? ctx.questions : undefined;
+    const outstanding = new Map<string, { set: QuestionSet; done: Promise<void> }>();
+    const reportQuestions = () => this.emit({ type: 'questions', paneId: ctx.paneId,
+      questions: [...outstanding.values()].map(item => item.set) });
+    const clearQuestions = () => broker?.cancel(runId);
+    signal.addEventListener('abort', clearQuestions, { once: true });
+    const acquire = () => scheduler.acquire({
+      type: 'agent', automation: ctx.unattended,
+      group: ctx.relayDepth > 0 ? ctx.conversationId ?? 'draft' : undefined
+    }, signal, priority);
+    class DecisionResumeError extends Error {}
+    const waitForAnswer = async (done: Promise<unknown>) => {
+      // Waiting on a person must not consume an agent slot.
+      release?.();
+      release = undefined;
+      await done;
+      signal.throwIfAborted();
+      this.emit({ type: 'focus', paneId: ctx.paneId, focus: '等待执行名额' });
+      try {
+        release = await acquire();
+        signal.throwIfAborted();
+        ctx.checkStart?.();
+      } catch (error) {
+        throw new DecisionResumeError(error instanceof Error ? error.message : String(error));
+      }
+    };
     ledger.begin(runId, ctx);
 
     this.emit({
@@ -505,15 +554,7 @@ export class AgentRunner {
 
     try {
       this.emit({ type: 'focus', paneId: ctx.paneId, focus: '等待执行名额' });
-      release = await scheduler.acquire(
-        {
-          type: 'agent',
-          automation: ctx.unattended,
-          group: ctx.relayDepth > 0 ? ctx.conversationId ?? 'draft' : undefined
-        },
-        signal,
-        priority
-      );
+      release = await acquire();
       signal.throwIfAborted();
       ctx.checkStart?.();
       beforeSend?.();
@@ -523,9 +564,14 @@ export class AgentRunner {
       let proposed=false;
       const offer = !ctx.temporary && !ctx.taskId && !ctx.unattended && !ctx.relayDepth && !!ctx.userMessageId &&
         endpoint.protocol!=='local-cli' && this.collab.recommend?.(ctx,request);
+      let allowComputer = !!(computerTasks.host && ctx.localComputer && ctx.conversationId &&
+        !ctx.temporary && !ctx.taskId && !ctx.unattended && !ctx.relayDepth && ctx.executionMode === 'execute' &&
+        ctx.approvalMode !== 'read-only' && ctx.delegationLimit !== 'read-only' && endpoint.protocol !== 'local-cli');
       const collabTools = [
+        ...(allowComputer ? [computerTool] : []),
         ...(offer?[proposalTool]:[]),
         ...COLLAB_TOOLS,
+        ...(broker ? [askUserTool] : []),
         ...(ctx.projectId && ctx.conversationId && !ctx.unattended && endpoint.protocol !== 'local-cli' &&
             promptProfile.includeWorkspaceRules && this.collab.memory ? MEMORY_TOOLS : []),
         ...(this.collab.listTasks && ctx.conversationId
@@ -536,7 +582,7 @@ export class AgentRunner {
       const allTools: ToolDefinition[] = [...BUILTIN_TOOLS, ...pluginTools, ...collabTools, ...mcpTools];
       const toolMap = new Map(allTools.map((t) => [t.name, t]));
 
-      const basePrompt = buildSystemPrompt({
+      const makeBasePrompt = () => buildSystemPrompt({
         profile: promptProfile,
         workspaceDir: pinnedWorkspaceDir,
         defaultScratchDir: config.defaultScratchDir,
@@ -558,6 +604,8 @@ export class AgentRunner {
         isolated: !!ctx.workspaceId
       });
 
+      let basePrompt = makeBasePrompt();
+      let segmentStart = 0;
       let workingMessages: LlmMessage[] = history.map((m, idx) =>
         idx === history.length - 1 && m.role === 'user'
           ? { ...m, content: expandFileMentions(pinnedWorkspaceDir, m.content, !!ctx.workspaceId) }
@@ -654,6 +702,30 @@ export class AgentRunner {
       for (let step = 0; step < MAX_STEPS; step++) {
         if (signal.aborted || loopGuardAborted) break;
         beforeSend?.();
+        // Never insert user content between a tool call and its results. Split the
+        // visible answer, retaining one run, step budget, usage and checkpoint.
+        if (pending.size) {
+          const batch = [...pending.values()];
+          if (batch.some(i => /^(remote-)?answer-/.test(i.id))) ctx.checkStart?.();
+          pending.clear();
+          if (batch.some(i => i.id.startsWith('remote-'))) {
+            allowComputer = false;
+            ctx.approvalMode = leastAuthority(ctx.approvalMode, ctx.delegationLimit ?? 'ask', 'ask');
+            ctx.delegationLimit = ctx.approvalMode;
+            this.resetSessionApprovals();
+            basePrompt = makeBasePrompt();
+          }
+          const items = batch.map(i => ({
+            id: i.id, instructionFor: snapshotTurnTag, role: 'user' as const, content: i.text!, images: i.images, createdAt: Date.now()
+          }));
+          const messages = items.map(({content, images}) => ({role: 'user' as const, content, images}));
+          workingMessages.push(...messages);
+          ctx.onInstructions?.(lastAssistantText.slice(segmentStart), messages);
+          segmentStart = lastAssistantText.length;
+          const previousId = messageId;
+          messageId = crypto.randomUUID();
+          this.emit({ type: 'instructions_applied', paneId: ctx.paneId, previousId, messageId, items });
+        }
         totalSteps++;
         const stepStartAt = Date.now();
         let stepFirstTokenAt: number | null = null;
@@ -805,6 +877,12 @@ export class AgentRunner {
             lastAssistantText += turn.text;
             this.emit({ type: 'text_delta', paneId: ctx.paneId, messageId, delta: turn.text });
           }
+          if (!pending.size && outstanding.size) {
+            this.emit({ type: 'focus', paneId: ctx.paneId, focus: '等待你的回答' });
+            await waitForAnswer(Promise.race([...outstanding.values()].map(v => v.done)));
+          }
+          if (pending.size && step + 1 < MAX_STEPS) continue;
+          if (outstanding.size || pending.size) throw Error('已达到最大步数，请重新提交。');
           break;
         }
 
@@ -841,7 +919,41 @@ export class AgentRunner {
             if (ctx.workspaceId && tc.args.path !== undefined)
               checkWorktreePath(effectiveWorkspaceDir, tc.args.path);
             let inspection: unknown;
-            if (
+            if (isCollabTool && tc.name === 'computer_use') {
+              if (!allowComputer || !ctx.conversationId || step + 1 >= MAX_STEPS) throw Error('Desktop proposal unavailable');
+              allowComputer = false;
+              ctx.checkStart?.();
+              const report = await computerTasks.propose(ctx.conversationId, ctx.paneId, tc.args.goal, signal);
+              signal.throwIfAborted();
+              inspection = { ...report, instruction: 'Only the local user can verify completion. Do not retry or assume success.' };
+            } else if (isCollabTool && tc.name === 'ask_user') {
+              if (!broker || !ctx.conversationId || step + 1 >= MAX_STEPS) throw Error('Question unavailable');
+              let settle!: () => void;
+              const done = new Promise<void>(resolve => { settle = resolve; });
+              const set = broker.ask(ctx.conversationId, runId, tc.args.questions, {
+                pane: ctx.paneId,
+                deliver: (text, remote) => {
+                  outstanding.delete(set.id);
+                  if (text) {
+                    const id = (remote ? 'remote-answer-' : 'answer-') + set.id;
+                    pending.set(id, { cid: ctx.conversationId!, run: runId, id, text });
+                  }
+                  reportQuestions();
+                  settle();
+                }
+              });
+              if (!outstanding.has(set.id)) {
+                outstanding.set(set.id, { set, done });
+                reportQuestions();
+              }
+              if (tc.args.wait !== false) {
+                this.emit({ type: 'focus', paneId: ctx.paneId, focus: '等待你的回答' });
+                await waitForAnswer(outstanding.get(set.id)!.done);
+              }
+              inspection = outstanding.has(set.id)
+                ? { status: 'pending', instruction: 'Continue independent work. Do not ask again.' }
+                : { status: 'answered', instruction: 'See the following user message. Tool permissions are unchanged.' };
+            } else if (
               isCollabTool &&
               tc.name === 'spawn_pane' &&
               (proposed || turn.toolCalls.some((c) => c.name === 'propose_ensemble'))
@@ -1118,6 +1230,7 @@ export class AgentRunner {
             if (ctx.unattended) verificationError = msg;
             record.finishedAt = Date.now();
             this.emit({ type: 'tool_update', paneId: ctx.paneId, messageId, toolCall: { ...record } });
+            if (err instanceof DecisionResumeError) throw err;
             return {
               role: 'tool',
               toolCallId: tc.id,
@@ -1424,6 +1537,7 @@ export class AgentRunner {
         }
       }
 
+      this.instructions = undefined;
       if (inference.interruption) throw inference.interruption;
       inference.close();
       if (!signal.aborted && (loopGuardAborted || workingMessages.at(-1)?.role === 'tool')) {
@@ -1487,6 +1601,7 @@ export class AgentRunner {
         error: signal.aborted ? undefined : verificationError
       });
     } catch (err) {
+      this.instructions = undefined;
       const failed = inference.interruption;
       const aborted = signal.aborted && !failed;
       const msg = failed?.message ?? (err instanceof Error ? err.message : String(err));
@@ -1510,6 +1625,8 @@ export class AgentRunner {
         error: aborted ? undefined : msg
       });
     } finally {
+      signal.removeEventListener('abort', clearQuestions);
+      clearQuestions();
       inference.close();
       release?.();
       ledger.finish(runId);

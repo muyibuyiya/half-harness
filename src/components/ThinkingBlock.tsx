@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
 import { Brain, ChevronDown, ChevronRight } from 'lucide-react';
 
 export const ThinkingBlock: React.FC<{
@@ -6,14 +6,8 @@ export const ThinkingBlock: React.FC<{
   durationMs?: number;
   isStreaming: boolean;
 }> = ({ reasoning, durationMs, isStreaming }) => {
-  const [expanded, setExpanded] = useState(isStreaming);
-
-  // Auto-collapse smoothly once final answer begins / finishes streaming
-  useEffect(() => {
-    if (!isStreaming) {
-      setExpanded(false);
-    }
-  }, [isStreaming]);
+  const [choice, setExpanded] = useState<boolean>();
+  const expanded = choice ?? isStreaming;
 
   if (!reasoning.trim()) return null;
 
@@ -28,7 +22,8 @@ export const ThinkingBlock: React.FC<{
     <div className="mb-2.5">
       <button
         type="button"
-        onClick={() => setExpanded((v) => !v)}
+        aria-expanded={expanded}
+        onClick={() => setExpanded(!expanded)}
         className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[12px] font-medium transition"
         style={{
           backgroundColor: 'var(--hh-well)',
@@ -50,7 +45,7 @@ export const ThinkingBlock: React.FC<{
 
       {expanded && (
         <div
-          className="mt-2 max-h-64 overflow-y-auto rounded-xl px-3.5 py-2.5 text-[12.5px] leading-6 whitespace-pre-wrap"
+          className="mt-2 max-h-64 overflow-y-auto break-words rounded-xl px-3.5 py-2.5 text-[12.5px] leading-6 whitespace-pre-wrap"
           style={{
             backgroundColor: 'var(--hh-well)',
             borderLeft: '2.5px solid var(--hh-accent)',

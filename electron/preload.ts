@@ -133,6 +133,11 @@ export interface HalfHarnessApi {
     interruptRunId?:string,
     remote?: boolean
   ) => Promise<{ ok: boolean }>;
+  computer: import('../shared/computer').ComputerAPI;
+  requestAssistant: (req: import('../shared/assistantModels').AssistantRequest) => Promise<string>;
+  cancelAssistant: (id: string) => void;
+  answerQuestions: (paneId: string, input: import('../shared/questions').AnswerInput) => Promise<{ ok: boolean }>;
+  instructPane: (paneId: string, input: import('../shared/types').RunInstruction) => Promise<{ ok: boolean }>;
   abortPane: (paneId: string, expected?: {cid:string;run:string}) => Promise<{ ok: boolean }>;
   clearPane: (paneId: string) => Promise<{ ok: boolean }>;
   compactPane: (
@@ -352,6 +357,39 @@ const api: HalfHarnessApi = {
   removePane: (paneId) => ipcRenderer.invoke('pane:remove', paneId),
   runPane: (paneId, descriptor, history, relayDepth, userMessageId, conversationId, interruptRunId, remote) =>
     ipcRenderer.invoke('pane:run', paneId, descriptor, history, relayDepth, userMessageId, conversationId, interruptRunId, remote),
+  computer: {
+    onProposal: listener => {
+      const receive = (_: Electron.IpcRendererEvent, proposal: import('../shared/computer').ComputerProposal) => listener(proposal);
+      ipcRenderer.on('computer:proposal', receive);
+      return () => ipcRenderer.removeListener('computer:proposal', receive);
+    },
+    onDismiss: listener => {
+      const receive = (_: Electron.IpcRendererEvent, id: string) => listener(id);
+      ipcRenderer.on('computer:dismiss', receive);
+      return () => ipcRenderer.removeListener('computer:dismiss', receive);
+    },
+    decline: id => ipcRenderer.send('computer:decline', id),
+    available: () => ipcRenderer.invoke('computer:available'),
+    controls: id => ipcRenderer.invoke('computer:controls', id),
+    suggest: (id, goal) => ipcRenderer.invoke('computer:suggest', id, goal),
+    next: (id, round) => ipcRenderer.invoke('computer:next', id, round),
+    execute: (id, index, text, round, count) => ipcRenderer.invoke('computer:execute', id, index, text, round, count),
+    ocr: (id, locale) => ipcRenderer.invoke('computer:ocr', id, locale),
+    classify: (action, label, text) => ipcRenderer.invoke('computer:classify', action, label, text),
+    list: (id, kind, target, proposalId) => ipcRenderer.invoke('computer:list', id, kind, target, proposalId),
+    preview: (id, token) => ipcRenderer.invoke('computer:preview', id, token),
+    describe: (id, locale) => ipcRenderer.invoke('computer:describe', id, locale),
+    stop: id => ipcRenderer.send('computer:stop', id),
+    onStop: listener => {
+      const receive = (_: Electron.IpcRendererEvent, id: string) => listener(id);
+      ipcRenderer.on('computer:stopped', receive);
+      return () => ipcRenderer.removeListener('computer:stopped', receive);
+    }
+  },
+  requestAssistant: req => ipcRenderer.invoke('assistant:request', req),
+  cancelAssistant: id => ipcRenderer.send('assistant:cancel', id),
+  answerQuestions: (paneId, input) => ipcRenderer.invoke('pane:answer', paneId, input),
+  instructPane: (paneId, input) => ipcRenderer.invoke('pane:instruct', paneId, input),
   abortPane: (paneId,expected) => ipcRenderer.invoke('pane:abort', paneId,expected),
   clearPane: (paneId) => ipcRenderer.invoke('pane:clear', paneId),
   compactPane: (paneId, descriptor, history) =>

@@ -318,6 +318,87 @@ test('remote controls enforce scope, current run, decision and duplicate IDs', a
   assert.equal(calls.length, 3);
 });
 
+test('remote model and instruction controls require a current pane, valid effort and live run', async t => {
+  const { workspaceSource } = await import('./saved.mjs');
+  const pane = {id:'x', endpointId:'private-a', model:'Same', reasoningEffort:'off', messages:[]};
+  const store = {projects:[{id:'p'}], conversations:[{id:'c',projectId:'p',panes:[pane]}]};
+  const calls = [];
+  const source = workspaceSource({
+    dir: temporary(t), ids:['p'], getStore:()=>store, access:'chat',
+    models: () => ['private-a','private-b'].map(endpointId => ({
+      endpointId, model:'Same', efforts:['off','high'], apiKey:'private-key', baseUrl:'private-url'
+    })),
+    dispatch: async cmd => {
+      if (cmd.kind === 'queue') return {ok:true,info:[{pid:'x',locked:false}]};
+      calls.push(cmd);
+      return {ok:true};
+    }
+  });
+  const {workspace:w} = await source.view(undefined, undefined, 'a');
+  assert.ok(!JSON.stringify(w).includes('private'));
+  const p = w.control.panes[0];
+  const [first, second] = w.control.models;
+  assert.notEqual(first.key, second.key);
+  assert.notEqual(first.label, second.label);
+  assert.equal(p.current, first.key);
+  assert.equal(p.locked, false);
+  const cmd = {id:'choose-new-model',kind:'configure',thread:w.active,pane:p.key,run:null,
+    target:second.key,model:p.model,effort:'high',revision:p.revision};
+  for (const patch of [{target:'private-b'}, {effort:'max'}, {revision:undefined}, {revision:'stale'}])
+    assert.equal(await source.action({...cmd,...patch},'a'),undefined);
+  pane.reasoningEffort = 'high';
+  assert.equal(await source.action(cmd,'a'),undefined);
+  pane.reasoningEffort = 'off';
+  assert.ok(await source.action(cmd,'a'));
+  assert.deepEqual(calls[0].target, {endpointId:'private-b',model:'Same',effort:'high'});
+  assert.equal(await source.action(cmd,'a'),undefined);
+  const append = {...cmd,kind:'append',id:'add-instruction',text:'follow up'};
+  assert.equal(await source.action(append,'a'),undefined);
+  const event = {type:'run_start',paneId:'x',conversationId:'c',runId:'live',messageId:'m'};
+  source.event(event);
+  const {run,locked} = source.snapshot().workspace.control.panes[0];
+  assert.equal(locked,true);
+  assert.equal(await source.action({...cmd,run,id:'another-change'},'a'),undefined);
+  assert.equal(await source.action(append,'a'),undefined);
+  assert.ok(await source.action({...append,run},'a'));
+  assert.equal(calls[1].run,'live');
+  assert.equal(calls[1].target,undefined);
+  source.event({...event,type:'run_end'});
+  assert.equal(await source.action({...append,run,id:'stale-instruction'},'a'),undefined);
+  assert.equal(calls.length,2);
+});
+
+test('questions follow live runs, hide internal IDs and cannot grant approvals', async t => {
+  const { workspaceSource } = await import('./saved.mjs');
+  const pane = {id:'x',model:'One',messages:[]};
+  const store = {projects:[{id:'p'}], conversations:[{id:'c',projectId:'p',panes:[pane]}]};
+  const calls = [];
+  const set = {id:'private-question', questions:[{prompt:'Color?',options:[],multiple:false}]};
+  const options = {dir:temporary(t), ids:['p'], getStore:()=>store, access:'chat',
+    dispatch: async cmd => {
+      if (cmd.kind === 'queue') return {ok:true, runs:[{pid:'x',run:'private-run'}],
+        info:[{pid:'x',questions:[set]}]};
+      calls.push(cmd);
+      return {ok:true};
+    }};
+  const source = workspaceSource(options);
+  const {workspace:w} = await source.view(undefined,undefined,'mobile');
+  assert.ok(!JSON.stringify(w).includes('private-'));
+  const p = w.control.panes[0];
+  const cmd = {kind:'answer',id:'send-decision',thread:w.active,pane:p.key,run:p.run,model:p.model,
+    revision:p.revision,request:p.questions[0].key,answers:[{choices:[],text:'blue'}],note:''};
+  for (const bad of [{kind:'approve'},{run:null},{request:set.id},{revision:'old'},{answers:[]}])
+    assert.equal(await source.action({...cmd,...bad},'mobile'),undefined);
+  assert.ok(await source.action(cmd,'mobile'));
+  assert.equal(calls[0].kind,'answer');
+  assert.equal(calls[0].request,set.id);
+  assert.equal(await source.action(cmd,'mobile'),undefined);
+  source.event({type:'questions',paneId:'x',conversationId:'c',stamp:{runId:'private-run'},questions:[]});
+  assert.equal(await source.action({...cmd,id:'stale-answer'},'mobile'),undefined);
+  assert.equal(calls.length,1);
+  assert.equal(workspaceSource({...options,access:'read'}).snapshot().workspace.control,undefined);
+});
+
 test('resuming a running pane isolates each device queue and invalidates its view', async (t) => {
   const { workspaceSource } = await import('./saved.mjs');
   const store = {

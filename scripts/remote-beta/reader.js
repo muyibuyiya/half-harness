@@ -1,3 +1,20 @@
+function activityLabels(tools) {
+  const names = { read_file:'读取文件', read_document:'读取文档', grep_files:'检索代码', edit_file:'编辑文件',
+    write_file:'写入文件', list_dir:'浏览目录', web_search:'网页搜索', fetch_url:'抓取网页' };
+  const lines = [];
+  for (let i=0; i<tools.length;) {
+    const t = tools[i];
+    let j = i + 1;
+    const label = Object.hasOwn(names, t.name) && names[t.name];
+    if (label && t.status === 'done') {
+      while (j < tools.length && tools[j].name === t.name && tools[j].status === 'done') j++;
+      if (j-i > 1) lines.push(label + ' × ' + (j-i));
+    }
+    i = j;
+  }
+  return lines;
+}
+
 // Patch only changed rows so an incoming response doesn't reset other panes.
 export function updatePage(p, record, render) {
   const { page } = p;
@@ -28,6 +45,12 @@ export function updatePage(p, record, render) {
         bubble.className = 'mine';
         bubble.textContent = m.content;
         el.append(bubble);
+        if (m.added) {
+          const note = document.createElement('div');
+          note.className = 'addedInstruction';
+          note.textContent = m.answer ? '已回答' : '已追加到本轮';
+          el.append(note);
+        }
       } else {
         el.className = 'markdown';
         render(el, m.content);
@@ -35,8 +58,11 @@ export function updatePage(p, record, render) {
         if (activity && (activity.tools.length || activity.files.length)) {
           const details = document.createElement('details');
           const title = document.createElement('summary');
+          const failures = activity.tools.filter(t => ['error','rejected'].includes(t.status)).length;
+          const batches = activityLabels(activity.tools);
           title.textContent = [
-            activity.tools.length && activity.tools.length + ' 次工具调用',
+            batches[0] || (activity.tools.length && activity.tools.length + ' 次工具调用'),
+            failures && failures + ' 项异常',
             activity.files.length && activity.files.length + ' 个文件变更',
           ]
             .filter(Boolean)
@@ -67,9 +93,9 @@ export function updatePage(p, record, render) {
     });
   }
   if (record.running || !record.messages.length)
-    row('status', record.running, (el) => {
+    row('status', record.waiting || record.running, (el) => {
       el.className = 'liveState';
-      el.textContent = record.running ? '正在生成…' : '暂无可显示的文字';
+      el.textContent = record.running ? (record.waiting || '正在生成…') : '暂无可显示的文字';
     });
   for (const el of old.values()) el.remove();
   if (follow) page.scrollTop = page.scrollHeight;

@@ -67,6 +67,8 @@ export async function runAnthropicTurn(opts: {
 
   const apiMessages: Array<{ role: 'user' | 'assistant'; content: unknown }> = [];
   let lastGroup = messages.length;
+  // New user instructions can follow the latest tool results.
+  while (lastGroup && messages[lastGroup - 1].role === 'user') lastGroup--;
   while (lastGroup && messages[lastGroup - 1].role === 'tool') lastGroup--;
   for (const [index, m] of messages.entries()) {
     if (m.role === 'user') {

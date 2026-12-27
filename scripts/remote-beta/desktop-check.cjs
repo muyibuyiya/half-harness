@@ -48,6 +48,7 @@ module.exports = async function (dir) {
     'runtime:interruptions': [],
     'tasks:list': [],
     'remote-beta:panel': true,
+    'computer:available': false,
     'catalog:info': null,
     'security:status': null,
     'context:inspect': null,
@@ -138,6 +139,7 @@ module.exports = async function (dir) {
     false,
   );
   await wait();
+  assert.equal(await wc.executeJavaScript(`!!document.querySelector('button[aria-label="Computer Use"]')`), false);
   const toggle = `document.querySelector('button[aria-label="启用远程控制"]')`;
   const step = () =>
     wc.executeJavaScript('document.querySelector("li[aria-current=step]")?.textContent');
@@ -205,6 +207,12 @@ module.exports = async function (dir) {
   }
   assert.equal((await request('send', { projectId: 'wrong' })).ok, false);
   assert.equal((await request('send', { model: 'other' })).ok, false);
+  const settings = {expected:{endpointId:'test'},target:{endpointId:'test',model:'Astra',effort:'high'}};
+  assert.equal((await request('configure', {...settings,expected:{endpointId:'other'}})).ok,false);
+  assert.equal((await request('configure', settings)).ok,true);
+  assert.equal(store.conversations[0].panes[0].reasoningEffort,'high');
+  assert.equal((await request('configure', settings)).ok,false);
+  settings.expected.effort = 'high';
   assert.equal(calls.length, 0);
   assert.equal((await request('send')).ok, true);
   assert.equal(calls[0][6], 'c');
@@ -213,6 +221,8 @@ module.exports = async function (dir) {
   await wait();
   const { queued } = await request('send', { run: 'r' });
   assert.match(queued, /^remote-phone-/);
+  assert.equal((await request('configure', settings)).ok,false);
+  assert.equal((await request('append', {item:queued,run:'r',owner:'other'})).ok,false);
   assert.deepEqual((await request('queue')).runs, [{ pid: 'a', run: 'r' }]);
   assert.deepEqual((await request('queue', { owner: 'other' })).items, []);
   assert.deepEqual((await request('queue')).items, [{ pid: 'a', id: queued, text: 'hello' }]);

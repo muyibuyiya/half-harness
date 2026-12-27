@@ -104,7 +104,12 @@ const assets = readdirSync(chunkDir)
   .map(name => createHash('sha256').update(readFileSync(path.join(chunkDir, name))).digest('hex') + '  ' + name);
 writeFileSync(path.join(distDir, 'hh-assets.sha256'), assets.join('\n') + '\n', 'utf8');
 
-cpSync(path.join(BUILD_ROOT, 'dist-electron'), path.join(appDir, 'dist-electron'), { recursive: true });
+cpSync(path.join(BUILD_ROOT, 'dist-electron'), path.join(appDir, 'dist-electron'), {
+  recursive: true, filter: file => remoteBeta || path.basename(file) !== 'hh-computer.exe'
+});
+if (remoteBeta && !existsSync(path.join(appDir, 'dist-electron', 'hh-computer.exe'))) {
+  throw Error('Missing Windows Computer Use helper. Rebuild the Beta on Windows.');
+}
 if (existsSync(path.join(ROOT, 'assets'))) {
   cpSync(path.join(ROOT, 'assets'), path.join(appDir, 'assets'), { recursive: true });
 }

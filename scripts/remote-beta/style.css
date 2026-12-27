@@ -281,7 +281,23 @@ nav [aria-pressed='true']:after {
   background: currentColor;
   border-radius: 3px;
 }
+#backToLatest {
+  position: absolute;
+  left: 50%;
+  bottom: 12px;
+  transform: translateX(-50%);
+  height: 44px;
+  width: 44px;
+  background: var(--surface);
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: 50%;
+  box-shadow: 0 4px 16px #14204616;
+  backdrop-filter: blur(18px);
+  font-size: 22px;
+}
 #viewport {
+  position: relative;
   flex: 1;
   min-height: 0;
   overflow: hidden;
@@ -898,6 +914,127 @@ dialog:has(.pref) {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+
+/* Keep labels and chevrons aligned independently of the system CJK font. */
+#demo #threads .groupTitle small,
+#demo #heading small,
+.modelControls,
+.contextRow {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+#demo #heading {
+  grid-template-columns: minmax(0, 1fr);
+}
+#demo #heading small { gap: 3px; min-width: 0; }
+#demo .chevron {
+  flex: none;
+  width: 15px;
+  height: 15px;
+  stroke-width: 1.7;
+}
+#demo #heading span,
+.modelControls span,
+.contextRow span {
+  color: inherit;
+  font: inherit;
+  margin: 0;
+}
+#heading span, .modelLabel {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+#demo #hint:has(.modelControls) { margin: 2px 0 -6px; }
+.modelControls {
+  justify-content: center;
+  padding: 0 5px;
+  gap: clamp(4px, 2vw, 16px);
+  font-size: 13px;
+  font-weight: 500;
+}
+#demo .modelControls button {
+  flex: none;
+  display: flex;
+  justify-content: center;
+  gap: 4px;
+  padding: 0 4px;
+  white-space: nowrap;
+}
+#demo .modelControls #modelChoice { flex: 0 1 auto; min-width: 0; }
+#demo #hint .statusDot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  margin-right: 3px;
+  font-size: 0;
+  background: #21a470;
+  border-radius: 50%;
+}
+#demo #hint .statusDot.active { background: var(--tint); }
+.usageRing {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: conic-gradient(var(--tint) var(--used), var(--line) 0);
+  -webkit-mask: radial-gradient(circle, transparent 46%, black 50%);
+  mask: radial-gradient(circle, transparent 46%, black 50%);
+}
+.srStatus { position: absolute; clip-path: inset(50%); }
+.contextRow {
+  display: grid;
+  grid-template-columns: 6em 1fr 4em;
+  margin-block: 15px;
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+.contextRow > span:last-child { text-align: right; }
+.contextMeter, .contextMeter span {
+  height: 5px;
+  background: var(--line);
+  border-radius: 5px;
+}
+.contextMeter span { background: var(--tint); }
+#remoteBar { align-items: center; }
+#demo .page .addedInstruction {
+  color: var(--tint);
+  font-size: 12px;
+  text-align: right;
+  margin: -21px 0 16px;
+}
+#demo #remoteBar button {
+  white-space: nowrap;
+  min-height: 40px;
+  max-width: 55%;
+  display: block;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+#demo #remoteBar #appendPrompt {
+  background: var(--accent);
+  color: white;
+}
+#demo #remoteBar button:disabled, #demo .modelControls button:disabled { opacity: .55; }
+#demo.keyboard { padding-bottom: 0; }
+#demo.keyboard .dock { padding-block: 4px; }
+#demo.keyboard textarea { max-height: min(92px, 22dvh); }
+dialog { max-height: min(86dvh, var(--visible-height, 100dvh)); overflow: auto; }
+#sheet button, #sheet p { overflow-wrap: anywhere; text-align: left; }
+#sheet button { gap: 8px; padding-block: 8px; }
+#sheet button[aria-current]::after { flex: none; }
+#sheet .questionPrompt { font-weight: 600; color: var(--ink); margin: 16px 0 6px; }
+#sheet > button[aria-pressed] { margin-bottom: 4px; }
+#sheet > button[aria-pressed="true"] { color: var(--tint); background: var(--chip); }
+#sheet > button[aria-pressed="true"]::after { content: '✓'; flex: none; }
+#sheet > button[aria-pressed] + textarea { margin-top: 8px; }
+#sheet #submitAnswers { background: var(--accent); color: white; justify-content: center; }
+#demo #remoteBar #decisionInbox { color: var(--tint); background: var(--chip); font-weight: 600; }
+#sheet .contextRow + p { color: var(--soft); font-size: 13px; }
+#demo .page pre { max-width: 100%; max-height: 45dvh; }
+#demo .page .tableScroll { max-width: 100%; overflow-x: auto; }
+#demo .page .tableScroll td { overflow-wrap: normal; }
 
 #pair-pin {
   display:block;

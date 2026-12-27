@@ -46,17 +46,20 @@ import type {
 } from '../shared/types';
 
 export interface QueuedPrompt {
+  appendRun?: string;
   id:string;
   text:string;
   images?:ImageAttachment[];
   draft?:{text:string;attachedFiles:import('../shared/types').TextFileAttachment[]};
 }
-export type QueueAction = 'recall'|'send'|'remove';
+export type QueueAction = 'recall'|'send'|'remove'|'append';
 export interface PaneState extends SavedPaneRecord {
   activeRunId?:string;
+  predictionFor?: string;
   dispatching?:string;
   running: boolean;
   focus: string | null;
+  questions?: import('../shared/questions').QuestionSet[];
   pendingApproval: ApprovalRequest | null;
   hasPausedInbox: boolean;
   queuedPrompts: QueuedPrompt[];
@@ -165,6 +168,11 @@ export interface HalfHarnessApi {
     interruptRunId?:string,
     remote?: boolean
   ) => Promise<{ ok: boolean }>;
+  computer: import('../shared/computer').ComputerAPI;
+  requestAssistant: (req: import('../shared/assistantModels').AssistantRequest) => Promise<string>;
+  cancelAssistant: (id: string) => void;
+  answerQuestions: (paneId: string, input: import('../shared/questions').AnswerInput) => Promise<{ ok: boolean }>;
+  instructPane: (paneId: string, input: import('../shared/types').RunInstruction) => Promise<{ ok: boolean }>;
   abortPane: (paneId: string, expected?: {cid:string;run:string}) => Promise<{ ok: boolean }>;
   clearPane: (paneId: string) => Promise<{ ok: boolean }>;
   compactPane: (

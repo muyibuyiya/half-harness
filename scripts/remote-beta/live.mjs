@@ -40,10 +40,10 @@ export function liveSource({ getStore, dir, projectId, conversationId, details =
   function event(e) {
     if (
       e.conversationId !== conversationId ||
-      !['run_start', 'text_delta', 'run_end', 'tool_start', 'tool_update'].includes(e.type)
+      !['run_start', 'instructions_applied', 'text_delta', 'run_end', 'tool_start', 'tool_update'].includes(e.type)
     )
       return;
-    if (e.type === 'run_start') {
+    if (e.type === 'run_start' || e.type === 'instructions_applied') {
       if (streams.size >= 16 && !streams.has(e.paneId)) streams.delete(streams.keys().next().value);
       streams.set(e.paneId, { id: e.messageId, text: '', running: true, tools: new Map() });
       return;
@@ -106,6 +106,7 @@ export function liveSource({ getStore, dir, projectId, conversationId, details =
           messages.unshift({
             key: hash(m.id),
             role: m.role,
+            ...(m.instructionFor && m.role === 'user' ? { added: true, ...(/^(remote-)?answer-/.test(m.id) ? {answer:true} : {}) } : {}),
             content,
             truncated: content.length < m.content.length,
             ...(details && m.role === 'assistant'

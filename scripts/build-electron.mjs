@@ -1,3 +1,5 @@
+import { execFileSync } from 'node:child_process';
+import { join } from 'node:path';
 import { build } from 'esbuild';
 import { mkdirSync, readFileSync } from 'node:fs';
 
@@ -10,6 +12,16 @@ const define = {
 };
 
 mkdirSync(out, { recursive: true });
+
+if (process.platform === 'win32') {
+  const fx = join(process.env.SystemRoot, 'Microsoft.NET', 'Framework64', 'v4.0.30319');
+  execFileSync(join(fx, 'csc.exe'), [
+    '/nologo', '/utf8output', '/codepage:65001', '/optimize+', '/platform:x64',
+    '/out:' + join(out, 'hh-computer.exe'), '/r:System.Web.Extensions.dll',
+    ...['UIAutomationClient', 'UIAutomationTypes', 'WindowsBase'].map(lib => '/r:' + join(fx, 'WPF', lib + '.dll')),
+    join('electron','native','ComputerStep.cs'), join('electron','native','ForegroundStep.cs'), join('electron','native','InputStep.cs')
+  ], { stdio:'inherit', windowsHide:true });
+}
 
 await Promise.all([
   build({

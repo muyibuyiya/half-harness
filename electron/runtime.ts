@@ -48,7 +48,9 @@ async function run(req: Extract<Request, { kind: 'start' }>) {
         onRetry: (notice) => send({ kind: 'retry', notice })
       });
       if (signal.aborted) return;
-      if (!turn.toolCalls.length || loop.step === MAX_STEPS - 1) {
+      // Only the host knows whether an instruction arrived while text was streaming.
+      // It either resumes this loop with the next batch or closes it with cancel.
+      if (loop.step === MAX_STEPS - 1) {
         send({ kind: 'turn', turn });
         return;
       }
@@ -57,7 +59,7 @@ async function run(req: Extract<Request, { kind: 'start' }>) {
         role: 'assistant',
         content: turn.text,
         reasoningContent: turn.reasoningContent,
-        toolCalls: turn.toolCalls
+        toolCalls: turn.toolCalls.length ? turn.toolCalls : undefined
       });
       const results = await new Promise<LlmMessage[]>((resolve) => {
         loop.resume = (value, prompt) => {
@@ -69,8 +71,10 @@ async function run(req: Extract<Request, { kind: 'start' }>) {
       });
       if (signal.aborted) return;
       if (
-        results.length !== turn.toolCalls.length ||
-        results.some((m, i) => m.role !== 'tool' || m.toolCallId !== turn.toolCalls[i].id)
+        !results.length || results.length < turn.toolCalls.length ||
+        results.some((m, i) => i < turn.toolCalls.length
+          ? m.role !== 'tool' || m.toolCallId !== turn.toolCalls[i].id
+          : m.role !== 'user' || !!m.toolCalls || !!m.toolCallId)
       ) {
         loop.step++;
         throw Error('Tool result mismatch');

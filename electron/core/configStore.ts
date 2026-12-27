@@ -41,6 +41,7 @@ export function defaultConfig(): HarnessConfig {
     layoutDensity: 'engineering',
     sendShortcut: 'enter',
     queueBehavior: 'queue',
+    assistantModels: { predictionEnabled: false },
     approvalMode: 'ask',
     workspaceDir: '',
     defaultProjectsDir: path.join(os.homedir(), 'HalfHarnessProjects'),

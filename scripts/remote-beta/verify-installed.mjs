@@ -1,10 +1,12 @@
 // Validate only local release artifacts. Keep this outside the distributable client.
 import { _electron as electron } from 'playwright-core';
+import electronBinary from 'electron';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import {
   createReadStream,
+  existsSync,
   mkdtempSync,
   readFileSync,
   rmSync,
@@ -26,7 +28,16 @@ assert.equal(
   readFileSync(join(assets, 'SHA256SUMS-windows-beta.txt'), 'utf8'),
   hash.digest('hex') + '  ' + name + '\n',
 );
-async function exercise(freshBeta) {
+// Published predecessor, if present locally. Never download an installer during testing.
+const priorVersion = '1.3.0-beta.1';
+const prior = join(root, 'release', 'v'+priorVersion, 'assets', 'Half-Harness-'+priorVersion+'-unified-beta-Setup.exe');
+const checkPrior = beta==='1.3.0-beta.2' && existsSync(prior);
+if (checkPrior) {
+  const priorHash=createHash('sha256');
+  for await (const bytes of createReadStream(prior)) priorHash.update(bytes);
+  assert.equal(priorHash.digest('hex'),'ac4919e722de6dd5634e5484c3ef0fef737bb236b36f177bbee425fe9de96b4d');
+}
+async function exercise(freshBeta, fromPrior=false) {
   const temp = mkdtempSync(join(tmpdir(), 'hh-installed-'));
   const target = join(temp, '安装验收 HH');
   const helper = join(temp, 'check.exe');
@@ -50,17 +61,21 @@ async function exercise(freshBeta) {
       ],
       options,
     );
-    function install(isBeta, upgrade) {
-      const expected = isBeta ? beta : version;
+    function install(isBeta, upgrade, previous=false) {
+      const expected = previous ? priorVersion : isBeta ? beta : version;
       execFileSync(
         helper,
-        [isBeta ? setup : stable, expected, upgrade ? 'upgrade' : 'fresh'],
+        [previous ? prior : isBeta ? setup : stable, expected, upgrade ? 'upgrade' : 'fresh'],
         options,
       );
       const pkg = JSON.parse(readFileSync(join(target, 'resources/app/package.json')));
       assert.equal(pkg.version, expected);
       assert.equal(!!pkg.hhRemoteBeta, isBeta);
       assert.equal(!!pkg.hhUnifiedRelay, isBeta);
+      const native=join(target,'resources/app/dist-electron/hh-computer.exe');
+      if (isBeta && !previous) {
+        assert.deepEqual(readFileSync(native),readFileSync(join(root,'release/.unified-build/dist-electron/hh-computer.exe')));
+      } else if (!upgrade) assert.ok(!existsSync(native));
     }
 
     const profile = join(temp, 'profile');
@@ -76,7 +91,7 @@ async function exercise(freshBeta) {
         defaultScratchDir: join(temp, 'scratch'),
       }),
     );
-    async function openApp(isBeta, restart = false) {
+    async function openApp(isBeta, restart = false, previous=false) {
       const env = {
         ...process.env,
         USERPROFILE: temp,
@@ -102,7 +117,7 @@ async function exercise(freshBeta) {
           app.getPath('userData'),
           app.getVersion(),
         ]);
-        assert.deepEqual(identity, [true, profile, isBeta ? beta : version]);
+        assert.deepEqual(identity, [true, profile, previous ? priorVersion : isBeta ? beta : version]);
         const page = await client.firstWindow({ timeout: 15000 });
         page.setDefaultTimeout(8000);
         await page.waitForFunction(() => document.querySelector('#root')?.innerText.length > 0);
@@ -114,6 +129,20 @@ async function exercise(freshBeta) {
           () => window.halfHarness.remotePanel?.('available') ?? false,
         );
         assert.equal(available, isBeta);
+        const hasComputer = isBeta && !previous;
+        assert.equal(await page.evaluate(async()=> (await window.halfHarness.computer?.available()) ?? false),hasComputer);
+        const button=page.getByRole('button',{name:'Computer Use',exact:true});
+        if (hasComputer) {
+          await page.locator('[aria-label="Half Harness Beta"]').first().waitFor();
+          await button.click();
+          await page.locator('dialog[data-computer=setup]').waitFor();
+          await page.locator('dialog[data-computer=setup] .hh-btn-primary').click();
+          await page.locator('[data-assistant=vision]').waitFor();
+          assert.equal(await page.locator('[data-assistant=toggle] button').getAttribute('aria-checked'),'false');
+          await page.locator('[aria-label=关闭设置]').click();
+        } else {
+          assert.equal(await button.count(),0);
+        }
         if (isBeta) {
           const state = await page.evaluate(() =>
             window.halfHarness.remoteSettings({ kind: 'state' }),
@@ -149,9 +178,28 @@ async function exercise(freshBeta) {
       }
       assert.equal(child.exitCode, 0);
     }
+    function checkMobile() {
+      const profile = mkdtempSync(join(temp, 'mobile-'));
+      const env = { ...process.env };
+      delete env.ELECTRON_RUN_AS_NODE;
+      console.log('Checking staged web against installed router', fromPrior ? priorVersion : beta);
+      execFileSync(electronBinary, [
+        join(import.meta.dirname, 'check.cjs'), profile, 'packaged-relay',
+        join(target, 'resources/app'), join(assets, '../mobile-web'),
+      ], { ...options, env });
+    }
+    if (fromPrior) {
+      install(true,false,true);
+      await openApp(true,false,true);
+      checkMobile();
+      install(true,true);
+      await openApp(true,true);
+      return;
+    }
     if (freshBeta) {
       install(true, false);
       await openApp(true);
+      checkMobile();
       return;
     }
     install(false, false);
@@ -169,3 +217,5 @@ async function exercise(freshBeta) {
 }
 await exercise(true);
 await exercise(false);
+if(checkPrior) await exercise(true,true);
+else console.log('No prior Beta fixture. Prior installer upgrade skipped.');

@@ -315,7 +315,7 @@ export function RemoteSettingsTab() {
           {(
             [
               ['read', '仅查看', '阅读会话、工具状态和变更文件名。'],
-              ['chat', '对话控制', '还可发送消息、新建对话和停止任务。'],
+              ['chat', '对话控制', '还可新建对话、切换模型、调节思考程度、发送或追加指令、停止任务。'],
               ['review', '对话控制与文件审批', '还可查看文件差异，逐次批准符合条件的写入。'],
             ] as const
           ).map(([id, title, desc]) => (
@@ -344,7 +344,7 @@ export function RemoteSettingsTab() {
         </fieldset>
         {access !== 'read' && (
           <p className="mt-3 text-xs leading-5" style={muted}>
-            任务可按桌面权限修改文件。模型由你自行接入，费用按服务商规则计算。停止共享不会取消已提交的任务。
+            切换模型后，后续请求会将会话上下文发送给所选服务商。任务可按权限修改文件，费用按服务商规则计算。停止共享不会取消已提交的任务。
           </p>
         )}
         <div className="mt-5 flex justify-end gap-2">
