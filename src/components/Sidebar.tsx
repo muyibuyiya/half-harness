@@ -840,23 +840,19 @@ export const Sidebar: React.FC<{
               {unassociatedConvs.length > 0 && (() => {
                 const isUnassignedCollapsed = collapsedProjects.has(UNASSIGNED_KEY);
                 return (
-                  <div className="mt-4">
+                  <div className="mt-2">
                     <div
-                      className="group mb-1 flex items-center justify-between rounded-xl px-2 py-1 transition"
+                      className="group flex items-center justify-between rounded-xl px-2 py-1.5 text-[12.5px] font-medium transition"
+                      style={{ color: 'var(--hh-fg-secondary)' }}
                       onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = 'var(--hh-muted)')}
                       onMouseLeave={(e) => (e.currentTarget.style.backgroundColor = 'transparent')}
                     >
                       <button
                         type="button"
                         onClick={() => toggleProject(UNASSIGNED_KEY)}
-                        className="flex min-w-0 flex-1 items-center gap-1.5 text-left text-[11.5px] font-medium"
-                        style={{ color: 'var(--hh-fg-muted)' }}
+                        className="flex min-w-0 flex-1 items-center gap-2 text-left"
                       >
-                        {isUnassignedCollapsed ? (
-                          <ChevronRight className="h-3.5 w-3.5 shrink-0 opacity-75" />
-                        ) : (
-                          <ChevronDown className="h-3.5 w-3.5 shrink-0 opacity-75" />
-                        )}
+                        <MessageSquare className="h-4 w-4 shrink-0" style={{ color: 'var(--hh-fg-muted)' }} />
                         <span className="truncate">{t('side.unassociated')}</span>
                         {isUnassignedCollapsed && (
                           <span
@@ -867,21 +863,23 @@ export const Sidebar: React.FC<{
                           </span>
                         )}
                       </button>
-                      <button
-                        type="button"
-                        title="新建自由对话"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          onNewConversation(null);
-                        }}
-                        className="rounded-md p-0.5 transition hover:bg-black/10 dark:hover:bg-white/10"
-                        style={{ color: 'var(--hh-fg-muted)' }}
-                      >
-                        <Plus className="h-3.5 w-3.5" />
-                      </button>
+                      <div className="flex items-center gap-0.5 opacity-0 transition group-hover:opacity-100">
+                        <button
+                          type="button"
+                          title="新建自由对话"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onNewConversation(null);
+                          }}
+                          className="rounded-md p-0.5 transition hover:bg-black/10 dark:hover:bg-white/10"
+                          style={{ color: 'var(--hh-fg-muted)' }}
+                        >
+                          <Plus className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
                     </div>
                     {!isUnassignedCollapsed && (
-                      <div className="space-y-0.5">{unassociatedConvs.map(renderConvRow)}</div>
+                      <div className="mt-0.5 space-y-0.5 pl-2">{unassociatedConvs.map(renderConvRow)}</div>
                     )}
                   </div>
                 );

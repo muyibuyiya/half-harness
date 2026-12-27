@@ -3,7 +3,6 @@ import { ChatPane } from './components/ChatPane';
 import { CommandPalette } from './components/CommandPalette';
 import { CreateProjectModal } from './components/CreateProjectModal';
 import { EnsembleLaunchModal } from './components/EnsembleLaunchModal';
-import { GlobalTooltip } from './components/GlobalTooltip';
 import { TaskPanel } from './components/TaskPanel';
 import { UpdatePromptModal } from './components/UpdatePromptModal';
 import type {SuggestionAction} from './components/EnsembleSuggestion';
@@ -2532,7 +2531,6 @@ export const App: React.FC = () => {
         />
       )}
 
-      <GlobalTooltip />
 
       {config && createProjectModal.open && (
         <CreateProjectModal
