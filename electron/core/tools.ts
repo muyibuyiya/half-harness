@@ -226,7 +226,7 @@ export const BUILTIN_TOOLS: ToolDefinition[] = [
   {
     name: 'update_plan',
     description:
-      'Publish or update a structured visual step checklist in the chat UI. Essential in Plan Mode and helpful during multi-step execution.',
+      'Publish or update a structured visual step checklist in the chat UI. Essential in Plan Mode and helpful during multi-step execution. IMPORTANT: Once you publish a plan, you MUST keep it up to date as you work — mark each finished step `done` and advance the next step to `in_progress` immediately after completing a milestone, and mark all steps `done` (or `skipped`) before your final response.',
     risk: 'read',
     source: 'builtin',
     inputSchema: {

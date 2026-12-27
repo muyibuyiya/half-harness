@@ -6,7 +6,7 @@ import { runProviderTurn } from './providers';
 import { scheduler } from './scheduler';
 
 // Main-process guard. Never serialize callbacks into the runtime protocol.
-type GuardedTurn = TurnOptions & { beforeSend?: () => void };
+type GuardedTurn = TurnOptions & { beforeSend?: () => void; maxSteps?: number };
 
 export class RuntimeInterrupted extends Error {}
 type Client = { reply: (data: Reply) => void; lost: (error: RuntimeInterrupted) => void };
@@ -147,7 +147,8 @@ export class InferenceRun {
                 ? {
                     ...header,
                     kind: 'start',
-                    input: { endpoint, model, messages, systemPrompt, promptCacheKey, tools, reasoningEffort }
+                    input: { endpoint, model, messages, systemPrompt, promptCacheKey, tools, reasoningEffort },
+                    maxSteps: options.maxSteps
                   }
                 : {
                     ...header, kind: 'results', messages: messages.slice(this.offset),

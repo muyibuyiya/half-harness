@@ -747,6 +747,9 @@ export class AgentRunner {
         ? `hh:${ctx.conversationId}:${ctx.paneId}`
         : `hh:draft:${ctx.paneId}`;
       let pausedAtStepLimit = false;
+      const planTracker: { state: { total: number; done: number; lastUpdatedStep: number } | null } = {
+        state: null
+      };
 
       for (let step = 0; step < effectiveMaxSteps; step++) {
         if (signal.aborted || loopGuardAborted) break;
@@ -809,6 +812,7 @@ export class AgentRunner {
           turn = await inference.turn(
             {
               beforeSend,
+              maxSteps: effectiveMaxSteps,
               endpoint,
               model: activeModel,
               reasoningEffort: effectiveEffort,
@@ -1185,6 +1189,11 @@ export class AgentRunner {
                     });
                   },
                   onPlanUpdated: (title, steps) => {
+                    const doneCount = steps.filter((s) => s.status === 'done' || s.status === 'skipped').length;
+                    planTracker.state =
+                      steps.length > 0 && doneCount < steps.length
+                        ? { total: steps.length, done: doneCount, lastUpdatedStep: totalSteps }
+                        : null;
                     this.emit({
                       type: 'plan_updated',
                       paneId: ctx.paneId,
@@ -1593,6 +1602,15 @@ export class AgentRunner {
             isSubagentExec && policy.action === 'ask'
           );
           workingMessages.push(toolResultMsg);
+        }
+
+        const planState = planTracker.state;
+        if (planState && totalSteps - planState.lastUpdatedStep >= 12) {
+          const lastMsg = workingMessages[workingMessages.length - 1];
+          if (lastMsg && lastMsg.role === 'tool' && typeof lastMsg.content === 'string') {
+            lastMsg.content += `\n\n[System reminder: Active checklist is at ${planState.done}/${planState.total} done and has not been updated for ${totalSteps - planState.lastUpdatedStep} steps. Call update_plan to mark completed steps as done and advance the current step.]`;
+            planState.lastUpdatedStep = totalSteps;
+          }
         }
       }
 

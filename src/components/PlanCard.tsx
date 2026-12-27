@@ -4,6 +4,7 @@ import {
   ChevronDown,
   ChevronRight,
   Circle,
+  CircleDot,
   ClipboardList,
   Loader2,
   MinusCircle,
@@ -90,10 +91,17 @@ export const PlanCard: React.FC<{
                   style={{ color: 'var(--hh-green)' }}
                 />
               ) : step.status === 'in_progress' ? (
-                <Loader2
-                  className="mt-0.5 h-3.5 w-3.5 shrink-0 animate-spin"
-                  style={{ color: 'var(--hh-accent)' }}
-                />
+                running ? (
+                  <Loader2
+                    className="mt-0.5 h-3.5 w-3.5 shrink-0 animate-spin"
+                    style={{ color: 'var(--hh-accent)' }}
+                  />
+                ) : (
+                  <CircleDot
+                    className="mt-0.5 h-3.5 w-3.5 shrink-0"
+                    style={{ color: 'var(--hh-accent)' }}
+                  />
+                )
               ) : step.status === 'skipped' ? (
                 <MinusCircle
                   className="mt-0.5 h-3.5 w-3.5 shrink-0"

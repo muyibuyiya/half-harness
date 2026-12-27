@@ -9,7 +9,7 @@ type Input = Pick<
   'model' | 'endpoint' | 'reasoningEffort' | 'systemPrompt' | 'promptCacheKey' | 'messages' | 'tools'
 >;
 export type Request = { runtimeId: string; runId: string; step: number } & (
-  | { kind: 'start'; input: Input }
+  | { kind: 'start'; input: Input; maxSteps?: number }
   | { kind: 'results'; messages: LlmMessage[]; systemPrompt?: string }
   | { kind: 'cancel' }
 );

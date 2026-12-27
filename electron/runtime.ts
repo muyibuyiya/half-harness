@@ -39,7 +39,8 @@ async function run(req: Extract<Request, { kind: 'start' }>) {
   }
   try {
     if (input.endpoint.protocol === 'local-cli') throw Error('Native CLI requires the host');
-    for (; loop.step < MAX_STEPS && !signal.aborted; loop.step++) {
+    const maxSteps = Math.max(1, req.maxSteps ?? MAX_STEPS);
+    for (; loop.step < maxSteps && !signal.aborted; loop.step++) {
       const turn = await runProviderTurn({
         ...input,
         signal,
@@ -50,7 +51,7 @@ async function run(req: Extract<Request, { kind: 'start' }>) {
       if (signal.aborted) return;
       // Only the host knows whether an instruction arrived while text was streaming.
       // It either resumes this loop with the next batch or closes it with cancel.
-      if (loop.step === MAX_STEPS - 1) {
+      if (loop.step === maxSteps - 1) {
         send({ kind: 'turn', turn });
         return;
       }

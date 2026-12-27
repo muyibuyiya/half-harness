@@ -71,6 +71,17 @@ interface DynamicDrawerTab {
   title?: string;
   url?: string;
   favicon?: string;
+  agentOwned?: boolean;
+}
+
+function getUrlOrigin(raw?: string): string | null {
+  if (!raw) return null;
+  try {
+    const parsed = new URL(raw);
+    return parsed.origin && parsed.origin !== 'null' ? parsed.origin : null;
+  } catch {
+    return null;
+  }
 }
 
 export interface TerminalChunk {
@@ -273,17 +284,10 @@ export const RightDrawer: React.FC<{
 
   const openOrFocusKind = (
     kind: RightDrawerTab,
-    opts?: { newBrowser?: boolean; url?: string; replaceTabId?: string }
+    opts?: { newBrowser?: boolean; url?: string; replaceTabId?: string; fromExternal?: boolean }
   ) => {
     if (kind === 'browser') {
       setTabs((prev) => {
-        if (opts?.replaceTabId) {
-          const id = `browser-${browserTabSeqRef.current++}`;
-          setActiveTabId(id);
-          return prev.map((t) =>
-            t.id === opts.replaceTabId ? { id, kind: 'browser' as const, url: opts.url ?? '' } : t
-          );
-        }
         if (!opts?.newBrowser) {
           if (opts?.url) {
             const sameUrl = prev.find((t) => t.kind === 'browser' && t.url === opts.url);
@@ -294,7 +298,32 @@ export const RightDrawer: React.FC<{
             const emptyBrowser = prev.find((t) => t.kind === 'browser' && !t.url);
             if (emptyBrowser) {
               setActiveTabId(emptyBrowser.id);
-              return prev.map((t) => (t.id === emptyBrowser.id ? { ...t, url: opts.url } : t));
+              return prev.map((t) =>
+                t.id === emptyBrowser.id
+                  ? { ...t, url: opts.url, agentOwned: opts.fromExternal ? true : t.agentOwned }
+                  : t
+              );
+            }
+            const targetOrigin = getUrlOrigin(opts.url);
+            if (targetOrigin) {
+              const sameOrigin = prev.find(
+                (t) => t.kind === 'browser' && getUrlOrigin(t.url) === targetOrigin
+              );
+              if (sameOrigin) {
+                setActiveTabId(sameOrigin.id);
+                return prev.map((t) =>
+                  t.id === sameOrigin.id
+                    ? { ...t, url: opts.url, agentOwned: opts.fromExternal ? true : t.agentOwned }
+                    : t
+                );
+              }
+            }
+            if (opts.fromExternal) {
+              const agentTab = [...prev].reverse().find((t) => t.kind === 'browser' && t.agentOwned);
+              if (agentTab) {
+                setActiveTabId(agentTab.id);
+                return prev.map((t) => (t.id === agentTab.id ? { ...t, url: opts.url } : t));
+              }
             }
           } else {
             const existing = prev.find((t) => t.kind === 'browser');
@@ -305,9 +334,17 @@ export const RightDrawer: React.FC<{
           }
         }
         const id = `browser-${browserTabSeqRef.current++}`;
-        const nextTabs = [...prev, { id, kind: 'browser' as const, url: opts?.url ?? '' }];
+        const created: DynamicDrawerTab = {
+          id,
+          kind: 'browser',
+          url: opts?.url ?? '',
+          agentOwned: opts?.fromExternal ? true : undefined
+        };
         setActiveTabId(id);
-        return nextTabs;
+        if (opts?.replaceTabId) {
+          return prev.map((t) => (t.id === opts.replaceTabId ? created : t));
+        }
+        return [...prev, created];
       });
       onTabChange('browser');
       return;
@@ -346,6 +383,7 @@ export const RightDrawer: React.FC<{
     if (current?.kind === 'browser' && current.url === browserUrl) return;
     openOrFocusKind('browser', {
       url: browserUrl,
+      fromExternal: true,
       replaceTabId: current?.kind === 'newtab' ? current.id : undefined
     });
   }, [browserUrl]);
@@ -619,9 +657,17 @@ export const RightDrawer: React.FC<{
     : width;
 
   return (
-    <div
-      className={`${isMaximized && isOpen ? 'fixed inset-2 z-[900] flex' : `relative flex h-full shrink-0 ${isOpen ? 'overflow-visible' : 'overflow-hidden'}`}`}
-      aria-hidden={!isOpen}
+    <>
+      {isMaximized && isOpen && (
+        <div
+          className="fixed inset-x-0 bottom-0 top-[40px] z-[899]"
+          style={{ background: 'var(--hh-shell-bg)' }}
+          aria-hidden="true"
+        />
+      )}
+      <div
+        className={`${isMaximized && isOpen ? 'fixed inset-x-2 bottom-2 top-[44px] z-[900] flex' : `relative flex h-full shrink-0 ${isOpen ? 'overflow-visible' : 'overflow-hidden'}`}`}
+        aria-hidden={!isOpen}
       style={
         isMaximized && isOpen
           ? { opacity: 1, pointerEvents: 'auto' }
@@ -1760,5 +1806,6 @@ export const RightDrawer: React.FC<{
       )}
     </aside>
     </div>
+    </>
   );
 };
