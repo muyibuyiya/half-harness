@@ -115,25 +115,121 @@ export class EmbeddedBrowserController {
     return this.headlessWin.webContents;
   }
 
+  private waitForLoadSettle(wc: WebContents, timeoutMs = 15_000): Promise<void> {
+    if (wc.isDestroyed()) return Promise.resolve();
+    if (!wc.isLoadingMainFrame()) return Promise.resolve();
+    return new Promise((resolve, reject) => {
+      let settled = false;
+      const cleanup = () => {
+        clearTimeout(timer);
+        if (!wc.isDestroyed()) {
+          wc.removeListener('did-stop-loading', onStop);
+          wc.removeListener('did-fail-load', onFail);
+        }
+      };
+      const done = () => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        resolve();
+      };
+      const onStop = () => done();
+      const onFail = (
+        _event: Electron.Event,
+        errorCode: number,
+        errorDescription: string,
+        _validatedURL: string,
+        isMainFrame: boolean
+      ) => {
+        // -3 is ERR_ABORTED (commonly fired by redirects or superseded navigations)
+        if (!isMainFrame || errorCode === -3) return;
+        if (settled) return;
+        settled = true;
+        cleanup();
+        reject(new Error(`${errorDescription || 'ERR_FAILED'} (${errorCode})`));
+      };
+      const timer = setTimeout(done, timeoutMs);
+      wc.on('did-stop-loading', onStop);
+      wc.on('did-fail-load', onFail);
+    });
+  }
+
+  private static isAbortError(err: unknown): boolean {
+    if (!err || typeof err !== 'object') return false;
+    const e = err as { code?: unknown; errno?: unknown; message?: unknown };
+    return (
+      e.code === 'ERR_ABORTED' ||
+      e.errno === -3 ||
+      (typeof e.message === 'string' && e.message.includes('ERR_ABORTED'))
+    );
+  }
+
   async openUrl(rawUrl: string): Promise<string> {
-    const url = /^https?:\/\//i.test(rawUrl.trim()) ? rawUrl.trim() : `https://${rawUrl.trim()}`;
+    const trimmed = rawUrl.trim();
+    const withProto = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+    let url = withProto;
+    try {
+      url = new URL(withProto).toString();
+    } catch {
+      url = withProto;
+    }
     const policy = checkBrowserUrlPolicy(url, this.getBrowserConfig());
     if (!policy.allowed) throw new Error(policy.reason || 'URL blocked by browser policy');
+
+    const wasAlreadyMounted = Boolean(
+      this.activeWebviewContents && !this.activeWebviewContents.isDestroyed()
+    );
 
     // Open visible browser panel in RightDrawer so user can watch live
     this.notifyOpenUrlInUi(url);
 
-    // Wait briefly for RightDrawer webview to mount if not yet mounted
-    for (let i = 0; i < 12; i++) {
-      if (this.activeWebviewContents && !this.activeWebviewContents.isDestroyed()) break;
+    // Wait briefly for RightDrawer webview to mount or start navigating from UI
+    if (!wasAlreadyMounted) {
+      for (let i = 0; i < 20; i++) {
+        if (this.activeWebviewContents && !this.activeWebviewContents.isDestroyed()) break;
+        await new Promise((r) => setTimeout(r, 120));
+      }
+    } else {
       await new Promise((r) => setTimeout(r, 120));
     }
 
     const wc = await this.getOrCreateWebContents();
-    if (wc.getURL() !== url) {
-      await wc.loadURL(url);
+
+    // If the <webview> already started loading this navigation via UI, wait for it to finish first
+    if (wc.isLoadingMainFrame()) {
+      await this.waitForLoadSettle(wc, 15_000);
     }
-    await new Promise((r) => setTimeout(r, 450));
+
+    const sameOriginOrUrl = (a: string, b: string) => {
+      try {
+        const ua = new URL(a);
+        const ub = new URL(b);
+        return ua.href === ub.href || (ua.origin === ub.origin && ub.pathname === '/');
+      } catch {
+        return a === b;
+      }
+    };
+
+    const currentUrl = wc.getURL();
+    if (!currentUrl || currentUrl === 'about:blank' || !sameOriginOrUrl(currentUrl, url)) {
+      try {
+        await wc.loadURL(url);
+      } catch (err) {
+        if (EmbeddedBrowserController.isAbortError(err)) {
+          // Client-side redirects (e.g. / -> /zh-cn/) or concurrent webview mounts emit ERR_ABORTED
+          await new Promise((r) => setTimeout(r, 250));
+          await this.waitForLoadSettle(wc, 10_000);
+          const landed = wc.getURL();
+          if (!landed || landed === 'about:blank') {
+            throw err;
+          }
+        } else {
+          throw err;
+        }
+      }
+    }
+
+    await new Promise((r) => setTimeout(r, 350));
     const title = wc.getTitle();
     const preview = await this.readPage(3000);
     return `Opened ${wc.getURL()} (${title || 'Untitled'})\n\n${preview}`;

@@ -31,13 +31,43 @@ export const BrowserPanel: React.FC<{
 }> = ({ url, onUrlChange, onOpenSettings }) => {
   const { t } = useI18n();
   const webviewRef = useRef<ElectronWebviewElement | null>(null);
+  const mountedSrcRef = useRef<string>(url);
+  const navigatedUrlRef = useRef<string>('');
   const [addressInput, setAddressInput] = useState(url);
   const [loading, setLoading] = useState(false);
   const [canBack, setCanBack] = useState(false);
   const [canForward, setCanForward] = useState(false);
 
+  if (!url) {
+    mountedSrcRef.current = '';
+  } else if (!mountedSrcRef.current) {
+    mountedSrcRef.current = url;
+  }
+
   useEffect(() => {
     setAddressInput(url);
+    if (!url) {
+      navigatedUrlRef.current = '';
+      return;
+    }
+    const wv = webviewRef.current;
+    if (!wv) return;
+    if (navigatedUrlRef.current === url) return;
+    let currentUrl = '';
+    try {
+      currentUrl = wv.getURL?.() || '';
+    } catch {
+      // ignore before dom-ready
+    }
+    if (currentUrl && currentUrl === url) return;
+    navigatedUrlRef.current = url;
+    try {
+      void wv.loadURL?.(url)?.catch(() => {
+        // Ignore ERR_ABORTED from immediate redirects or superseded navigations
+      });
+    } catch {
+      // ignore if webview is not yet attached
+    }
   }, [url]);
 
   useEffect(() => {
@@ -65,6 +95,7 @@ export const BrowserPanel: React.FC<{
     const onNavigate = (e: Event) => {
       const navUrl = (e as unknown as { url?: string }).url;
       if (navUrl && navUrl !== 'about:blank') {
+        navigatedUrlRef.current = navUrl;
         setAddressInput(navUrl);
         onUrlChange(navUrl);
       }
@@ -186,7 +217,7 @@ export const BrowserPanel: React.FC<{
         {url ? (
           React.createElement('webview', {
             ref: webviewRef,
-            src: url,
+            src: mountedSrcRef.current || url,
             partition: 'persist:hh-browser',
             allowpopups: 'true',
             style: { width: '100%', height: '100%', display: 'flex', border: 'none' }
