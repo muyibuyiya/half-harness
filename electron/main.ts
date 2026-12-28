@@ -32,6 +32,7 @@ import { PluginRuntime } from './core/pluginRuntime';
 import { PluginManager } from './core/plugins';
 import { PresetStore } from './core/presetStore';
 import { BackgroundProcessManager } from './core/processManager';
+import { configureProjectMemoryStorage } from './core/projectContext';
 import { registerPluginRulesProvider } from './core/prompts';
 import { runtimeHost } from './core/runtimeHost';
 import { ledger } from './core/runtimeLedger';
@@ -612,6 +613,10 @@ app.whenReady().then(async () => {
     presets: (project) => getPresetStore().act(project, { type: 'list' }, currentConfig).items
   });
   sessionManager.configureContext(path.join(userData, 'project-notes'));
+  configureProjectMemoryStorage(path.join(userData, 'project-memory'), () => [
+    currentConfig.defaultProjectsDir,
+    currentConfig.defaultScratchDir
+  ]);
   sessionManager.configureTasks(path.join(userData, 'agent-tasks'));
   snapshotStore.configureStorage(path.join(userData, 'checkpoints'));
   cliSessionStore.configure(path.join(userData, 'cli-sessions.json'));
@@ -757,7 +762,8 @@ app.whenReady().then(async () => {
       if (mainWindow && !mainWindow.isDestroyed()) {
         mainWindow.webContents.send('agent:event', { type: 'browser_open_url', url });
       }
-    }
+    },
+    path.join(userData, 'screenshots')
   );
   browserController.ensureSessionConfigured();
   registerBrowserController(browserController);

@@ -71,7 +71,8 @@ export class EmbeddedBrowserController {
 
   constructor(
     private getBrowserConfig: () => BrowserConfig,
-    private notifyOpenUrlInUi: (url: string) => void
+    private notifyOpenUrlInUi: (url: string) => void,
+    private screenshotsDir?: string
   ) {}
 
   ensureSessionConfigured(): Electron.Session {
@@ -402,7 +403,9 @@ export class EmbeddedBrowserController {
     const img = await wc.capturePage();
     const dims = img.getSize();
     const png = img.toPNG();
-    const outDir = path.join(baseDir || path.join(os.homedir(), '.halfharness', 'scratch'), '.halfharness', 'screenshots');
+    const outDir =
+      this.screenshotsDir ||
+      path.join(baseDir || path.join(os.homedir(), '.halfharness', 'scratch'), '.halfharness', 'screenshots');
     mkdirSync(outDir, { recursive: true });
     const fileName = `browser-${Date.now()}.png`;
     const filePath = path.join(outDir, fileName);
