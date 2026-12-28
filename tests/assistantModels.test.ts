@@ -55,7 +55,7 @@ describe('assistant routes',()=>{
     expect(await service.run({...request,id:'r2'})).toBe('');
     expect(turn).toHaveBeenCalledOnce();
     expect(turn.mock.calls[0][0]).toMatchObject({
-      model:'same',endpoint:{id:'b',maxTokens:128},tools:[],reasoningEffort:'off'
+      model:'same',endpoint:{id:'b',maxTokens:512},tools:[],reasoningEffort:'off'
     });
     const [message] = turn.mock.calls[0][0].messages;
     expect(JSON.parse(message.content)).toEqual({user:pane.messages[1].content,assistant:pane.messages[2].content});

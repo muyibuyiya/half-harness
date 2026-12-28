@@ -14,7 +14,7 @@ const labels = {
 export function usePrediction(config: HarnessConfig, pane: PaneState, cid: string | null, empty: boolean) {
   const {locale} = useI18n();
   const route = assistantRoute(config, 'prediction', pane);
-  const [focused, focus] = useState(false);
+  const [, focus] = useState(false);
   const [ignored, ignore] = useState<string>();
   const [suggestion, set] = useState<{key:string; line:string}>();
   const messageId = pane.predictionFor;
@@ -22,7 +22,7 @@ export function usePrediction(config: HarnessConfig, pane: PaneState, cid: strin
   const model = route?.model;
   const key = JSON.stringify([cid, pane.id, messageId, endpointId, model, pane.model, pane.endpointId]);
   const last = pane.messages.at(-1);
-  const eligible = !!(empty && focused && !pane.running && !pane.dispatching && !pane.temporary &&
+  const eligible = !!(empty && !pane.running && !pane.dispatching && !pane.temporary &&
     !pane.queuedPrompts.length && !pane.pendingApproval && !pane.hasPausedInbox && !pane.questions?.length &&
     pane.executionMode !== 'plan' && pane.protocol !== 'local-cli' && messageId && messageId !== ignored &&
     last?.id === messageId && last.model === pane.model && last.endpointId === pane.endpointId &&
@@ -39,7 +39,7 @@ export function usePrediction(config: HarnessConfig, pane: PaneState, cid: strin
       }).then(line => {
         if (active && line) set({key,line});
       }).catch(() => {});
-    }, 500);
+    }, 250);
     return () => {
       active = false;
       window.clearTimeout(timer);

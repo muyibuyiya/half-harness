@@ -1,4 +1,5 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Check, ChevronDown, Search } from 'lucide-react';
 
 export interface PopoverOption {
@@ -43,11 +44,53 @@ export const PopoverMenu: React.FC<{
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
   const rootRef = useRef<HTMLDivElement | null>(null);
+  const menuRef = useRef<HTMLDivElement | null>(null);
+  const [menuStyle, setMenuStyle] = useState<React.CSSProperties | null>(null);
+
+  const updatePosition = useCallback(() => {
+    const trigger = rootRef.current;
+    if (!trigger) return;
+    const rect = trigger.getBoundingClientRect();
+    const spaceAbove = rect.top;
+    const spaceBelow = window.innerHeight - rect.bottom;
+    let resolvedDir = direction;
+    if (direction === 'up' && spaceAbove < 240 && spaceBelow > spaceAbove) {
+      resolvedDir = 'down';
+    } else if (direction === 'down' && spaceBelow < 240 && spaceAbove > spaceBelow) {
+      resolvedDir = 'up';
+    }
+
+    const next: React.CSSProperties = { position: 'fixed', zIndex: 2000 };
+    if (resolvedDir === 'up') {
+      next.bottom = Math.max(8, window.innerHeight - rect.top + 8);
+    } else {
+      next.top = Math.max(8, rect.bottom + 6);
+    }
+    if (align === 'right') {
+      next.right = Math.max(8, window.innerWidth - rect.right);
+    } else {
+      next.left = Math.max(8, rect.left);
+    }
+    setMenuStyle(next);
+  }, [align, direction]);
+
+  useLayoutEffect(() => {
+    if (!open) {
+      setMenuStyle(null);
+      return;
+    }
+    updatePosition();
+  }, [open, updatePosition]);
 
   useEffect(() => {
     if (!open) return;
     const onDown = (e: MouseEvent) => {
-      if (rootRef.current && !rootRef.current.contains(e.target as Node)) {
+      const target = e.target as Node;
+      if (
+        rootRef.current &&
+        !rootRef.current.contains(target) &&
+        (!menuRef.current || !menuRef.current.contains(target))
+      ) {
         setOpen(false);
         setQuery('');
       }
@@ -58,13 +101,23 @@ export const PopoverMenu: React.FC<{
         setQuery('');
       }
     };
+    const onScrollOrResize = (e: Event) => {
+      if (e.type === 'scroll' && menuRef.current && e.target instanceof Node && menuRef.current.contains(e.target)) {
+        return;
+      }
+      updatePosition();
+    };
     window.addEventListener('mousedown', onDown);
     window.addEventListener('keydown', onKey);
+    window.addEventListener('resize', onScrollOrResize);
+    window.addEventListener('scroll', onScrollOrResize, true);
     return () => {
       window.removeEventListener('mousedown', onDown);
       window.removeEventListener('keydown', onKey);
+      window.removeEventListener('resize', onScrollOrResize);
+      window.removeEventListener('scroll', onScrollOrResize, true);
     };
-  }, [open]);
+  }, [open, updatePosition]);
 
   const selected = options.find((o) => o.value === value);
 
@@ -113,12 +166,14 @@ export const PopoverMenu: React.FC<{
         />
       </button>
 
-      {open && (
-        <div
-          className={`hh-popover-surface absolute z-50 ${widthClass} overflow-hidden rounded-2xl p-1.5 ${
-            direction === 'up' ? 'bottom-full mb-2' : 'top-full mt-1.5'
-          } ${align === 'right' ? 'right-0' : 'left-0'}`}
-        >
+      {open &&
+        menuStyle &&
+        createPortal(
+          <div
+            ref={menuRef}
+            className={`hh-popover-surface ${widthClass} overflow-hidden rounded-2xl p-1.5`}
+            style={menuStyle}
+          >
           {searchable && options.length > 5 && (
             <div
               className="mb-1.5 flex items-center gap-1.5 rounded-xl px-2.5 py-1.5"
@@ -220,7 +275,8 @@ export const PopoverMenu: React.FC<{
               ))
             )}
           </div>
-        </div>
+        </div>,
+        document.body
       )}
     </div>
   );
