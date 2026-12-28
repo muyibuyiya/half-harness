@@ -295,6 +295,14 @@ export const RightDrawer: React.FC<{
 
   const showSlimRail = !isOpen && hasActiveContent && !railDismissed;
   const SLIM_RAIL_WIDTH = 44;
+  const [winMaximized, setWinMaximized] = useState(false);
+
+  useEffect(() => {
+    void window.halfHarness.isWindowMaximized().then(setWinMaximized).catch(() => undefined);
+    return window.halfHarness.onWindowMaximizedChange(setWinMaximized);
+  }, []);
+
+  const isOutwardWindowResize = expandMode === 'outward' && !winMaximized;
 
   // Sync outward window expansion when drawer opens/closes (unless maximized inside window)
   useEffect(() => {
@@ -811,9 +819,10 @@ export const RightDrawer: React.FC<{
                 opacity: containerVisible ? 1 : 0,
                 marginLeft: containerVisible ? 0 : -8,
                 pointerEvents: containerVisible ? 'auto' : 'none',
-                transition: isResizing
-                  ? 'none'
-                  : 'width 260ms cubic-bezier(0.16, 1, 0.3, 1), opacity 200ms ease, margin-left 260ms cubic-bezier(0.16, 1, 0.3, 1)'
+                transition:
+                  isResizing || isOutwardWindowResize
+                    ? 'none'
+                    : 'width 260ms cubic-bezier(0.16, 1, 0.3, 1), opacity 200ms ease, margin-left 260ms cubic-bezier(0.16, 1, 0.3, 1)'
               }
         }
       >
@@ -982,11 +991,13 @@ export const RightDrawer: React.FC<{
             : {
                 width: drawerPixelWidth,
                 opacity: isOpen ? 1 : 0,
-                transform: isOpen ? 'translateX(0)' : 'translateX(16px)',
+                transform: isOpen || isOutwardWindowResize ? 'translateX(0)' : 'translateX(16px)',
                 pointerEvents: isOpen ? 'auto' : 'none',
                 transition: isResizing
                   ? 'none'
-                  : 'transform 260ms cubic-bezier(0.16, 1, 0.3, 1), opacity 180ms ease'
+                  : isOutwardWindowResize
+                    ? 'opacity 140ms ease'
+                    : 'transform 260ms cubic-bezier(0.16, 1, 0.3, 1), opacity 180ms ease'
               }
         }
       >
