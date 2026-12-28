@@ -149,6 +149,7 @@ export const RightDrawer: React.FC<{
   isOpen?: boolean;
   expandMode?: 'outward' | 'inward';
   onOutwardLockChange?: (locked: boolean) => void;
+  onWidthChange?: (width: number) => void;
   onToggleExpandMode?: () => void;
   onOpenDrawer?: () => void;
   onCloseDrawer?: () => void;
@@ -195,6 +196,7 @@ export const RightDrawer: React.FC<{
   isOpen = true,
   expandMode = 'outward',
   onOutwardLockChange,
+  onWidthChange,
   onToggleExpandMode,
   onOpenDrawer,
   onCloseDrawer,
@@ -249,6 +251,9 @@ export const RightDrawer: React.FC<{
     return ()=>{active=false};
   },[conversationId,isOpen,activeTab]);
   const [width, setWidth] = useState(440);
+  useEffect(() => {
+    onWidthChange?.(width);
+  }, [width, onWidthChange]);
   const [isResizing, setIsResizing] = useState(false);
   const [isMaximized, setIsMaximized] = useState(false);
   const [railDismissed, setRailDismissed] = useState(false);
