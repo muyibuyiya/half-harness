@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import type { ProjectContextSnapshot, ProjectRuleInfo } from './types';
@@ -11,7 +12,47 @@ const RULE_CANDIDATES: Array<{ name: string; relPath: string }> = [
 
 const MEMORY_REL_PATH = '.halfharness/MEMORY.md';
 
+let memoryStorageRoot = '';
+let getDisallowedRootsFn: (() => string[]) | null = null;
+
+function normalizeDir(p: string): string {
+  const resolved = path.resolve(p).replace(/[\\/]+$/, '');
+  return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
+}
+
+/**
+ * Configures app-owned storage for per-project MEMORY.md so Half Harness
+ * never creates stray `.halfharness/` folders inside user project roots.
+ */
+export function configureProjectMemoryStorage(
+  rootDir: string,
+  getDisallowedRoots?: () => string[]
+): void {
+  memoryStorageRoot = rootDir;
+  getDisallowedRootsFn = getDisallowedRoots ?? null;
+}
+
+function isDisallowedContainerRoot(workspaceDir: string): boolean {
+  if (!getDisallowedRootsFn) return false;
+  const target = normalizeDir(workspaceDir);
+  for (const raw of getDisallowedRootsFn()) {
+    if (!raw?.trim()) continue;
+    if (normalizeDir(raw) === target) return true;
+  }
+  return false;
+}
+
+function getAppManagedMemoryPath(workspaceDir: string): string {
+  const norm = normalizeDir(workspaceDir);
+  const hash = crypto.createHash('sha256').update(norm).digest('hex').slice(0, 12);
+  const base = path.basename(workspaceDir).replace(/[^a-zA-Z0-9\u4e00-\u9fa5_-]/g, '_').slice(0, 32) || 'project';
+  return path.join(memoryStorageRoot, `${base}-${hash}`, 'MEMORY.md');
+}
+
 export function getProjectMemoryPath(workspaceDir: string): string {
+  if (memoryStorageRoot) {
+    return getAppManagedMemoryPath(workspaceDir);
+  }
   return path.join(workspaceDir, '.halfharness', 'MEMORY.md');
 }
 
@@ -50,19 +91,25 @@ export function loadProjectContext(workspaceDir: string): {
   }
 
   const memoryPath = getProjectMemoryPath(workspaceDir);
+  const legacyMemoryPath = path.join(workspaceDir, '.halfharness', 'MEMORY.md');
+  const activeMemoryPath = existsSync(memoryPath)
+    ? memoryPath
+    : existsSync(legacyMemoryPath)
+      ? legacyMemoryPath
+      : memoryPath;
   let memoryContent = '';
-  if (existsSync(memoryPath)) {
+  if (existsSync(activeMemoryPath)) {
     try {
-      memoryContent = readFileSync(memoryPath, 'utf8').trim();
+      memoryContent = readFileSync(activeMemoryPath, 'utf8').trim();
       if (memoryContent) {
         rules.push({
           name: 'MEMORY.md',
-          relPath: MEMORY_REL_PATH,
+          relPath: memoryStorageRoot ? 'AppData/project-memory/MEMORY.md' : MEMORY_REL_PATH,
           kind: 'memory',
           size: memoryContent.length
         });
         promptSections.push(
-          `## Persistent Project Memory (.halfharness/MEMORY.md)\n${memoryContent.slice(0, 8_000)}`
+          `## Persistent Project Memory (MEMORY.md)\n${memoryContent.slice(0, 8_000)}`
         );
       }
     } catch {
@@ -75,7 +122,7 @@ export function loadProjectContext(workspaceDir: string): {
     snapshot: {
       rules,
       memoryContent,
-      memoryPath
+      memoryPath: activeMemoryPath
     }
   };
 }
@@ -88,11 +135,20 @@ export function saveProjectMemory(
   if (!workspaceDir) {
     throw new Error('请先挂载一个本地项目文件夹再保存项目记忆。');
   }
+  if (isDisallowedContainerRoot(workspaceDir)) {
+    throw new Error('当前路径为默认项目总目录，请先进入具体的子项目文件夹再保存项目记忆。');
+  }
   const memoryPath = getProjectMemoryPath(workspaceDir);
+  const legacyMemoryPath = path.join(workspaceDir, '.halfharness', 'MEMORY.md');
   mkdirSync(path.dirname(memoryPath), { recursive: true });
   let nextContent = content.trim();
-  if (mode === 'append' && existsSync(memoryPath)) {
-    const prev = readFileSync(memoryPath, 'utf8').trim();
+  const prevSource = existsSync(memoryPath)
+    ? memoryPath
+    : existsSync(legacyMemoryPath)
+      ? legacyMemoryPath
+      : '';
+  if (mode === 'append' && prevSource) {
+    const prev = readFileSync(prevSource, 'utf8').trim();
     if (prev && nextContent) {
       nextContent = `${prev}\n\n${nextContent}`;
     } else if (prev) {
