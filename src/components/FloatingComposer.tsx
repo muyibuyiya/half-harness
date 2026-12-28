@@ -120,7 +120,7 @@ export const FloatingComposer: React.FC<{
   sharedBoard: string;
   projectMemory: string;
   compact?: boolean;
-  externalDraft?: { text: string; nonce: number } | null;
+  externalDraft?: { text: string; images?: ImageAttachment[]; nonce: number } | null;
   onDraftChange: (updater: (prev: ComposerDraft) => ComposerDraft) => void;
   onSelectProject?: (projectId: string | null) => void;
   onOpenCreateProject?: () => void;
@@ -391,11 +391,23 @@ export const FloatingComposer: React.FC<{
   useEffect(() => {
     if (
       externalDraft &&
-      externalDraft.text &&
+      (externalDraft.text || (externalDraft.images && externalDraft.images.length > 0)) &&
       !consumedExternalNoncesRef.current.has(externalDraft.nonce)
     ) {
       consumedExternalNoncesRef.current.add(externalDraft.nonce);
-      setText((prev) => (prev ? `${prev}\n${externalDraft.text}` : externalDraft.text));
+      if (externalDraft.text) {
+        setText((prev) => (prev ? `${prev}\n${externalDraft.text}` : externalDraft.text));
+      }
+      if (externalDraft.images && externalDraft.images.length > 0) {
+        const incoming = externalDraft.images;
+        setImages((prev) => {
+          const existingIds = new Set(prev.map((img) => img.id));
+          const deduped = incoming.map((img, i) =>
+            existingIds.has(img.id) ? { ...img, id: `${img.id}-rev-${Date.now()}-${i}` } : img
+          );
+          return [...prev, ...deduped];
+        });
+      }
       textareaRef.current?.focus();
     }
   }, [externalDraft?.nonce]);

@@ -140,7 +140,9 @@ export const App: React.FC = () => {
   }, []);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [manualOnboardingOpen, setManualOnboardingOpen] = useState(false);
-  const [paneDrafts, setPaneDrafts] = useState<Record<string, { text: string; nonce: number }>>({});
+  const [paneDrafts, setPaneDrafts] = useState<
+    Record<string, { text: string; images?: ImageAttachment[]; nonce: number }>
+  >({});
   const [composerDrafts, setComposerDrafts] = useState<Record<string, ComposerDraft>>({});
   const [inspectedPane,inspectPane]=useState('');
   const [draftProjectId, setDraftProjectId] = useState<string | null>(null);
@@ -208,10 +210,14 @@ export const App: React.FC = () => {
     setTimeout(() => setToast((cur) => (cur === msg ? null : cur)), 3000);
   };
 
-  const pushDraftToPane = (paneId: string, text: string) => {
+  const pushDraftToPane = (paneId: string, text: string, images?: ImageAttachment[]) => {
     setPaneDrafts((prev) => ({
       ...prev,
-      [paneId]: { text, nonce: Date.now() + Math.random() }
+      [paneId]: {
+        text,
+        images: images && images.length > 0 ? images : undefined,
+        nonce: Date.now() + Math.random()
+      }
     }));
   };
 

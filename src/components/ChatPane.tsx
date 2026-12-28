@@ -282,7 +282,7 @@ export const ChatPane: React.FC<{
   fullWidthFocus?: boolean;
   hideComposer?: boolean;
   canClose: boolean;
-  externalDraft?: { text: string; nonce: number } | null;
+  externalDraft?: { text: string; images?: ImageAttachment[]; nonce: number } | null;
   onDraftChange: (updater: (prev: ComposerDraft) => ComposerDraft) => void;
   onSelectProject: (projectId: string | null) => void;
   onOpenCreateProject: () => void;

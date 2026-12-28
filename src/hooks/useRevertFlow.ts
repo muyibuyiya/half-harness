@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import type { ChatMessage, GitStatusSnapshot, PaneState, TurnRevertPreview } from '../types';
+import type { ChatMessage, GitStatusSnapshot, ImageAttachment, PaneState, TurnRevertPreview } from '../types';
 
 export interface RevertTarget {
   paneId: string;
@@ -11,7 +11,7 @@ export function useRevertFlow(deps: {
   panesRef: React.MutableRefObject<PaneState[]>;
   setPanes: React.Dispatch<React.SetStateAction<PaneState[]>>;
   persistCurrentConversation: (nextPanes: PaneState[]) => Promise<void>;
-  pushDraftToPane: (paneId: string, text: string) => void;
+  pushDraftToPane: (paneId: string, text: string, images?: ImageAttachment[]) => void;
   setGitStatus: React.Dispatch<React.SetStateAction<GitStatusSnapshot>>;
   setWorkspaceFiles: React.Dispatch<React.SetStateAction<string[]>>;
   showToast: (msg: string) => void;
@@ -156,7 +156,7 @@ export function useRevertFlow(deps: {
     panesRef.current = nextPanes;
     setPanes(nextPanes);
     void persistCurrentConversation(nextPanes);
-    pushDraftToPane(paneId, message.content);
+    pushDraftToPane(paneId, message.content, message.images);
     setRevertTarget(null);
   };
 
