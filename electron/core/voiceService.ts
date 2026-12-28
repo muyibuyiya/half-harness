@@ -41,9 +41,32 @@ export const VOICE_MODEL_CATALOG: Record<
 };
 
 const WHISPER_WIN_BIN_URLS = [
-  'https://github.com/ggml-org/whisper.cpp/releases/download/v1.7.5/whisper-bin-x64.zip',
-  'https://github.com/ggml-org/whisper.cpp/releases/latest/download/whisper-bin-x64.zip'
+  'https://dl.halfharness.cn/voice/whisper-bin-x64.zip',
+  'https://github.com/ggml-org/whisper.cpp/releases/download/b5907/whisper-bin-x64.zip',
+  'https://github.com/ggml-org/whisper.cpp/releases/download/b5454/whisper-bin-x64.zip'
 ];
+
+function getBestFetch(): typeof fetch {
+  try {
+    // In Electron main process, net.fetch uses Chromium's network stack and honors system proxy.
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const electron = require('electron') as { net?: { fetch?: typeof fetch } };
+    if (electron?.net?.fetch) return electron.net.fetch.bind(electron.net);
+  } catch {
+    // Vitest / plain Node fallback
+  }
+  return fetch;
+}
+
+function formatSizeMb(bytes: number): string {
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function formatSpeed(bytesPerSec: number): string {
+  if (bytesPerSec >= 1024 * 1024) return `${(bytesPerSec / (1024 * 1024)).toFixed(1)} MB/s`;
+  if (bytesPerSec >= 1024) return `${Math.round(bytesPerSec / 1024)} KB/s`;
+  return `${Math.round(bytesPerSec)} B/s`;
+}
 
 export function normalizeTranscriptionUrl(baseUrl: string): string {
   const trimmed = baseUrl.trim().replace(/\/+$/, '');
@@ -171,45 +194,62 @@ export class VoiceService {
     urls: string[],
     destPath: string,
     signal: AbortSignal,
-    onPercent: (pct: number) => void
+    onProgress: (info: { pct: number; received: number; total: number; speedBps: number }) => void
   ): Promise<void> {
     mkdirSync(path.dirname(destPath), { recursive: true });
     const partPath = `${destPath}.part`;
     let lastErr: unknown = null;
+    const fetchImpl = getBestFetch();
 
     for (const url of urls) {
       if (signal.aborted) throw new Error('下载已取消');
+      const attemptAbort = new AbortController();
+      const onParentAbort = () => attemptAbort.abort();
+      signal.addEventListener('abort', onParentAbort, { once: true });
+      const connectTimer = setTimeout(() => attemptAbort.abort(), 15_000);
       try {
-        const res = await fetch(url, { redirect: 'follow', signal });
+        const res = await fetchImpl(url, { redirect: 'follow', signal: attemptAbort.signal });
+        clearTimeout(connectTimer);
         if (!res.ok || !res.body) {
           throw new Error(`HTTP ${res.status}`);
         }
         const total = Number(res.headers.get('content-length') || 0);
         let received = 0;
+        const startedAt = Date.now();
+        let lastEmitAt = 0;
         const out = createWriteStream(partPath);
         const reader = Readable.fromWeb(res.body as unknown as import('node:stream/web').ReadableStream);
         await new Promise<void>((resolve, reject) => {
-          signal.addEventListener('abort', () => {
+          const abortHandler = () => {
             reader.destroy(new Error('下载已取消'));
             out.destroy();
             reject(new Error('下载已取消'));
-          });
+          };
+          signal.addEventListener('abort', abortHandler, { once: true });
           reader.on('data', (chunk: Buffer) => {
             received += chunk.length;
-            if (total > 0) {
-              onPercent(Math.min(99, Math.round((received / total) * 100)));
+            const now = Date.now();
+            if (now - lastEmitAt >= 200) {
+              lastEmitAt = now;
+              const elapsedSec = Math.max(0.1, (now - startedAt) / 1000);
+              const pct = total > 0 ? Math.min(99, Math.round((received / total) * 100)) : 0;
+              onProgress({ pct, received, total, speedBps: received / elapsedSec });
             }
           });
           reader.on('error', reject);
           out.on('error', reject);
-          out.on('finish', resolve);
+          out.on('finish', () => {
+            signal.removeEventListener('abort', abortHandler);
+            resolve();
+          });
           reader.pipe(out);
         });
         if (existsSync(destPath)) rmSync(destPath, { force: true });
         renameSync(partPath, destPath);
-        onPercent(100);
+        onProgress({ pct: 100, received, total: total || received, speedBps: 0 });
         return;
       } catch (err) {
+        clearTimeout(connectTimer);
         lastErr = err;
         try {
           if (existsSync(partPath)) rmSync(partPath, { force: true });
@@ -217,6 +257,8 @@ export class VoiceService {
           // ignore
         }
         if (signal.aborted) throw new Error('下载已取消');
+      } finally {
+        signal.removeEventListener('abort', onParentAbort);
       }
     }
 
@@ -240,11 +282,14 @@ export class VoiceService {
         if (process.platform !== 'win32') {
           throw new Error('当前非 Windows 平台，请先通过包管理器安装 whisper-cpp（例如 brew install whisper-cpp）。');
         }
-        this.currentStage = '正在下载 whisper.cpp 推理引擎…';
+        this.currentStage = '正在连接并下载 whisper.cpp 推理引擎…';
         this.emitStatus(modelId);
         const zipPath = path.join(this.voiceDir, 'whisper-bin-x64.zip');
-        await this.downloadFileWithFallback(WHISPER_WIN_BIN_URLS, zipPath, signal, (pct) => {
+        await this.downloadFileWithFallback(WHISPER_WIN_BIN_URLS, zipPath, signal, ({ pct, received, total, speedBps }) => {
           this.currentProgress = Math.round(pct * 0.25);
+          this.currentStage = total > 0
+            ? `正在下载 whisper.cpp 引擎（${formatSizeMb(received)} / ${formatSizeMb(total)} · ${formatSpeed(speedBps)}）…`
+            : `正在下载 whisper.cpp 引擎（${formatSizeMb(received)}）…`;
           this.emitStatus(modelId);
         });
 
@@ -279,8 +324,11 @@ export class VoiceService {
           `https://hf-mirror.com/ggerganov/whisper.cpp/resolve/main/${spec.fileName}`,
           `https://huggingface.co/ggerganov/whisper.cpp/resolve/main/${spec.fileName}`
         ];
-        await this.downloadFileWithFallback(urls, modelPath, signal, (pct) => {
+        await this.downloadFileWithFallback(urls, modelPath, signal, ({ pct, received, total, speedBps }) => {
           this.currentProgress = 25 + Math.round(pct * 0.75);
+          this.currentStage = total > 0
+            ? `正在下载语音模型（${formatSizeMb(received)} / ${formatSizeMb(total)} · ${formatSpeed(speedBps)}）…`
+            : `正在下载语音模型（${formatSizeMb(received)}）…`;
           this.emitStatus(modelId);
         });
       }
