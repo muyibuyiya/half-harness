@@ -76,6 +76,25 @@ export function normalizeTranscriptionUrl(baseUrl: string): string {
   return `${trimmed}/v1/audio/transcriptions`;
 }
 
+export function resolveWhisperPrompt(
+  voiceLang: 'auto' | 'zh' | 'en' | 'ja',
+  uiLang?: 'system' | 'zh-CN' | 'zh-TW' | 'en-US' | 'ja-JP'
+): string | undefined {
+  if (voiceLang === 'en' || voiceLang === 'ja') return undefined;
+  const effectiveUi =
+    uiLang && uiLang !== 'system'
+      ? uiLang
+      : Intl.DateTimeFormat().resolvedOptions().locale;
+  const lower = effectiveUi.toLowerCase();
+  if (lower.includes('tw') || lower.includes('hk') || lower.includes('hant')) {
+    return '以下是繁體中文的句子，請使用繁體中文和標點符號輸出。';
+  }
+  if (voiceLang === 'zh' || lower.startsWith('zh')) {
+    return '以下是普通话的句子，请使用简体中文和标点符号输出。';
+  }
+  return undefined;
+}
+
 export function cleanWhisperOutput(raw: string): string {
   return raw
     .replace(/\[BLANK_AUDIO\]/gi, '')
@@ -350,7 +369,8 @@ export class VoiceService {
   async transcribeLocal(
     wavBuffer: Buffer,
     modelId: VoiceLocalModelId,
-    language: 'auto' | 'zh' | 'en' | 'ja' = 'auto'
+    language: 'auto' | 'zh' | 'en' | 'ja' = 'auto',
+    prompt?: string
   ): Promise<string> {
     const status = this.getLocalStatus(modelId);
     if (!status.binaryReady || !status.modelReady) {
@@ -370,6 +390,9 @@ export class VoiceService {
         '-nt',
         '--no-prints'
       ];
+      if (prompt) {
+        args.push('--prompt', prompt);
+      }
       const { stdout } = await execFileAsync(status.binaryPath, args, {
         cwd: path.dirname(status.binaryPath),
         timeout: 90_000,
@@ -390,7 +413,8 @@ export class VoiceService {
     wavBuffer: Buffer,
     endpoint: ApiEndpointConfig,
     model: string,
-    language: 'auto' | 'zh' | 'en' | 'ja' = 'auto'
+    language: 'auto' | 'zh' | 'en' | 'ja' = 'auto',
+    prompt?: string
   ): Promise<string> {
     const url = normalizeTranscriptionUrl(endpoint.baseUrl);
     if (!url) throw new Error('云端转写端点未配置 Base URL');
@@ -400,6 +424,9 @@ export class VoiceService {
     form.append('model', model.trim() || 'whisper-1');
     if (language !== 'auto') {
       form.append('language', language);
+    }
+    if (prompt) {
+      form.append('prompt', prompt);
     }
 
     const headers: Record<string, string> = {};
@@ -440,6 +467,7 @@ export class VoiceService {
       cloudModel: 'whisper-1'
     };
     const language = overrides?.language ?? voice.language ?? 'auto';
+    const prompt = resolveWhisperPrompt(language, config.language);
     const localModel = voice.localModel ?? 'base';
     const localStatus = this.getLocalStatus(localModel);
     const localReady = localStatus.binaryReady && localStatus.modelReady;
@@ -450,7 +478,7 @@ export class VoiceService {
 
     if (voice.engine === 'local') {
       try {
-        const text = await this.transcribeLocal(wavBuffer, localModel, language);
+        const text = await this.transcribeLocal(wavBuffer, localModel, language, prompt);
         return { ok: true, text, engineUsed: 'local', durationMs: Date.now() - startedAt };
       } catch (err) {
         return {
@@ -472,7 +500,7 @@ export class VoiceService {
         };
       }
       try {
-        const text = await this.transcribeCloud(wavBuffer, cloudEndpoint, voice.cloudModel, language);
+        const text = await this.transcribeCloud(wavBuffer, cloudEndpoint, voice.cloudModel, language, prompt);
         return { ok: true, text, engineUsed: 'cloud', durationMs: Date.now() - startedAt };
       } catch (err) {
         return {
@@ -488,7 +516,7 @@ export class VoiceService {
     let cloudErr = '';
     if (cloudEndpoint) {
       try {
-        const text = await this.transcribeCloud(wavBuffer, cloudEndpoint, voice.cloudModel, language);
+        const text = await this.transcribeCloud(wavBuffer, cloudEndpoint, voice.cloudModel, language, prompt);
         return { ok: true, text, engineUsed: 'cloud', durationMs: Date.now() - startedAt };
       } catch (err) {
         cloudErr = err instanceof Error ? err.message : String(err);
@@ -497,7 +525,7 @@ export class VoiceService {
 
     if (localReady) {
       try {
-        const text = await this.transcribeLocal(wavBuffer, localModel, language);
+        const text = await this.transcribeLocal(wavBuffer, localModel, language, prompt);
         return { ok: true, text, engineUsed: 'local', durationMs: Date.now() - startedAt };
       } catch (err) {
         return {
