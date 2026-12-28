@@ -10,6 +10,7 @@ import {
   Globe,
   HardDrive,
   Keyboard,
+  Mic,
   Palette,
   Plug,
   Search,
@@ -51,6 +52,7 @@ import { NotificationsSettingsTab } from './settings/NotificationsSettingsTab';
 import { PromptsSettingsTab } from './settings/PromptsSettingsTab';
 import { BrowserSettingsTab, PermissionsSettingsTab } from './settings/SecurityBrowserTabs';
 import { StorageSettingsTab } from './settings/StorageSettingsTab';
+import { VoiceSettingsTab } from './settings/VoiceSettingsTab';
 import type { SettingsTab } from './settings/shared';
 
 export type { SettingsTab };
@@ -167,6 +169,7 @@ export const SettingsModal: React.FC<{
         items: [
           { id: 'general' as SettingsTab, label: t('set.general'), icon: Settings, keywords: '布局 发送 排队 休眠 托盘 版本 general' },
           { id: 'appearance' as SettingsTab, label: t('set.appearance'), icon: Palette, keywords: '主题 纸感 暗黑 毛玻璃 液态玻璃 字体 字号 字重 对比度 强调色 步骤 语言 misans language appearance' },
+          { id: 'voice' as SettingsTab, label: locale === 'en-US' ? 'Voice' : locale === 'ja-JP' ? '音声' : locale === 'zh-TW' ? '語音' : '语音', icon: Mic, keywords: '语音 麦克风 听写 whisper 离线 voice mic speech' },
           { id: 'shortcuts' as SettingsTab, label: t('set.shortcuts'), icon: Keyboard, keywords: '快捷键 搜索 录制 自定义 导航 shortcuts' },
           { id: 'notifications' as SettingsTab, label: t('set.notifications'), icon: Bell, keywords: '通知 提示音 音量 系统弹窗 notifications' }
         ]
@@ -472,6 +475,10 @@ export const SettingsModal: React.FC<{
 
               {tab === 'appearance' && (
                 <AppearanceSettingsTab config={config} onUpdateConfig={onUpdateConfig} />
+              )}
+
+              {tab === 'voice' && (
+                <VoiceSettingsTab config={config} onUpdateConfig={onUpdateConfig} />
               )}
 
               {tab === 'shortcuts' && (

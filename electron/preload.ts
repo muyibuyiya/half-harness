@@ -315,6 +315,65 @@ export interface HalfHarnessApi {
   deleteVerifyBaseline: (id: string) => Promise<import('./core/types').ModelVerifyBaseline[]>;
   listVerifyHistory: () => Promise<import('./core/types').ModelVerifyResult[]>;
   clearVerifyHistory: () => Promise<{ ok: boolean }>;
+  spaceGetSnapshot: (spaceId: string) => Promise<import('./core/types').SpaceSnapshot>;
+  spaceSyncPanes: (opts: {
+    spaceId: string;
+    title: string;
+    workspaceDir: string;
+    panes: Array<
+      Pick<PaneDescriptor, 'id' | 'handle' | 'title' | 'protocol' | 'model' | 'role'> & {
+        running?: boolean;
+      }
+    >;
+  }) => Promise<import('./core/types').SpaceSnapshot>;
+  spacePostUserMessage: (opts: {
+    spaceId: string;
+    text: string;
+    replyToSeq?: number;
+  }) => Promise<import('./core/types').SpaceSnapshot>;
+  spaceSetPaused: (opts: {
+    spaceId: string;
+    paused: boolean;
+  }) => Promise<import('./core/types').SpaceSnapshot>;
+  spaceResetRelay: (spaceId: string) => Promise<import('./core/types').SpaceSnapshot>;
+  spaceSetMaxRelayHops: (opts: {
+    spaceId: string;
+    hops: number;
+  }) => Promise<import('./core/types').SpaceSnapshot>;
+  spacePublishDeliverable: (opts: {
+    spaceId: string;
+    authorHandle: string;
+    title: string;
+    summary: string;
+    reviewerHandle?: string;
+  }) => Promise<import('./core/types').SpaceSnapshot>;
+  spaceUpdateDeliverableStatus: (opts: {
+    spaceId: string;
+    deliverableId: string;
+    status: import('./core/types').SpaceDeliverableStatus;
+    reviewerHandle?: string;
+  }) => Promise<import('./core/types').SpaceSnapshot>;
+  spaceStartMcpServer: (spaceId: string) => Promise<import('./core/types').SpaceMcpServerInfo>;
+  spaceStopMcpServer: () => Promise<{ ok: boolean }>;
+  spaceRemoveMember: (opts: {
+    spaceId: string;
+    handle: string;
+  }) => Promise<import('./core/types').SpaceSnapshot>;
+  spaceClearMessages: (spaceId: string) => Promise<import('./core/types').SpaceSnapshot>;
+  voiceGetStatus: (
+    modelId?: import('./core/types').VoiceLocalModelId
+  ) => Promise<import('./core/types').VoiceLocalStatus>;
+  voiceDownloadLocal: (
+    modelId?: import('./core/types').VoiceLocalModelId
+  ) => Promise<import('./core/types').VoiceLocalStatus>;
+  voiceCancelDownload: () => Promise<{ ok: boolean }>;
+  voiceDeleteLocalModel: (
+    modelId?: import('./core/types').VoiceLocalModelId
+  ) => Promise<import('./core/types').VoiceLocalStatus>;
+  voiceTranscribe: (opts: {
+    wavBase64: string;
+    language?: 'auto' | 'zh' | 'en' | 'ja';
+  }) => Promise<import('./core/types').VoiceTranscribeResult>;
   onAgentEvent: (handler: (event: AgentEvent) => void) => () => void;
 }
 
@@ -508,6 +567,23 @@ const api: HalfHarnessApi = {
   deleteVerifyBaseline: (id) => ipcRenderer.invoke('verify:deleteBaseline', id),
   listVerifyHistory: () => ipcRenderer.invoke('verify:history'),
   clearVerifyHistory: () => ipcRenderer.invoke('verify:clearHistory'),
+  spaceGetSnapshot: (spaceId) => ipcRenderer.invoke('space:getSnapshot', spaceId),
+  spaceSyncPanes: (opts) => ipcRenderer.invoke('space:syncPanes', opts),
+  spacePostUserMessage: (opts) => ipcRenderer.invoke('space:postUserMessage', opts),
+  spaceSetPaused: (opts) => ipcRenderer.invoke('space:setPaused', opts),
+  spaceResetRelay: (spaceId) => ipcRenderer.invoke('space:resetRelay', spaceId),
+  spaceSetMaxRelayHops: (opts) => ipcRenderer.invoke('space:setMaxRelayHops', opts),
+  spacePublishDeliverable: (opts) => ipcRenderer.invoke('space:publishDeliverable', opts),
+  spaceUpdateDeliverableStatus: (opts) => ipcRenderer.invoke('space:updateDeliverableStatus', opts),
+  spaceStartMcpServer: (spaceId) => ipcRenderer.invoke('space:startMcpServer', spaceId),
+  spaceStopMcpServer: () => ipcRenderer.invoke('space:stopMcpServer'),
+  spaceRemoveMember: (opts) => ipcRenderer.invoke('space:removeMember', opts),
+  spaceClearMessages: (spaceId) => ipcRenderer.invoke('space:clearMessages', spaceId),
+  voiceGetStatus: (modelId) => ipcRenderer.invoke('voice:getStatus', modelId),
+  voiceDownloadLocal: (modelId) => ipcRenderer.invoke('voice:downloadLocal', modelId),
+  voiceCancelDownload: () => ipcRenderer.invoke('voice:cancelDownload'),
+  voiceDeleteLocalModel: (modelId) => ipcRenderer.invoke('voice:deleteLocalModel', modelId),
+  voiceTranscribe: (opts) => ipcRenderer.invoke('voice:transcribe', opts),
   onRemoteStatus: (listener) => {
     const receive=(_:Electron.IpcRendererEvent,enabled:boolean,pending:boolean)=>listener(enabled,pending);
     ipcRenderer.on('remote-beta:status',receive);

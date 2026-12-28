@@ -1,12 +1,13 @@
 import React, { useEffect } from 'react';
-import { Columns2, Layers, Plus, Sparkles, X } from 'lucide-react';
+import { Columns2, Layers, Plus, Radio, Sparkles, X } from 'lucide-react';
 
 export const EnsembleLaunchModal: React.FC<{
   onExpandCurrent: () => void;
   onStartFresh: () => void;
+  onStartSpace: () => void;
   onOpenPresets: () => void;
   onClose: () => void;
-}> = ({ onExpandCurrent, onStartFresh, onOpenPresets, onClose }) => {
+}> = ({ onExpandCurrent, onStartFresh, onStartSpace, onOpenPresets, onClose }) => {
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
@@ -53,7 +54,36 @@ export const EnsembleLaunchModal: React.FC<{
           </button>
         </div>
 
-        <div className="mt-5 grid grid-cols-1 gap-3 sm:grid-cols-3">
+        <div className="mt-5 grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <button
+            type="button"
+            onClick={onStartSpace}
+            className="group flex flex-col items-start rounded-2xl p-4 text-left transition hover:-translate-y-0.5"
+            style={{
+              backgroundColor: 'var(--hh-well)',
+              border: '1px solid var(--hh-accent)'
+            }}
+          >
+            <div
+              className="mb-3 inline-flex h-9 w-9 items-center justify-center rounded-xl"
+              style={{ backgroundColor: 'rgba(139, 92, 246, 0.14)', color: '#8b5cf6' }}
+            >
+              <Radio className="h-4 w-4" />
+            </div>
+            <div className="flex items-center gap-1.5 text-[13.5px] font-semibold" style={{ color: 'var(--hh-fg)' }}>
+              <span>进入协奏空间</span>
+              <span
+                className="rounded-full px-1.5 py-0.2 text-[10px] font-semibold"
+                style={{ backgroundColor: 'rgba(139, 92, 246, 0.14)', color: '#8b5cf6' }}
+              >
+                群聊 · 跨应用
+              </span>
+            </div>
+            <p className="mt-1 text-[12px] leading-5" style={{ color: 'var(--hh-fg-muted)' }}>
+              在统一群聊中 @ 唤醒内置 API、本机订阅 CLI（Claude/Codex/Gemini）及外部 MCP Agent 协作交付。
+            </p>
+          </button>
+
           <button
             type="button"
             onClick={onExpandCurrent}

@@ -12,6 +12,7 @@ import {PresetDialog} from './components/PresetDialog';
 import {newEnsemble,provisionGroups} from './utils/presets';
 import type {Preset} from '../shared/ensemblePresets';
 import { EnsembleHeaderBar, EnsembleUnifiedFooter } from './components/EnsembleHeaderBar';
+import { EnsembleSpaceView } from './components/EnsembleSpaceView';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { EMPTY_COMPOSER_DRAFT, type ComposerDraft } from './components/FloatingComposer';
 import { ImageLightboxModal } from './components/ImageLightboxModal';
@@ -43,6 +44,7 @@ import type {
   ProjectContextSnapshot,
   SavedPaneRecord,
   SkillsSnapshot,
+  SpaceSnapshot,
   ThemeMode,
   WorkspaceStoreData
 } from './types';
@@ -202,6 +204,8 @@ export const App: React.FC = () => {
   const unifiedPrefs=useRef(new Map<string,boolean>());
   const [ensembleUnifiedInput, setEnsembleUnifiedInput] = useState(false);
   const [ensembleFocusMode, setEnsembleFocusMode] = useState(false);
+  const [ensembleSpaceMode, setEnsembleSpaceMode] = useState(false);
+  const [spaceSnapshot, setSpaceSnapshot] = useState<SpaceSnapshot | null>(null);
   const [focusedEnsemblePaneId, setFocusedEnsemblePaneId] = useState<string | null>(null);
   const [ensembleLaunchOpen, setEnsembleLaunchOpen] = useState(false);
 
@@ -939,6 +943,11 @@ export const App: React.FC = () => {
         setCenterView('chat');
         pushDraftToPane(targetPane.id, text + '\n');
         showToast('已接收来自 IDE 的代码/诊断引用');
+      }
+    },
+    onSpaceUpdated: (spaceId, snapshot) => {
+      if (spaceId === (activeConvIdRef.current ?? 'default')) {
+        setSpaceSnapshot(snapshot);
       }
     },
     setRightTab,
@@ -2217,7 +2226,7 @@ export const App: React.FC = () => {
               )}
             </React.Suspense>
 
-            {config && store && centerView === 'ensemble' && panes.length >= 2 && (
+            {config && store && centerView === 'ensemble' && (panes.length >= 2 || ensembleSpaceMode) && (
               <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
                 <EnsembleHeaderBar
                   onPresets={()=>openPresets(true)}
@@ -2230,24 +2239,38 @@ export const App: React.FC = () => {
                   ensembleConfig={config.ensemble}
                   unifiedInputMode={ensembleUnifiedInput}
                   focusMode={ensembleFocusMode && panes.length > 1}
+                  spaceMode={ensembleSpaceMode}
+                  spaceExternalCount={
+                    spaceSnapshot?.members.filter((m) => m.kind === 'mcp').length ?? 0
+                  }
                   focusedPaneId={
                     focusedEnsemblePaneId && panes.some((p) => p.id === focusedEnsemblePaneId)
                       ? focusedEnsemblePaneId
                       : (panes.find((p) => p.role === 'orchestrator')?.id ?? panes[0]?.id ?? null)
                   }
-                  onToggleFocusMode={() => {
-                    setEnsembleFocusMode((prev) => {
-                      const next = !prev;
-                      if (next && (!focusedEnsemblePaneId || !panes.some((p) => p.id === focusedEnsemblePaneId))) {
+                  onSetViewMode={(mode) => {
+                    if (mode === 'space') {
+                      setEnsembleSpaceMode(true);
+                      setEnsembleFocusMode(false);
+                    } else if (mode === 'focus') {
+                      setEnsembleSpaceMode(false);
+                      setEnsembleFocusMode(true);
+                      if (!focusedEnsemblePaneId || !panes.some((p) => p.id === focusedEnsemblePaneId)) {
                         setFocusedEnsemblePaneId(
                           panes.find((p) => p.role === 'orchestrator')?.id ?? panes[0]?.id ?? null
                         );
                       }
-                      return next;
-                    });
+                    } else {
+                      setEnsembleSpaceMode(false);
+                      setEnsembleFocusMode(false);
+                    }
                   }}
                   onSelectFocusPane={(paneId) => {
                     setFocusedEnsemblePaneId(paneId);
+                    if (ensembleSpaceMode) {
+                      setEnsembleSpaceMode(false);
+                      setEnsembleFocusMode(true);
+                    }
                   }}
                   onToggleUnifiedInput={() => setEnsembleUnifiedInput((v) => !v)}
                   onAddPane={() => void addSplitPane()}
@@ -2261,6 +2284,38 @@ export const App: React.FC = () => {
                     void updatePartialConfig({ ensemble: { ...config.ensemble, ...patch } });
                   }}
                 />
+                {ensembleSpaceMode ? (
+                  <EnsembleSpaceView
+                    spaceId={activeConvId ?? 'default'}
+                    title={activeConv?.title || '协奏空间'}
+                    workspaceDir={contextProject?.path ?? config.workspaceDir ?? ''}
+                    panes={panes}
+                    config={config}
+                    sharedBoard={sharedBoard}
+                    snapshot={
+                      spaceSnapshot?.spaceId === (activeConvId ?? 'default') ? spaceSnapshot : null
+                    }
+                    onSnapshotChange={setSpaceSnapshot}
+                    onUpdateBoard={(content) => {
+                      setSharedBoard(content);
+                      void window.halfHarness.setSharedBoard(content, activeConvIdRef.current);
+                      void persistCurrentConversation(panesRef.current, content);
+                    }}
+                    onAddPane={() => void addSplitPane()}
+                    onFocusPane={(paneId) => {
+                      setFocusedEnsemblePaneId(paneId);
+                      setEnsembleSpaceMode(false);
+                      setEnsembleFocusMode(true);
+                    }}
+                    onAbortPane={(paneId) => void window.halfHarness.abortPane(paneId)}
+                    onOpenGitDiff={() => {
+                      setRightTab('review');
+                      setRightDrawerOpen(true);
+                    }}
+                    onToast={showToast}
+                  />
+                ) : (
+                <>
                 <div className="flex min-h-0 flex-1 gap-2 overflow-x-auto">
                 {(ensembleFocusMode && panes.length > 1
                   ? [
@@ -2372,6 +2427,8 @@ export const App: React.FC = () => {
                     }}
                     onExitUnifiedMode={() => setEnsembleUnifiedInput(false)}
                   />
+                </>
+                )}
               </div>
             )}
           </div>
@@ -2629,7 +2686,19 @@ export const App: React.FC = () => {
           }}
           onStartFresh={() => {
             setEnsembleLaunchOpen(false);
+            setEnsembleSpaceMode(false);
             void startFreshEnsembleConversation();
+          }}
+          onStartSpace={() => {
+            setEnsembleLaunchOpen(false);
+            setEnsembleSpaceMode(true);
+            setEnsembleFocusMode(false);
+            setSidebarOpen(false);
+            if (panes.length < 2) {
+              void startFreshEnsembleConversation();
+            } else {
+              setCenterView('ensemble');
+            }
           }}
           onOpenPresets={() => {
             setEnsembleLaunchOpen(false);

@@ -15,6 +15,7 @@ import type {
   PaneState,
   PluginPanelDescriptor,
   QueuedPrompt,
+  SpaceSnapshot,
   WorkspaceStoreData
 } from '../types';
 import { applyInstructions, takeQueuedPrompt } from '../utils/promptQueue';
@@ -62,6 +63,7 @@ export interface AgentEventHandlers {
   setAutomations: React.Dispatch<React.SetStateAction<AutomationTask[]>>;
   setBrowserUrl: React.Dispatch<React.SetStateAction<string>>;
   onIdeSendToChat?: (text: string) => void;
+  onSpaceUpdated?: (spaceId: string, snapshot: SpaceSnapshot) => void;
   setRightTab: React.Dispatch<React.SetStateAction<RightDrawerTab>>;
   setRightDrawerOpen: React.Dispatch<React.SetStateAction<boolean>>;
   setArtifacts: React.Dispatch<React.SetStateAction<ArtifactItem[]>>;
@@ -598,6 +600,10 @@ export function useAgentEvents(handlers: AgentEventHandlers): void {
               });
             }
           }
+          break;
+
+        case 'space_updated':
+          h.onSpaceUpdated?.(ev.spaceId, ev.snapshot);
           break;
 
         case 'snapshots_updated':

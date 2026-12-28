@@ -38,6 +38,8 @@ import { ledger } from './core/runtimeLedger';
 import { closeAction, exitAction } from './core/runtimeLifecycle';
 import { scheduler } from './core/scheduler';
 import { SessionManager } from './core/sessionManager';
+import { SpaceHub } from './core/spaceHub';
+import { VoiceService } from './core/voiceService';
 import { registerPluginSkillsProvider } from './core/skills';
 import { SnapshotStore } from './core/snapshots';
 import { WorkspaceStore } from './core/store';
@@ -54,6 +56,8 @@ import { registerComputerIpc } from './ipc/registerComputerIpc';
 import { registerPaneIpc } from './ipc/registerPaneIpc';
 import { registerPluginsMcpIpc } from './ipc/registerPluginsMcpIpc';
 import { registerRuntimeIpc } from './ipc/registerRuntimeIpc';
+import { registerSpaceIpc } from './ipc/registerSpaceIpc';
+import { registerVoiceIpc } from './ipc/registerVoiceIpc';
 import { registerWorkspaceIpc } from './ipc/registerWorkspaceIpc';
 
 let mainWindow: BrowserWindow | null = null;
@@ -130,6 +134,9 @@ let pluginManager: PluginManager;
 const pluginRuntime = new PluginRuntime();
 let browserController: EmbeddedBrowserController;
 let ideBridge: IdeBridgeServer | null = null;
+let spaceHub: SpaceHub;
+let voiceService: VoiceService;
+const spaceRunBuffers = new Map<string, string>();
 
 function syncProgrammablePluginRuntime() {
   if (!pluginManager) return [];
@@ -398,6 +405,17 @@ const sessionManager = new SessionManager(
   snapshotStore,
   (event) => {
     previewEvent?.(event);
+    if (spaceHub) {
+      if (event.type === 'run_start' && spaceHub.isTrackingPane(event.paneId)) {
+        spaceRunBuffers.set(event.paneId, '');
+      } else if (event.type === 'text_delta' && spaceHub.isTrackingPane(event.paneId)) {
+        spaceRunBuffers.set(event.paneId, (spaceRunBuffers.get(event.paneId) ?? '') + event.delta);
+      } else if (event.type === 'run_end' && spaceHub.isTrackingPane(event.paneId)) {
+        const text = spaceRunBuffers.get(event.paneId) ?? '';
+        spaceRunBuffers.delete(event.paneId);
+        spaceHub.handleInternalPaneFinished(event.paneId, text);
+      }
+    }
     if (mainWindow && !mainWindow.isDestroyed()) {
       mainWindow.webContents.send('agent:event', event);
     }
@@ -600,6 +618,15 @@ registerRuntimeIpc({
   getUsageStore: () => usageStore
 });
 
+registerSpaceIpc({
+  getSpaceHub: () => spaceHub
+});
+
+registerVoiceIpc({
+  getVoiceService: () => voiceService,
+  getConfig: () => currentConfig
+});
+
 // --- Electron App Lifecycle ---
 app.whenReady().then(async () => {
   const userData = app.getPath('userData');
@@ -616,6 +643,35 @@ app.whenReady().then(async () => {
   snapshotStore.configureStorage(path.join(userData, 'checkpoints'));
   cliSessionStore.configure(path.join(userData, 'cli-sessions.json'));
   workspaceStore = new WorkspaceStore(path.join(userData, 'sessions-v2.json'));
+  spaceHub = new SpaceHub(
+    {
+      onSpaceUpdated: (spaceId, snapshot) => {
+        if (mainWindow && !mainWindow.isDestroyed()) {
+          mainWindow.webContents.send('agent:event', { type: 'space_updated', spaceId, snapshot });
+        }
+      },
+      onTriggerInternalPane: (payload) => {
+        void sessionManager
+          .humanForward({
+            fromHandle: 'space',
+            targetPaneId: payload.paneId,
+            content: payload.prompt,
+            autoRun: true
+          })
+          .catch(() => {
+            spaceHub.handleInternalPaneFinished(payload.paneId, '');
+          });
+      },
+      getSharedBoard: (spaceId) => sessionManager.getSharedBoard(spaceId),
+      setSharedBoard: (spaceId, content) => sessionManager.setSharedBoard(content, spaceId)
+    },
+    path.join(userData, 'spaces')
+  );
+  voiceService = new VoiceService(userData, (status) => {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send('agent:event', { type: 'voice_download_progress', status });
+    }
+  });
   const remoteMode = process.env.HH_REMOTE_BETA_PANEL;
   const packagedFlags = app.isPackaged && process.platform === 'win32'
     ? JSON.parse(readFileSync(path.join(app.getAppPath(), 'package.json'), 'utf8')) : {};
@@ -834,6 +890,7 @@ app.on('before-quit', (event) => {
   runtimeHost.stop();
   browserController?.dispose();
   void ideBridge?.stop();
+  void spaceHub?.stopMcpServer();
   processManager.disposeAll();
   if (powerSaveId !== null && powerSaveBlocker.isStarted(powerSaveId)) {
     powerSaveBlocker.stop(powerSaveId);

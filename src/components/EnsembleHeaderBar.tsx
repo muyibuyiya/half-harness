@@ -36,8 +36,10 @@ export const EnsembleHeaderBar: React.FC<{
   ensembleConfig: EnsembleConfig;
   unifiedInputMode: boolean;
   focusMode: boolean;
+  spaceMode: boolean;
+  spaceExternalCount?: number;
   focusedPaneId: string | null;
-  onToggleFocusMode: () => void;
+  onSetViewMode: (mode: 'split' | 'focus' | 'space') => void;
   onSelectFocusPane: (paneId: string) => void;
   onToggleUnifiedInput: () => void;
   onAddPane: () => void;
@@ -54,8 +56,10 @@ export const EnsembleHeaderBar: React.FC<{
   ensembleConfig,
   unifiedInputMode,
   focusMode,
+  spaceMode,
+  spaceExternalCount = 0,
   focusedPaneId,
-  onToggleFocusMode,
+  onSetViewMode,
   onSelectFocusPane,
   onToggleUnifiedInput,
   onAddPane,
@@ -172,49 +176,68 @@ export const EnsembleHeaderBar: React.FC<{
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5">
-          {panes.length > 1 && (
+          <div className="hh-segmented text-[11.5px]" title="切换协奏视图：并排分屏 / 聚焦单窗 / 协奏空间">
             <button
               type="button"
-              onClick={onToggleFocusMode}
+              data-active={!focusMode && !spaceMode}
+              onClick={() => onSetViewMode('split')}
+              className="hh-segmented-item inline-flex items-center gap-1 px-2.5 py-1"
+            >
+              <Columns2 className="h-3.5 w-3.5" />
+              并排分屏
+            </button>
+            <button
+              type="button"
+              data-active={focusMode && !spaceMode}
+              onClick={() => onSetViewMode('focus')}
+              className="hh-segmented-item inline-flex items-center gap-1 px-2.5 py-1"
+            >
+              <Maximize2 className="h-3.5 w-3.5" />
+              聚焦单窗
+            </button>
+            <button
+              type="button"
+              data-active={spaceMode}
+              onClick={() => onSetViewMode('space')}
+              className="hh-segmented-item inline-flex items-center gap-1 px-2.5 py-1"
+            >
+              <Radio className="h-3.5 w-3.5" />
+              协奏空间
+              {spaceExternalCount > 0 && (
+                <span
+                  className="hh-code-font rounded-full px-1 text-[9.5px] font-semibold"
+                  style={{ backgroundColor: 'rgba(139, 92, 246, 0.18)', color: '#8b5cf6' }}
+                >
+                  +{spaceExternalCount}
+                </span>
+              )}
+            </button>
+          </div>
+          <button className="hh-btn-secondary px-2 py-1 text-xs" onClick={onPresets}><ClipboardList size={14}/>{labels.title}</button>
+          <EnsembleGuide panes={panes} initial={!hasConversation} unified={unifiedInputMode} toggle={onToggleUnifiedInput} leadChange={onToggleLead} enabled={config.orchestrator.enabled} bus={ensembleConfig.busEnabled}/>
+          {!spaceMode && (
+            <button
+              type="button"
+              onClick={onToggleUnifiedInput}
               title={
-                focusMode
-                  ? '当前：聚焦单窗（点击上方席位胶囊切换查看，点此恢复并排分屏）'
-                  : '切换为聚焦单窗：保留所有后台席位运行，全宽聚焦当前席位阅读'
+                unifiedInputMode
+                  ? '当前：底部统一群发栏（收起各席位独立输入框）。点击切回各席位独立输入'
+                  : '开启底部统一群发栏，收起各分屏底部输入框以腾出更多阅读空间'
               }
               className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11.5px] font-medium transition"
               style={{
-                backgroundColor: focusMode ? 'var(--hh-accent)' : 'var(--hh-well)',
-                color: focusMode ? 'var(--hh-accent-fg)' : 'var(--hh-fg-secondary)',
-                border: focusMode ? '1px solid var(--hh-accent)' : '1px solid var(--hh-border)'
+                backgroundColor: unifiedInputMode ? 'var(--hh-accent)' : 'var(--hh-accent-soft)',
+                color: unifiedInputMode ? 'var(--hh-accent-fg)' : 'var(--hh-accent)'
               }}
             >
-              {focusMode ? <Maximize2 className="h-3.5 w-3.5" /> : <Columns2 className="h-3.5 w-3.5" />}
-              {focusMode ? '聚焦单窗' : '并排分屏'}
+              {unifiedInputMode ? (
+                <Radio className="h-3.5 w-3.5" />
+              ) : (
+                <MessageSquareMore className="h-3.5 w-3.5" />
+              )}
+              {unifiedInputMode ? '统一输入中' : '统一群发栏'}
             </button>
           )}
-          <button className="hh-btn-secondary px-2 py-1 text-xs" onClick={onPresets}><ClipboardList size={14}/>{labels.title}</button>
-          <EnsembleGuide panes={panes} initial={!hasConversation} unified={unifiedInputMode} toggle={onToggleUnifiedInput} leadChange={onToggleLead} enabled={config.orchestrator.enabled} bus={ensembleConfig.busEnabled}/>
-          <button
-            type="button"
-            onClick={onToggleUnifiedInput}
-            title={
-              unifiedInputMode
-                ? '当前：底部统一群发栏（收起各席位独立输入框）。点击切回各席位独立输入'
-                : '开启底部统一群发栏，收起各分屏底部输入框以腾出更多阅读空间'
-            }
-            className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11.5px] font-medium transition"
-            style={{
-              backgroundColor: unifiedInputMode ? 'var(--hh-accent)' : 'var(--hh-accent-soft)',
-              color: unifiedInputMode ? 'var(--hh-accent-fg)' : 'var(--hh-accent)'
-            }}
-          >
-            {unifiedInputMode ? (
-              <Radio className="h-3.5 w-3.5" />
-            ) : (
-              <MessageSquareMore className="h-3.5 w-3.5" />
-            )}
-            {unifiedInputMode ? '统一输入中' : '统一群发栏'}
-          </button>
 
           <button
             type="button"

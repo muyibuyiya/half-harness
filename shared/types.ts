@@ -458,6 +458,7 @@ export interface HarnessConfig {
   permissions: PermissionRulesConfig;
   hooks: HooksConfig;
   browser: BrowserConfig;
+  voice?: VoiceConfig;
 }
 
 export interface ToolDefinition {
@@ -1010,6 +1011,8 @@ type AgentPayload =
   | { type: 'artifact'; conversationId?: string | null; paneId: string; title: string; kind: 'diff' | 'markdown' | 'output'; content: string; filePath?: string }
   | { type: 'bus_message'; conversationId?: string | null; message: CollabBusMessage }
   | { type: 'board_updated'; conversationId?: string | null; content: string }
+  | { type: 'space_updated'; spaceId: string; snapshot: SpaceSnapshot }
+  | { type: 'voice_download_progress'; status: VoiceLocalStatus }
   | { type: 'pane_spawned'; conversationId?: string | null; pane: PaneDescriptor; initialMessage?: ChatMessage }
   | { type: 'pane_incoming'; conversationId?: string | null; paneId: string; message: ChatMessage; autoRun: boolean }
   | { type: 'snapshots_updated'; snapshots: FileSnapshotItem[] }
@@ -1181,4 +1184,117 @@ export interface ModelVerifyBankInfo {
   builtAt: string;
   license: string;
   baselineCount: number;
+}
+
+export type SpaceMemberKind = 'api' | 'cli' | 'mcp';
+
+export type SpaceMemberStatus = 'online' | 'busy' | 'waiting' | 'offline';
+
+export interface SpaceMember {
+  handle: string;
+  displayName: string;
+  kind: SpaceMemberKind;
+  model?: string;
+  clientName?: string;
+  role?: string;
+  status: SpaceMemberStatus;
+  paneId?: string;
+  lastSeenAt: number;
+  lastReadSeq: number;
+}
+
+export type SpaceDeliverableStatus =
+  | 'draft'
+  | 'delivered'
+  | 'reviewing'
+  | 'changes_requested'
+  | 'approved';
+
+export interface SpaceDeliverableFile {
+  path: string;
+  status: string;
+  added?: number;
+  removed?: number;
+}
+
+export interface SpaceDeliverable {
+  id: string;
+  title: string;
+  authorHandle: string;
+  summary: string;
+  files: SpaceDeliverableFile[];
+  status: SpaceDeliverableStatus;
+  reviewerHandle?: string;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface SpaceMessage {
+  seq: number;
+  id: string;
+  spaceId: string;
+  senderHandle: string;
+  senderName: string;
+  senderKind: 'user' | SpaceMemberKind | 'system';
+  text: string;
+  mentions: string[];
+  deliverable?: SpaceDeliverable;
+  replyToSeq?: number;
+  createdAt: number;
+}
+
+export interface SpaceMcpServerInfo {
+  running: boolean;
+  url: string;
+  token: string;
+  port: number;
+  activeSpaceId: string | null;
+}
+
+export interface SpaceSnapshot {
+  spaceId: string;
+  title: string;
+  workspaceDir: string;
+  members: SpaceMember[];
+  messages: SpaceMessage[];
+  deliverables: SpaceDeliverable[];
+  relayCount: number;
+  maxRelayHops: number;
+  paused: boolean;
+  mcpServer: SpaceMcpServerInfo | null;
+}
+
+export type VoiceEngineMode = 'local' | 'cloud' | 'auto';
+
+export type VoiceLocalModelId = 'base' | 'small';
+
+export interface VoiceConfig {
+  enabled: boolean;
+  engine: VoiceEngineMode;
+  deviceId: string;
+  language: 'auto' | 'zh' | 'en' | 'ja';
+  localModel: VoiceLocalModelId;
+  cloudEndpointId: string;
+  cloudModel: string;
+}
+
+export interface VoiceLocalStatus {
+  binaryReady: boolean;
+  binaryPath: string;
+  modelId: VoiceLocalModelId;
+  modelReady: boolean;
+  modelPath: string;
+  modelBytes: number;
+  downloading: boolean;
+  progress?: number;
+  stage?: string;
+  error?: string;
+}
+
+export interface VoiceTranscribeResult {
+  ok: boolean;
+  text: string;
+  engineUsed?: 'local' | 'cloud';
+  durationMs: number;
+  error?: string;
 }

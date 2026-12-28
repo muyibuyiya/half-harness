@@ -350,6 +350,65 @@ export interface HalfHarnessApi {
   deleteVerifyBaseline: (id: string) => Promise<import('../shared/types').ModelVerifyBaseline[]>;
   listVerifyHistory: () => Promise<import('../shared/types').ModelVerifyResult[]>;
   clearVerifyHistory: () => Promise<{ ok: boolean }>;
+  spaceGetSnapshot: (spaceId: string) => Promise<import('../shared/types').SpaceSnapshot>;
+  spaceSyncPanes: (opts: {
+    spaceId: string;
+    title: string;
+    workspaceDir: string;
+    panes: Array<
+      Pick<PaneDescriptor, 'id' | 'handle' | 'title' | 'protocol' | 'model' | 'role'> & {
+        running?: boolean;
+      }
+    >;
+  }) => Promise<import('../shared/types').SpaceSnapshot>;
+  spacePostUserMessage: (opts: {
+    spaceId: string;
+    text: string;
+    replyToSeq?: number;
+  }) => Promise<import('../shared/types').SpaceSnapshot>;
+  spaceSetPaused: (opts: {
+    spaceId: string;
+    paused: boolean;
+  }) => Promise<import('../shared/types').SpaceSnapshot>;
+  spaceResetRelay: (spaceId: string) => Promise<import('../shared/types').SpaceSnapshot>;
+  spaceSetMaxRelayHops: (opts: {
+    spaceId: string;
+    hops: number;
+  }) => Promise<import('../shared/types').SpaceSnapshot>;
+  spacePublishDeliverable: (opts: {
+    spaceId: string;
+    authorHandle: string;
+    title: string;
+    summary: string;
+    reviewerHandle?: string;
+  }) => Promise<import('../shared/types').SpaceSnapshot>;
+  spaceUpdateDeliverableStatus: (opts: {
+    spaceId: string;
+    deliverableId: string;
+    status: import('../shared/types').SpaceDeliverableStatus;
+    reviewerHandle?: string;
+  }) => Promise<import('../shared/types').SpaceSnapshot>;
+  spaceStartMcpServer: (spaceId: string) => Promise<import('../shared/types').SpaceMcpServerInfo>;
+  spaceStopMcpServer: () => Promise<{ ok: boolean }>;
+  spaceRemoveMember: (opts: {
+    spaceId: string;
+    handle: string;
+  }) => Promise<import('../shared/types').SpaceSnapshot>;
+  spaceClearMessages: (spaceId: string) => Promise<import('../shared/types').SpaceSnapshot>;
+  voiceGetStatus: (
+    modelId?: import('../shared/types').VoiceLocalModelId
+  ) => Promise<import('../shared/types').VoiceLocalStatus>;
+  voiceDownloadLocal: (
+    modelId?: import('../shared/types').VoiceLocalModelId
+  ) => Promise<import('../shared/types').VoiceLocalStatus>;
+  voiceCancelDownload: () => Promise<{ ok: boolean }>;
+  voiceDeleteLocalModel: (
+    modelId?: import('../shared/types').VoiceLocalModelId
+  ) => Promise<import('../shared/types').VoiceLocalStatus>;
+  voiceTranscribe: (opts: {
+    wavBase64: string;
+    language?: 'auto' | 'zh' | 'en' | 'ja';
+  }) => Promise<import('../shared/types').VoiceTranscribeResult>;
   onAgentEvent: (handler: (event: AgentEvent) => void) => () => void;
 }
 

@@ -101,6 +101,15 @@ export function defaultConfig(): HarnessConfig {
       downloadDir: path.join(os.homedir(), 'Downloads'),
       allowUrlPatterns: [],
       denyUrlPatterns: ['*bank*', '*paypal*', '*stripe.com/checkout*']
+    },
+    voice: {
+      enabled: true,
+      engine: 'auto',
+      deviceId: '',
+      language: 'auto',
+      localModel: 'base',
+      cloudEndpointId: '',
+      cloudModel: 'whisper-1'
     }
   };
 }
@@ -177,7 +186,8 @@ export function loadConfig(userDataDir: string): HarnessConfig {
         shortcuts: { ...base.shortcuts, ...(parsed.shortcuts ?? {}) },
         permissions: { ...base.permissions, ...(parsed.permissions ?? {}) },
         hooks: { ...base.hooks, ...(parsed.hooks ?? {}) },
-        browser: { ...base.browser, ...(parsed.browser ?? {}) }
+        browser: { ...base.browser, ...(parsed.browser ?? {}) },
+        voice: { ...base.voice!, ...(parsed.voice ?? {}) }
       };
       if (hadPlaintextSecret && isSecretEncryptionAvailable()) {
         saveConfig(userDataDir, loaded);

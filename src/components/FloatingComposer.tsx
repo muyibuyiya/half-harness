@@ -69,6 +69,7 @@ import { DiffView } from './DiffView';
 import { Questions } from './DecisionInbox';
 import { ModelBrandIcon } from './ModelBrandIcon';
 import { PopoverMenu, type PopoverOption } from './PopoverMenu';
+import { VoiceMicButton } from './VoiceMicButton';
 
 const BUILTIN_SLASH_COMMANDS = [
   { cmd: '/plan', desc: '切换规划模式（Plan Mode：只读分析并生成可审批计划）', custom: false },
@@ -198,6 +199,13 @@ export const FloatingComposer: React.FC<{
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const prediction = usePrediction(config, pane, conversationId, !text && !images.length && !attachedFiles.length);
   const [visionActive, setVisionActive] = useState(false);
+  const [voiceError, setVoiceError] = useState<string | null>(null);
+  const voiceErrTimerRef = useRef<number | null>(null);
+  const showVoiceError = (msg: string) => {
+    setVoiceError(msg);
+    if (voiceErrTimerRef.current) window.clearTimeout(voiceErrTimerRef.current);
+    voiceErrTimerRef.current = window.setTimeout(() => setVoiceError(null), 5000);
+  };
   const contextMenuRef = useRef<HTMLDivElement | null>(null);
   const compactParamsRef = useRef<HTMLDivElement | null>(null);
   const projectMenuRef = useRef<HTMLDivElement | null>(null);
@@ -1685,6 +1693,16 @@ export const FloatingComposer: React.FC<{
                   {sendBehavior === 'append' ? <ListPlus size={16} /> : <CornerDownRight size={16} />}
                 </button>
               ) : null}
+              <VoiceMicButton
+                voice={config.voice}
+                onTranscribed={(spoken) => {
+                  setVoiceError(null);
+                  setText((prev) => (prev.trim() ? `${prev.trimEnd()} ${spoken}` : spoken));
+                  textareaRef.current?.focus();
+                }}
+                onError={showVoiceError}
+              />
+
               {pane.running && !text.trim() && images.length === 0 && attachedFiles.length === 0 ? (
                 <button
                   type="button"
@@ -1713,6 +1731,21 @@ export const FloatingComposer: React.FC<{
           </div>
         </div>
       </div>
+      {voiceError && (
+        <div
+          className="mt-1.5 flex items-center justify-between gap-2 rounded-xl px-3 py-1.5 text-[11.5px]"
+          style={{
+            backgroundColor: 'var(--hh-amber-bg)',
+            color: 'var(--hh-amber)',
+            border: '1px solid var(--hh-border)'
+          }}
+        >
+          <span>{voiceError}</span>
+          <button type="button" onClick={() => setVoiceError(null)} className="opacity-70 hover:opacity-100">
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      )}
 
       {!compact && config.layoutDensity === 'engineering' && (
         <div

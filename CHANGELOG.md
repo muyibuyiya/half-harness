@@ -2,6 +2,12 @@
 
 [README](./README.md) · [路线图 / Roadmap](./ROADMAP.md) · [Downloads / 下载](https://github.com/muyibuyiya/half-harness/releases)
 
+## [1.4.0-beta.1](https://github.com/muyibuyiya/half-harness/releases/tag/v1.4.0-beta.1)
+
+- **协奏空间（Ensemble Space）**：直接在协奏顶部新增「并排分屏 / 聚焦单窗 / 协奏空间」三态切换，并在协奏启动弹窗提供一键进入入口。支持在统一群聊中通过 `@成员` 或 `@all` 唤醒内置 API 模型、本机官方订阅 CLI（Claude Code / Codex / Gemini CLI）以及通过本地 MCP Server 接入的外部 IDE Agent（Antigravity / Cursor / Claude Desktop 等，无需反代订阅），并内置输入 `@` 键盘补全、消息引用回复、实时运行状态卡片与一键停止、连续接力熔断器、自动 Git 文件交付卡流转（支持一键指派评审与验收）以及持久化本地 MCP 配置。
+- **内置语音输入（设置 → 偏好设置 → 语音）**：新增语音总开关、本机麦克风设备选择与实时电平测试，支持「本机免费离线（`whisper.cpp` 按需下载量化模型，零 API 费用、断网可用）」「云端 Whisper 兼容转写 API」与「自动回退（云端优先、失败自动切离线）」三种模式，单窗与协奏空间输入框均支持一键录音听写并实时展示声波与计时。
+- **Ensemble Space & Voice Input (Beta)**: added in-place Ensemble Space group collaboration mode (with `@` autocomplete, quote replies, live running cards, relay hop circuit breaker, auto Git deliverable cards, and a local authenticated Space MCP Server for connecting external subscription agents without reverse-proxying) alongside built-in Voice Input (Settings → Voice toggle, microphone picker & level meter, on-demand free local `whisper.cpp` offline engine, cloud Whisper-compatible API, and automatic fallback).
+
 ## [1.3.3](https://github.com/muyibuyiya/half-harness/releases/tag/v1.3.3)
 
 - **远程控制（邀请制）正式上线**：Windows 正式版现已内置远程控制能力（设置 → 运行环境），持有效邀请码即可随时通过手机浏览器安全查看与接管本机任务。

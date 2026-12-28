@@ -7,6 +7,7 @@ export type SettingsTab =
   | 'verify'
   | 'general'
   | 'appearance'
+  | 'voice'
   | 'shortcuts'
   | 'notifications'
   | 'models'
