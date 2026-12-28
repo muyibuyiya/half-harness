@@ -1,4 +1,4 @@
-import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Layers,
   Activity,
@@ -73,7 +73,7 @@ export const TopTitleBar: React.FC<{
   canGoForward: boolean;
   sidebarOpen: boolean;
   rightDrawerOpen: boolean;
-  centerPaneRef?: React.RefObject<HTMLDivElement | null>;
+  rightDrawerWidth?: number;
   centerView: CenterViewMode;
   paneCount: number;
   runningCount: number;
@@ -102,7 +102,7 @@ export const TopTitleBar: React.FC<{
   canGoForward,
   sidebarOpen,
   rightDrawerOpen,
-  centerPaneRef,
+  rightDrawerWidth = 440,
   centerView,
   paneCount,
   runningCount,
@@ -137,62 +137,6 @@ export const TopTitleBar: React.FC<{
   const [appMenuOpen, setAppMenuOpen] = useState(false);
   const [appSubmenu, setAppSubmenu] = useState<'file' | 'zoom' | null>(null);
   const appMenuRef = useRef<HTMLDivElement | null>(null);
-  const headerRef = useRef<HTMLElement | null>(null);
-  const leftFixedRef = useRef<HTMLDivElement | null>(null);
-  const navRef = useRef<HTMLElement | null>(null);
-  const rightControlsRef = useRef<HTMLDivElement | null>(null);
-  const titleBtnRef = useRef<HTMLButtonElement | null>(null);
-  const titleAvailRef = useRef<number>(180);
-
-  // Pure imperative DOM layout sync — zero React re-renders during fast border drags or sidebar slides
-  useLayoutEffect(() => {
-    const syncLayout = () => {
-      const header = headerRef.current;
-      const leftFixed = leftFixedRef.current;
-      const nav = navRef.current;
-      const rightEl = rightControlsRef.current;
-      if (!header || !leftFixed || !nav || !rightEl) return;
-      const hRect = header.getBoundingClientRect();
-      if (hRect.width <= 0) return;
-      const leftEnd = leftFixed.getBoundingClientRect().right - hRect.left;
-      const rightStart = rightEl.getBoundingClientRect().left - hRect.left;
-      const pillW = nav.getBoundingClientRect().width;
-      const centerEl = centerPaneRef?.current;
-      const cRect = centerEl ? centerEl.getBoundingClientRect() : null;
-      const idealCenter =
-        cRect && cRect.width > 0
-          ? cRect.left - hRect.left + cRect.width / 2
-          : hRect.width / 2;
-      const minLeft = leftEnd + 8;
-      const maxLeft = Math.max(minLeft, rightStart - pillW - 10);
-      const pillLeft = Math.round(Math.min(Math.max(idealCenter - pillW / 2, minLeft), maxLeft));
-      nav.style.left = `${pillLeft}px`;
-
-      const availTitle = Math.floor(pillLeft - leftEnd - 12);
-      titleAvailRef.current = availTitle;
-      const titleBtn = titleBtnRef.current;
-      if (titleBtn) {
-        const capped = Math.min(180, Math.max(0, availTitle));
-        if (capped < 64) {
-          titleBtn.style.display = 'none';
-        } else {
-          titleBtn.style.display = 'inline-flex';
-          titleBtn.style.maxWidth = `${capped}px`;
-        }
-      }
-    };
-    syncLayout();
-    const ro = new ResizeObserver(syncLayout);
-    if (headerRef.current) ro.observe(headerRef.current);
-    if (navRef.current) ro.observe(navRef.current);
-    if (rightControlsRef.current) ro.observe(rightControlsRef.current);
-    if (centerPaneRef?.current) ro.observe(centerPaneRef.current);
-    window.addEventListener('resize', syncLayout);
-    return () => {
-      ro.disconnect();
-      window.removeEventListener('resize', syncLayout);
-    };
-  }, [centerPaneRef, sidebarOpen, rightDrawerOpen, paneCount, remote, availableUpdateVersion, gitBranch, editingTitle]);
 
   useEffect(() => {
     if (!appMenuOpen) {
@@ -245,14 +189,9 @@ export const TopTitleBar: React.FC<{
   };
 
   return (
-    <header
-      ref={headerRef}
-      className="drag-region relative flex h-[40px] w-full shrink-0 select-none items-center justify-between pr-0"
-    >
-      {/* Left Zone: Keep outer flex-1 DRAGGABLE! Only interactive controls get no-drag. */}
-      <div className="flex min-w-0 flex-1 items-center">
-        {/* Fixed Brand + Nav block — constant spacing whether sidebar is open or collapsed; leaves traffic-light inset on macOS */}
-        <div ref={leftFixedRef} className="flex shrink-0 items-center">
+    <header className="drag-region relative flex h-[40px] w-full shrink-0 select-none items-center pr-0">
+      {/* Fixed Brand + Nav block — constant spacing whether sidebar is open or collapsed; leaves traffic-light inset on macOS */}
+      <div className="flex shrink-0 items-center">
         <div className={`flex shrink-0 items-center justify-between ${brandLayout}`}>
           <div ref={appMenuRef} className="no-drag relative flex items-center">
             <button
@@ -467,68 +406,65 @@ export const TopTitleBar: React.FC<{
             opacity: sidebarOpen ? 0.55 : 0.9
           }}
         />
-        </div>
-
-        {/* Click-to-edit Conversation Title dynamically capped so it never collides with center segmented bar */}
-        {editingTitle ? (
-          <input
-            ref={titleInputRef}
-            value={titleDraft}
-            onChange={(e) => setTitleDraft(e.target.value)}
-            onBlur={commitTitleEdit}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter') commitTitleEdit();
-              if (e.key === 'Escape') {
-                setTitleDraft(title);
-                setEditingTitle(false);
-              }
-            }}
-            className="no-drag relative z-20 rounded-lg px-2 py-0.5 text-[13px] font-medium outline-none"
-            style={{
-              width: Math.max(120, Math.min(220, titleAvailRef.current)),
-              backgroundColor: 'var(--hh-card)',
-              border: '1px solid var(--hh-accent)',
-              color: 'var(--hh-fg)'
-            }}
-          />
-        ) : (
-          <button
-            ref={titleBtnRef}
-            type="button"
-            onClick={startEditingTitle}
-            title={
-              canRenameTitle
-                ? `${title || t('top.newChat')}（点击编辑标题）`
-                : title || t('top.newChat')
-            }
-            className={`no-drag group inline-flex items-center gap-1.5 rounded-lg px-2 py-1 text-left text-[13px] font-medium transition ${
-              canRenameTitle ? 'cursor-text' : 'cursor-default'
-            }`}
-            style={{ color: 'var(--hh-fg)' }}
-            onMouseEnter={(e) => {
-              if (canRenameTitle) e.currentTarget.style.backgroundColor = 'var(--hh-muted)';
-            }}
-            onMouseLeave={(e) => {
-              e.currentTarget.style.backgroundColor = 'transparent';
-            }}
-          >
-            <span className="truncate">{title || t('top.newChat')}</span>
-            {canRenameTitle && (
-              <Edit3
-                className="h-3 w-3 shrink-0 opacity-0 transition-opacity duration-150 group-hover:opacity-55"
-                style={{ color: 'var(--hh-fg-muted)' }}
-              />
-            )}
-          </button>
-        )}
       </div>
 
-      {/* Center: Segmented View Switch centered over the chat workspace (imperatively positioned, zero re-render lag) */}
-      <div className="pointer-events-none absolute inset-0 flex items-center">
-        <nav
-          ref={navRef}
-          className="no-drag pointer-events-auto hh-segmented absolute text-[11.5px]"
-        >
+      {/* Pure CSS Flex Workspace Header — zero JS/ResizeObserver, centers segmented bar over chat area & prevents title collision */}
+      <div className="flex min-w-0 flex-1 items-center">
+        {/* Left flank: Conversation Title (auto-shrinks in flex flow, never collides with segmented bar) */}
+        <div className="flex min-w-0 flex-1 items-center overflow-hidden pr-2">
+          {editingTitle ? (
+            <input
+              ref={titleInputRef}
+              value={titleDraft}
+              onChange={(e) => setTitleDraft(e.target.value)}
+              onBlur={commitTitleEdit}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') commitTitleEdit();
+                if (e.key === 'Escape') {
+                  setTitleDraft(title);
+                  setEditingTitle(false);
+                }
+              }}
+              className="no-drag w-full max-w-[180px] rounded-lg px-2 py-0.5 text-[13px] font-medium outline-none"
+              style={{
+                backgroundColor: 'var(--hh-card)',
+                border: '1px solid var(--hh-accent)',
+                color: 'var(--hh-fg)'
+              }}
+            />
+          ) : (
+            <button
+              type="button"
+              onClick={startEditingTitle}
+              title={
+                canRenameTitle
+                  ? `${title || t('top.newChat')}（点击编辑标题）`
+                  : title || t('top.newChat')
+              }
+              className={`no-drag group inline-flex min-w-0 max-w-[180px] items-center gap-1.5 rounded-lg px-2 py-1 text-left text-[13px] font-medium transition ${
+                canRenameTitle ? 'cursor-text' : 'cursor-default'
+              }`}
+              style={{ color: 'var(--hh-fg)' }}
+              onMouseEnter={(e) => {
+                if (canRenameTitle) e.currentTarget.style.backgroundColor = 'var(--hh-muted)';
+              }}
+              onMouseLeave={(e) => {
+                e.currentTarget.style.backgroundColor = 'transparent';
+              }}
+            >
+              <span className="truncate">{title || t('top.newChat')}</span>
+              {canRenameTitle && (
+                <Edit3
+                  className="h-3 w-3 shrink-0 opacity-0 transition-opacity duration-150 group-hover:opacity-55"
+                  style={{ color: 'var(--hh-fg-muted)' }}
+                />
+              )}
+            </button>
+          )}
+        </div>
+
+        {/* Center: Segmented View Switch centered over the chat pane */}
+        <nav className="no-drag hh-segmented shrink-0 text-[11.5px]">
           {(
             [
               ['chat', t('top.chat')],
@@ -549,11 +485,12 @@ export const TopTitleBar: React.FC<{
           ))}
           <button className="hh-segmented-item px-2 py-[3px]" title={presetLabels[locale].title} aria-label={presetLabels[locale].title} onClick={onPresets}><Layers size={14}/></button>
         </nav>
-      </div>
 
-      {/* Right: Update Pill / Git Branch / Status / Add Pane / Right-Drawer Toggle + Window Controls */}
-      <div ref={rightControlsRef} className="no-drag flex shrink-0 items-center">
-        <div className="flex items-center gap-1.5 pr-2">
+        {/* Right flank: equal flex-1 width to left flank so segmented bar sits dead-center over chat pane */}
+        <div className="no-drag flex min-w-0 flex-1 items-center justify-end">
+          {!rightDrawerOpen && (
+            <>
+        <div className="flex shrink-0 items-center gap-1.5 pr-2">
           {remote && (
             <button type="button" title="管理远程控制" onClick={onOpenRemote}
               className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-semibold"
@@ -645,7 +582,7 @@ export const TopTitleBar: React.FC<{
           <>
             <span className="h-4 w-px" style={{ backgroundColor: 'var(--hh-divider)' }} />
 
-            <div className="flex items-center">
+            <div className="flex shrink-0 items-center">
               <button
                 type="button"
                 aria-label="最小化"
@@ -673,7 +610,128 @@ export const TopTitleBar: React.FC<{
             </div>
           </>
         )}
+            </>
+          )}
+        </div>
       </div>
+
+      {rightDrawerOpen && (
+        <div
+          className="no-drag flex shrink-0 items-center justify-end"
+          style={{ width: Math.max(260, rightDrawerWidth + 8) }}
+        >
+          <div className="flex shrink-0 items-center gap-1.5 pr-2">
+            {remote && (
+              <button type="button" title="管理远程控制" onClick={onOpenRemote}
+                className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-semibold"
+                style={{backgroundColor:'var(--hh-accent-soft)',color:'var(--hh-accent)'}}>
+                <Smartphone size={13}/>{remote}
+              </button>
+            )}
+            {availableUpdateVersion && onOpenUpdateSettings && (
+              <button
+                type="button"
+                onClick={onOpenUpdateSettings}
+                title={`检测到新版本 v${availableUpdateVersion}，点击查看更新详情`}
+                className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-semibold transition hover:opacity-90"
+                style={{
+                  backgroundColor: 'var(--hh-accent-soft)',
+                  color: 'var(--hh-accent)'
+                }}
+              >
+                <Download className="h-3 w-3" />
+                <span>v{availableUpdateVersion}</span>
+              </button>
+            )}
+            {gitBranch && (
+              <button
+                type="button"
+                onClick={onOpenGitPanel}
+                title={`当前 Git 分支：${gitBranch}${gitDirtyCount ? `（${gitDirtyCount} 个未提交改动）` : ''}`}
+                className="hh-btn-secondary hidden max-w-[150px] px-2.5 py-1 text-[11px] lg:inline-flex"
+              >
+                <GitBranch className="h-3 w-3 shrink-0" style={{ color: 'var(--hh-accent)' }} />
+                <span className="hh-code-font truncate">{gitBranch}</span>
+                {gitDirtyCount > 0 && (
+                  <span
+                    className="tabular-nums rounded-full px-1 text-[10px]"
+                    style={{ backgroundColor: 'var(--hh-amber-bg)', color: 'var(--hh-amber)' }}
+                  >
+                    {gitDirtyCount}
+                  </span>
+                )}
+              </button>
+            )}
+            {runningCount > 0 && (
+              <button
+                type="button"
+                onClick={onOpenCollabDrawer}
+                title="查看运行中的并行 Agent"
+                className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium"
+                style={{
+                  backgroundColor: 'var(--hh-accent-soft)',
+                  color: 'var(--hh-accent)'
+                }}
+              >
+                <Activity className="h-3 w-3 animate-pulse" />
+                <span>{runningCount}</span>
+              </button>
+            )}
+            {centerView === 'ensemble' && (
+              <button
+                type="button"
+                onClick={onAddSplitPane}
+                title="新增协奏分屏"
+                className="hh-btn-icon"
+              >
+                <Plus className="h-3.5 w-3.5" />
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={onToggleRightDrawer}
+              title={t('top.toggleDrawer')}
+              className="hh-btn-icon"
+              style={{
+                color: rightDrawerOpen ? 'var(--hh-fg)' : undefined
+              }}
+            >
+              <PanelToggleIcon side="right" open={rightDrawerOpen} />
+            </button>
+          </div>
+          {!isMac && (
+            <>
+              <span className="h-4 w-px" style={{ backgroundColor: 'var(--hh-divider)' }} />
+              <div className="flex shrink-0 items-center">
+                <button
+                  type="button"
+                  aria-label="最小化"
+                  onClick={() => void window.halfHarness.minimizeWindow()}
+                  className="hh-win-btn"
+                >
+                  <Minus className="h-3.5 w-3.5" />
+                </button>
+                <button
+                  type="button"
+                  aria-label={maximized ? '还原窗口' : '最大化'}
+                  onClick={() => void window.halfHarness.toggleMaximizeWindow()}
+                  className="hh-win-btn"
+                >
+                  {maximized ? <Copy className="h-3 w-3" /> : <Square className="h-3 w-3" />}
+                </button>
+                <button
+                  type="button"
+                  aria-label="关闭窗口"
+                  onClick={() => void window.halfHarness.closeWindow()}
+                  className="hh-win-btn hh-win-close"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+            </>
+          )}
+        </div>
+      )}
     </header>
   );
 };

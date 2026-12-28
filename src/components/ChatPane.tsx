@@ -901,6 +901,11 @@ export const ChatPane: React.FC<{
                   key={msg.id}
                   id={`msg-${pane.id}-${msg.id}`}
                   className="group"
+                  style={
+                    isStreamingThis
+                      ? undefined
+                      : { contentVisibility: 'auto', containIntrinsicSize: 'auto 180px' }
+                  }
                   onContextMenu={(e) => {
                     const selectedText = window.getSelection()?.toString().trim();
                     openContextMenu(e, [
