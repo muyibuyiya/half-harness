@@ -21,6 +21,7 @@ if (unified && !/^\d+\.\d+\.\d+-beta\.(0|[1-9]\d*)$/.test(DISPLAY_VERSION))
   throw Error('Expected X.Y.Z-beta.N for the unified Windows build');
 const PE_VERSION = `${DISPLAY_VERSION.split('-')[0]}.0`;
 const beta = unified || process.argv.includes('--remote-beta');
+const isBetaLabel = beta || /-(?:beta|alpha|rc)\b/i.test(DISPLAY_VERSION);
 const suffix = unified ? '-unified-beta' : beta ? '-remote-beta' : '';
 const RELEASE_DIR = path.join(ROOT, 'release', `Half-Harness-${DISPLAY_VERSION}${suffix}`);
 const OUT_SETUP_EXE = path.join(ROOT, 'release', `Half-Harness-${DISPLAY_VERSION}${suffix}-Setup.exe`);
@@ -44,7 +45,7 @@ rmSync(PAYLOAD_ZIP, { force: true });
 rmSync(OUT_SETUP_EXE, { force: true });
 
 console.log('1/4 Compiling Per-Monitor DPI v2 WPF Vector Setup stub...');
-compileInstaller(ROOT, DISPLAY_VERSION, BUILD_TMP, STUB_EXE, { beta });
+compileInstaller(ROOT, DISPLAY_VERSION, BUILD_TMP, STUB_EXE, { beta: isBetaLabel });
 const iconFile = path.join(ROOT, 'assets', 'icon.ico');
 
 console.log('2/4 Patching Setup executable PE metadata & icon...');
@@ -52,7 +53,7 @@ await rcedit(STUB_EXE, {
   ...(existsSync(iconFile) ? { icon: iconFile } : {}),
   'version-string': {
     CompanyName: 'Half Harness',
-    FileDescription: `Half Harness ${DISPLAY_VERSION} ${beta ? 'Beta' : '正式版'} 安装程序`,
+    FileDescription: `Half Harness ${DISPLAY_VERSION} ${isBetaLabel ? 'Beta' : '正式版'} 安装程序`,
     ProductName: 'Half Harness Setup',
     OriginalFilename: path.basename(OUT_SETUP_EXE),
     InternalName: 'HalfHarnessSetup'
