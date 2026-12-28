@@ -87,10 +87,9 @@ export function cleanWhisperOutput(raw: string): string {
 
 function findWhisperBinaryRecursive(dir: string): string | null {
   if (!existsSync(dir)) return null;
-  const targets =
-    process.platform === 'win32'
-      ? ['whisper-cli.exe', 'main.exe']
-      : ['whisper-cli', 'whisper-cpp', 'main'];
+  const preferred = process.platform === 'win32' ? ['whisper-cli.exe'] : ['whisper-cli', 'whisper-cpp'];
+  const fallback = process.platform === 'win32' ? ['main.exe'] : ['main'];
+  let fallbackMatch: string | null = null;
   const stack = [dir];
   while (stack.length > 0) {
     const cur = stack.pop()!;
@@ -104,12 +103,14 @@ function findWhisperBinaryRecursive(dir: string): string | null {
       const full = path.join(cur, ent.name);
       if (ent.isDirectory()) {
         stack.push(full);
-      } else if (targets.includes(ent.name.toLowerCase())) {
-        return full;
+      } else {
+        const lower = ent.name.toLowerCase();
+        if (preferred.includes(lower)) return full;
+        if (!fallbackMatch && fallback.includes(lower)) fallbackMatch = full;
       }
     }
   }
-  return null;
+  return fallbackMatch;
 }
 
 export class VoiceService {
@@ -370,6 +371,7 @@ export class VoiceService {
         '--no-prints'
       ];
       const { stdout } = await execFileAsync(status.binaryPath, args, {
+        cwd: path.dirname(status.binaryPath),
         timeout: 90_000,
         windowsHide: true,
         maxBuffer: 4 * 1024 * 1024
