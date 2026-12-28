@@ -24,8 +24,9 @@ describe('title bar branding', () => {
     for (const stage of ['beta', 'rc'] as const) {
       const logo = renderToStaticMarkup(createElement(PrereleaseLogo, { stage }));
       expect(logo).toContain(`aria-label="Half Harness ${stage === 'beta' ? 'Beta' : 'RC'}"`);
-      expect(logo).toContain(`--hh-${stage}-bg`);
-      expect(Number(logo.match(/width="(\d+)"/)?.[1])).toBeLessThanOrEqual(136);
+      expect(logo).toContain(`--hh-${stage}`);
+      expect(logo).not.toContain('<rect');
+      expect(Number(logo.match(/width="(\d+)"/)?.[1])).toBeLessThanOrEqual(100);
     }
   });
 });

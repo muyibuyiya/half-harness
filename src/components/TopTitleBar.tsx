@@ -4,13 +4,12 @@ import {
   Activity,
   ArrowLeft,
   ArrowRight,
+  ChevronRight,
   Copy,
   Download,
   Edit3,
   GitBranch,
   Minus,
-  PanelLeft,
-  PanelRight,
   Plus,
   Search,
   Smartphone,
@@ -23,6 +22,44 @@ import {presetLabels} from './presetLabels';
 import { BrandLogo, PrereleaseLogo, titleBrandStage } from './BrandLogo';
 
 const brandStage = titleBrandStage(APP_VERSION);
+
+const PanelToggleIcon: React.FC<{ side: 'left' | 'right'; open: boolean }> = ({ side, open }) => (
+  <svg
+    width="16"
+    height="16"
+    viewBox="0 0 18 18"
+    fill="none"
+    xmlns="http://www.w3.org/2000/svg"
+    aria-hidden="true"
+  >
+    <rect
+      x="2.25"
+      y="2.75"
+      width="13.5"
+      height="12.5"
+      rx="2.25"
+      stroke="currentColor"
+      strokeWidth="1.5"
+    />
+    {side === 'left' ? (
+      open ? (
+        <path
+          d="M4.5 2.75H6.75V15.25H4.5C3.25736 15.25 2.25 14.2426 2.25 13V5C2.25 3.75736 3.25736 2.75 4.5 2.75Z"
+          fill="currentColor"
+        />
+      ) : (
+        <line x1="6.75" y1="3" x2="6.75" y2="15" stroke="currentColor" strokeWidth="1.5" />
+      )
+    ) : open ? (
+      <path
+        d="M11.25 2.75H13.5C14.7426 2.75 15.75 3.75736 15.75 5V13C15.75 14.2426 14.7426 15.25 13.5 15.25H11.25V2.75Z"
+        fill="currentColor"
+      />
+    ) : (
+      <line x1="11.25" y1="3" x2="11.25" y2="15" stroke="currentColor" strokeWidth="1.5" />
+    )}
+  </svg>
+);
 
 export type CenterViewMode = 'chat' | 'trajectory' | 'context' | 'ensemble' | 'automations' | 'plugins';
 
@@ -41,6 +78,8 @@ export const TopTitleBar: React.FC<{
   runningCount: number;
   availableUpdateVersion?: string | null;
   onOpenUpdateSettings?: () => void;
+  onNewChat?: () => void;
+  onCreateProject?: () => void;
   onGoBack: () => void;
   onGoForward: () => void;
   onToggleSidebar: () => void;
@@ -67,6 +106,8 @@ export const TopTitleBar: React.FC<{
   runningCount,
   availableUpdateVersion,
   onOpenUpdateSettings,
+  onNewChat,
+  onCreateProject,
   onGoBack,
   onGoForward,
   onToggleSidebar,
@@ -81,9 +122,7 @@ export const TopTitleBar: React.FC<{
 }) => {
   const { t,locale } = useI18n();
   const isMac = window.halfHarness?.platform === 'darwin';
-  const brandLayout = brandStage
-    ? (isMac ? 'w-[318px] pl-[78px] pr-[6px]' : 'w-[248px] pl-2 pr-[6px]')
-    : (isMac ? 'w-[308px] pl-[78px] pr-2' : 'w-[248px] pl-3 pr-2');
+  const brandLayout = isMac ? 'w-[308px] pl-[78px] pr-2' : 'w-[248px] pl-2.5 pr-2';
   const modKey = isMac ? '⌘' : 'Ctrl';
   const [remote,setRemote]=useState('');
   useEffect(()=>window.halfHarness.onRemoteStatus((enabled,pending)=>{
@@ -93,6 +132,30 @@ export const TopTitleBar: React.FC<{
   const [editingTitle, setEditingTitle] = useState(false);
   const [titleDraft, setTitleDraft] = useState(title);
   const titleInputRef = useRef<HTMLInputElement | null>(null);
+  const [appMenuOpen, setAppMenuOpen] = useState(false);
+  const [appSubmenu, setAppSubmenu] = useState<'file' | 'zoom' | null>(null);
+  const appMenuRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!appMenuOpen) {
+      setAppSubmenu(null);
+      return;
+    }
+    const onMouseDown = (e: MouseEvent) => {
+      if (appMenuRef.current && !appMenuRef.current.contains(e.target as Node)) {
+        setAppMenuOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setAppMenuOpen(false);
+    };
+    window.addEventListener('mousedown', onMouseDown);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('mousedown', onMouseDown);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [appMenuOpen]);
 
   useEffect(() => {
     void window.halfHarness.isWindowMaximized().then(setMaximized).catch(() => undefined);
@@ -129,23 +192,179 @@ export const TopTitleBar: React.FC<{
       <div className="flex min-w-0 flex-1 items-center">
         {/* Fixed Brand + Nav block — constant spacing whether sidebar is open or collapsed; leaves traffic-light inset on macOS */}
         <div className={`flex shrink-0 items-center justify-between ${brandLayout}`}>
-          <div className="flex items-center gap-2" title={`Half Harness v${APP_VERSION}`}>
-            {brandStage ? (
-              <PrereleaseLogo stage={brandStage} />
-            ) : (
-              <BrandLogo variant="lockup" size={16} className="shrink-0" />
+          <div ref={appMenuRef} className="no-drag relative flex items-center">
+            <button
+              type="button"
+              onClick={() => setAppMenuOpen((v) => !v)}
+              title={`Half Harness v${APP_VERSION}${brandStage ? ` · ${brandStage === 'beta' ? 'Beta' : 'RC'}` : ''}`}
+              className="flex items-center rounded-lg px-1.5 py-1 transition"
+              style={{
+                backgroundColor: appMenuOpen ? 'var(--hh-muted)' : 'transparent'
+              }}
+              onMouseEnter={(e) => {
+                if (!appMenuOpen) e.currentTarget.style.backgroundColor = 'var(--hh-muted)';
+              }}
+              onMouseLeave={(e) => {
+                if (!appMenuOpen) e.currentTarget.style.backgroundColor = 'transparent';
+              }}
+            >
+              {brandStage ? (
+                <PrereleaseLogo stage={brandStage} />
+              ) : (
+                <BrandLogo variant="lockup" size={16} className="shrink-0" />
+              )}
+            </button>
+
+            {appMenuOpen && (
+              <div
+                className="hh-popover-surface absolute left-0 top-full z-50 mt-1.5 w-[176px] rounded-2xl p-1.5 text-[12.5px]"
+                style={{ color: 'var(--hh-fg)' }}
+              >
+                {/* 文件 submenu trigger */}
+                <div
+                  className="relative"
+                  onMouseEnter={() => setAppSubmenu('file')}
+                >
+                  <button
+                    type="button"
+                    onClick={() => setAppSubmenu((cur) => (cur === 'file' ? null : 'file'))}
+                    className="flex w-full items-center justify-between rounded-xl px-2.5 py-1.5 text-left transition"
+                    style={{
+                      backgroundColor: appSubmenu === 'file' ? 'var(--hh-muted)' : 'transparent'
+                    }}
+                  >
+                    <span>文件</span>
+                    <ChevronRight className="h-3.5 w-3.5 opacity-55" />
+                  </button>
+                  {appSubmenu === 'file' && (
+                    <div
+                      className="hh-popover-surface absolute left-full top-0 z-50 ml-1.5 w-[196px] rounded-2xl p-1.5 text-[12.5px]"
+                      style={{ color: 'var(--hh-fg)' }}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setAppMenuOpen(false);
+                          onNewChat?.();
+                        }}
+                        className="flex w-full items-center justify-between rounded-xl px-2.5 py-1.5 text-left transition hover:bg-black/5 dark:hover:bg-white/10"
+                      >
+                        <span>新建对话</span>
+                        <span className="text-[11px] opacity-55">{modKey}+N</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setAppMenuOpen(false);
+                          onCreateProject?.();
+                        }}
+                        className="flex w-full items-center justify-between rounded-xl px-2.5 py-1.5 text-left transition hover:bg-black/5 dark:hover:bg-white/10"
+                      >
+                        <span>创建项目</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setAppMenuOpen(false);
+                          onOpenSearch();
+                        }}
+                        className="flex w-full items-center justify-between rounded-xl px-2.5 py-1.5 text-left transition hover:bg-black/5 dark:hover:bg-white/10"
+                      >
+                        <span>打开命令面板</span>
+                        <span className="text-[11px] opacity-55">{modKey}+K</span>
+                      </button>
+                    </div>
+                  )}
+                </div>
+
+                {/* 缩放 submenu trigger */}
+                <div
+                  className="relative"
+                  onMouseEnter={() => setAppSubmenu('zoom')}
+                >
+                  <button
+                    type="button"
+                    onClick={() => setAppSubmenu((cur) => (cur === 'zoom' ? null : 'zoom'))}
+                    className="flex w-full items-center justify-between rounded-xl px-2.5 py-1.5 text-left transition"
+                    style={{
+                      backgroundColor: appSubmenu === 'zoom' ? 'var(--hh-muted)' : 'transparent'
+                    }}
+                  >
+                    <span>缩放</span>
+                    <ChevronRight className="h-3.5 w-3.5 opacity-55" />
+                  </button>
+                  {appSubmenu === 'zoom' && (
+                    <div
+                      className="hh-popover-surface absolute left-full top-0 z-50 ml-1.5 w-[148px] rounded-2xl p-1.5 text-[12.5px]"
+                      style={{ color: 'var(--hh-fg)' }}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => {
+                          void window.halfHarness.zoomWindow('in');
+                          setAppMenuOpen(false);
+                        }}
+                        className="flex w-full items-center justify-between rounded-xl px-2.5 py-1.5 text-left transition hover:bg-black/5 dark:hover:bg-white/10"
+                      >
+                        <span>放大</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          void window.halfHarness.zoomWindow('out');
+                          setAppMenuOpen(false);
+                        }}
+                        className="flex w-full items-center justify-between rounded-xl px-2.5 py-1.5 text-left transition hover:bg-black/5 dark:hover:bg-white/10"
+                      >
+                        <span>缩小</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          void window.halfHarness.zoomWindow('reset');
+                          setAppMenuOpen(false);
+                        }}
+                        className="flex w-full items-center justify-between rounded-xl px-2.5 py-1.5 text-left transition hover:bg-black/5 dark:hover:bg-white/10"
+                      >
+                        <span>重置缩放</span>
+                      </button>
+                    </div>
+                  )}
+                </div>
+
+                <div className="my-1 h-px" style={{ backgroundColor: 'var(--hh-border)' }} />
+
+                <div
+                  className="px-2.5 py-1.5 text-[12px]"
+                  style={{ color: 'var(--hh-fg-muted)' }}
+                  onMouseEnter={() => setAppSubmenu(null)}
+                >
+                  版本 {APP_VERSION}
+                </div>
+
+                <button
+                  type="button"
+                  onMouseEnter={() => setAppSubmenu(null)}
+                  onClick={() => {
+                    setAppMenuOpen(false);
+                    onOpenUpdateSettings?.();
+                  }}
+                  className="flex w-full items-center justify-between rounded-xl px-2.5 py-1.5 text-left transition hover:bg-black/5 dark:hover:bg-white/10"
+                >
+                  <span>检查更新</span>
+                </button>
+              </div>
             )}
           </div>
 
-          <div className={`no-drag flex items-center ${brandStage ? 'hh-compact-nav' : 'gap-0.5'}`}>
+          <div className="no-drag flex items-center gap-0.5">
             <button
               type="button"
               onClick={onToggleSidebar}
-              data-active={sidebarOpen}
               title={t('top.toggleSidebar')}
-              className="hh-btn-icon"
+              className="hh-btn-icon !rounded-full"
             >
-              <PanelLeft className="h-4 w-4" />
+              <PanelToggleIcon side="left" open={sidebarOpen} />
             </button>
 
             <button
@@ -347,11 +566,10 @@ export const TopTitleBar: React.FC<{
           <button
             type="button"
             onClick={onToggleRightDrawer}
-            data-active={rightDrawerOpen}
             title={t('top.toggleDrawer')}
-            className="hh-btn-icon"
+            className="hh-btn-icon !rounded-full"
           >
-            <PanelRight className="h-4 w-4" />
+            <PanelToggleIcon side="right" open={rightDrawerOpen} />
           </button>
         </div>
 

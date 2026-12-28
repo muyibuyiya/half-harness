@@ -110,6 +110,20 @@ export function registerWorkspaceIpc(deps: WorkspaceIpcDeps): void {
     return { maximized: win.isMaximized() };
   });
 
+  ipcMain.handle('window:zoom', (_event, action: 'in' | 'out' | 'reset') => {
+    const win = getMainWindow();
+    if (!win || win.isDestroyed()) return { zoomLevel: 0 };
+    const cur = win.webContents.getZoomLevel();
+    const next =
+      action === 'reset'
+        ? 0
+        : action === 'in'
+          ? Math.min(4, cur + 0.5)
+          : Math.max(-3, cur - 0.5);
+    win.webContents.setZoomLevel(next);
+    return { zoomLevel: next };
+  });
+
   ipcMain.handle('window:close', () => {
     getMainWindow()?.close();
     return { ok: true };

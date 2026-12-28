@@ -49,6 +49,7 @@ export interface HalfHarnessApi {
   platform: NodeJS.Platform;
   minimizeWindow: () => Promise<{ ok: boolean }>;
   toggleMaximizeWindow: () => Promise<{ maximized: boolean }>;
+  zoomWindow: (action: 'in' | 'out' | 'reset') => Promise<{ zoomLevel: number }>;
   closeWindow: () => Promise<{ ok: boolean }>;
   isWindowMaximized: () => Promise<boolean>;
   adjustRightDrawer: (action: 'open' | 'close', drawerWidth: number) => Promise<{ adjusted: boolean; expandedBy?: number }>;
@@ -381,6 +382,7 @@ const api: HalfHarnessApi = {
   platform: process.platform,
   minimizeWindow: () => ipcRenderer.invoke('window:minimize'),
   toggleMaximizeWindow: () => ipcRenderer.invoke('window:toggleMaximize'),
+  zoomWindow: (action) => ipcRenderer.invoke('window:zoom', action),
   closeWindow: () => ipcRenderer.invoke('window:close'),
   isWindowMaximized: () => ipcRenderer.invoke('window:isMaximized'),
   adjustRightDrawer: (action, drawerWidth) =>

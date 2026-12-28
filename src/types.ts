@@ -84,6 +84,7 @@ export interface HalfHarnessApi {
   platform?: string;
   minimizeWindow: () => Promise<{ ok: boolean }>;
   toggleMaximizeWindow: () => Promise<{ maximized: boolean }>;
+  zoomWindow: (action: 'in' | 'out' | 'reset') => Promise<{ zoomLevel: number }>;
   closeWindow: () => Promise<{ ok: boolean }>;
   isWindowMaximized: () => Promise<boolean>;
   adjustRightDrawer: (action: 'open' | 'close', drawerWidth: number) => Promise<{ adjusted: boolean; expandedBy?: number }>;

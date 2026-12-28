@@ -3,11 +3,11 @@ import brand from '../../assets/brand.json';
 const ink = 'var(--hh-logo-ink, #000)';
 const accent = 'var(--hh-logo-accent, ' + ink + ')';
 
-function Wordmark() {
+function Wordmark({ harnessFill = accent }: { harnessFill?: string }) {
   return (
     <g fillRule="evenodd">
       {brand.word.map(({ x, d }, i) => (
-        <path key={x} fill={i < 4 ? ink : accent} transform={`translate(${x} 0)`} d={d} />
+        <path key={x} fill={i < 4 ? ink : harnessFill} transform={`translate(${x} 0)`} d={d} />
       ))}
     </g>
   );
@@ -21,15 +21,15 @@ export function titleBrandStage(version: string) {
 
 export function PrereleaseLogo({ stage }: { stage: 'beta' | 'rc' }) {
   const [left, right] = brand.prerelease.micro;
-  const { symbol, width, letters } = brand.prerelease[stage];
+  const { symbol } = brand.prerelease[stage];
   const color = `var(--hh-${stage}, ${ink})`;
-  // Compact lockup: 16px symbol, 77px wordmark and a fixed-width outlined label.
+  // Compact lockup without pill badge: 16px symbol + 77px wordmark with channel-colored "Harness".
   return (
     <svg
       className="hh-brand shrink-0"
-      width={100 + width}
+      width="96"
       height="16"
-      viewBox={`0 0 ${100 + width} 16`}
+      viewBox="0 0 96 16"
       role="img"
       aria-label={`Half Harness ${stage === 'beta' ? 'Beta' : 'RC'}`}
       xmlns="http://www.w3.org/2000/svg"
@@ -44,14 +44,8 @@ export function PrereleaseLogo({ stage }: { stage: 'beta' | 'rc' }) {
         )}
       </g>
       <svg x="19" y="1" width="77" height="14" viewBox="0 0 264 48">
-        <g transform="translate(0 6)"><Wordmark /></g>
+        <g transform="translate(0 6)"><Wordmark harnessFill={color} /></g>
       </svg>
-      <g transform="translate(100 0)" fillRule="evenodd">
-        <rect y=".5" width={width} height="15" rx="7.5" fill={`var(--hh-${stage}-bg, var(--hh-selected))`} />
-        {letters.map(({ x, d }) => (
-          <path key={x} transform={`translate(${x} 4)`} fill={color} d={d} />
-        ))}
-      </g>
     </svg>
   );
 }

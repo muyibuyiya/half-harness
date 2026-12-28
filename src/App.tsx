@@ -1888,6 +1888,8 @@ export const App: React.FC = () => {
             : null
         }
         onOpenUpdateSettings={() => setUpdateModalOpen(true)}
+        onNewChat={() => void startNewConversation(storeRef.current?.activeProjectId ?? null)}
+        onCreateProject={() => setCreateProjectModal({ open: true, bindCurrent: false })}
         onGoBack={() => void navigateHistory(-1)}
         onGoForward={() => void navigateHistory(1)}
         onToggleSidebar={() => setSidebarOpen((v) => !v)}
