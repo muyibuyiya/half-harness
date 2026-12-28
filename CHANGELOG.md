@@ -4,33 +4,27 @@
 
 ## [1.3.3](https://github.com/muyibuyiya/half-harness/releases/tag/v1.3.3)
 
-- **远程控制（邀请制）正式内置**：Windows 正式版直接集成 Unified Relay v2 远程控制能力（保持 `stable` 稳定更新通道与邀请码准入机制），并附带本地可视化 WPF 邀请码生成器与设备管理工具（`scripts/remote-beta/relay/invite-manager.cmd`）。
-- **实验室 → 模型验真与能力体检**：集成源自 MIT 开源项目 `dubias / ModelTrace` 的数字分布指纹算法与 90 款模型 / 17 个家族参考库，支持防中转站掺水/替换验真、自建官方本地基线、历史对比，以及连接速度、工具调用、深度思考链、Prompt Cache、视觉与长上下文防截断体检。
-- **设置侧栏 5 组重排与「设备存储」管理**：设置导航重构为「偏好设置 / 模型与用量 / 智能体与协作 / 工具与系统 / 实验室与诊断」；新增「设备存储」页，提供本地多色分段占用条、一键清理已归档对话/检查点快照/应用缓存与浏览数据目录。
+- **远程控制（邀请制）正式上线**：Windows 正式版现已内置远程控制能力（设置 → 运行环境），持有效邀请码即可随时通过手机浏览器安全查看与接管本机任务。
+- **实验室 → 模型验真与能力体检**：内置基于开源数字指纹库（90 款模型 / 17 个家族）的防中转站掺水/替换验真，支持自建官方本地基线与历史记录对比，并可一键体检连接速度、工具调用、深度思考、Prompt Cache、视觉与长上下文防截断能力。
+- **设置侧栏 5 组重排与「设备存储」管理**：设置导航优化为「偏好设置 / 模型与用量 / 智能体与协作 / 工具与系统 / 实验室与诊断」5 组，编排器与协奏置顶更易达；新增「设备存储」页，提供多色分段占用条、一键清理已归档对话/检查点快照/应用缓存与浏览数据目录。
 - **插件市场重构与过程时间线增强**：
-  - 插件页拆分为「插件市场 / 本机兼容 / 已安装」三 Tab，支持分类筛选、跨端同名扩展自动聚合去重、卡片排版清理与插件详情弹窗；
-  - 过程时间线新增内联「已查看 N 张图像」缩略图画廊（含 `read_file` 原生看图 + 轻量 JPEG 缩略图 + 灯箱）与「上下文已自动压缩/精简」持久化里程碑节点；
-  - 右侧栏改为全程 `overflow-hidden` 丝滑滑入动画，有活跃标签或后台任务时收起自动保留 44px 略缩停靠条（悬停预览摘要、点击直达、一键隐藏）。
-- **日常交互与统计精细打磨**：
-  - 支持双层上下文容量选择（模型配置物理校准 + 输入框上下文圆环当前会话切换，直通进度环与 80% 自动压缩）；
-  - 缓存命中率对齐 Magpie 严谨口径（区分显式 `0` 命中与未上报字段，分母自动剔除未上报缓存的旧记录）；
-  - 长用户消息默认折叠（超 180px 收起至 6 行 + 全主题渐隐遮罩，展开限高 420px 可滚动）；撤回消息同步回填附带图片；`PopoverMenu` 顶层 Portal 定位防滚动裁切；修复输入框下一句预测被思考额度截断与取消锁死问题；内置提示词新增工作区整洁规范。
-- **Invite-only Remote Control, Model Verification Lab, Device Storage & UX polish**: bundled invite-only Unified Relay v2 remote control into formal Windows releases alongside a native WPF invite manager; added Lab Model Verification (90-model / 17-family MIT fingerprint bank + capability probes + local baselines), Device Storage breakdown & cleanup, 5-group Settings reorganization, 3-tab Plugins Marketplace with deduplicated local scans, inline timeline image gallery & auto-compaction markers, smooth RightDrawer slide animation with 44px collapsed Slim Rail, dual-layer context window selector, Magpie-aligned cache hit rate, collapsible long user messages, revert image restoration, portaled `PopoverMenu`, and fixed composer input prediction.
+  - 插件页拆分为「插件市场 / 本机兼容 / 已安装」三标签，支持分类筛选、跨端同名扩展自动聚合去重、卡片排版清理与插件详情弹窗；
+  - 过程时间线新增内联「已查看 N 张图像」缩略图画廊（支持原生看图与点击灯箱放大）与「上下文已自动压缩」持久化里程碑节点；
+  - 右侧栏升级丝滑滑入动效，有活跃标签或后台任务时收起自动保留 44px 略缩停靠条（悬停预览摘要、点击直达、一键隐藏）。
+- **日常交互与统计打磨**：
+  - 新增双层上下文容量选择（模型列表物理校准 + 输入框上下文圆环当前会话切换，直通进度环与 80% 自动压缩）；
+  - 优化缓存命中率统计口径（区分显式 `0` 命中与未上报字段，自动剔除未上报缓存的历史记录）；
+  - 长用户消息默认折叠（超 6 行渐隐收起，展开限高可滚动）；撤回消息同步回填附带图片；修复滚动容器内下拉菜单被遮挡与输入框下一句预测失效问题；优化内置提示词以保持项目工作区整洁。
+- **Invite-only Remote Control, Model Verification Lab, Device Storage & UX polish**: shipped invite-only remote control in formal Windows releases, added Lab Model Verification (90-model / 17-family open-source digital fingerprint bank + capability probes + local baselines), Device Storage breakdown & cleanup, 5-group Settings layout, 3-tab Plugins Marketplace with deduplicated local scans, inline timeline image gallery & auto-compaction markers, smooth RightDrawer slide animation with 44px collapsed Slim Rail, dual-layer context window selector, refined cache hit rate accounting, collapsible long user messages, revert image restoration, non-clipping dropdown menus, and fixed composer input prediction.
 
 ## [1.3.2](https://github.com/muyibuyiya/half-harness/releases/tag/v1.3.2)
 
-- **Codex 风格交错过程时间线**：任务执行中阶段旁白原地保留不再闪现消失（修复 `step_end` 与 `tool_start` 之间的旁白去重），相邻工具自动归并为单行胶囊（如 `已运行 4 条命令`）；任务完成后整段过程自动折叠为一行 `已工作 Xm Xs · N 步 >`，正文仅展示干净的最终结论；系统提示词采用正向平衡的过程汇报节奏（避免过度刷屏或连续沉默）与批量探测引导。
-- **上下文进度环接入真实服务端 `inputTokens`**：直接反映长任务中工具结果与思考链的真实上下文占用，悬浮卡片新增「工具结果与思考增量 (实测)」分段。
-- **用量与历史页全面升级**：新增「缓存命中率」KPI 卡与总步数/首字延迟统计、「今日」视图自动切为 24 小时分时柱状图（支持 `Token` / `费用` / `轮次` 切换）、近 6 个月 GitHub 风格「用量热力图」、以及「按模型 / 按提供商 / 按项目」三维分布榜。
-- **API 报错卡片一眼可读**：针对余额不足（402）、上下文超限、触发限流（429）、API Key 认证失败（401）、权限/模型不存在（403/404）、网络代理故障与服务端过载（5xx/529）提供直白中文原因标题与下一步操作指引。
-- **长任务、防崩守卫与 Windows 底层修复**：
-  - 修复中途自动压缩（Stage 1 剪枝 / Stage 2 摘要）与独立推理子进程 `runtime.ts` 的消息同步（新增 `replaceMessages` 全量替换协议）；
-  - 全链路防 `EISDIR` / 前置崩溃守卫：`previewToolAction` 增加全局容错、`checkWorktreePath` 捕获为单工具错误而非炸断整轮、`read_file`/`list_dir`/`documents.ts` 互错文件与目录类型时给出清晰引导；
-  - `edit_file` 兼容 Windows CRLF（`\r\n`）多行匹配并保留原换行符，同时改用安全函数替换彻底杜绝 `$&` / `$1` / `$$` 破坏代码；
-  - Windows `run_command` 补设 `$OutputEncoding = UTF8` 并改用 `StringDecoder('utf8')` 消除跨分片中文乱码；
-  - 三大协议（OpenAI Chat / Responses / Anthropic）在深度思考档位下自动抬升 `max_tokens`（最高 32,768），补齐 `stream_options: { include_usage: true }`、DeepSeek 降级保留开关思考模式、损坏工具 JSON 自愈拦截与单步长度截断提示；
-  - R2 镜像更新器在 1 字节探测阶段自动识别旧缓存字节数偏差（或 SHA-256 不匹配）并立即回退 GitHub；单会话落盘改用紧凑 JSON 降低大对话体积。
-- **Codex-style interleaved process timeline & deep reliability fixes**: live milestone narrations stay in place interleaved with compact tool-batch pills while running and auto-collapse into a single summary header upon completion; real server-reported `inputTokens` power the context ring; API error cards surface clear root causes & actions; hardened `previewToolAction`, `read_file`, `list_dir`, `documents.ts`, and worktree checks against `EISDIR`/pre-exec crashes; fixed mid-run compaction sync with the child inference runtime, Windows CRLF & `$&` safe replacement in `edit_file`, UTF-8 `StringDecoder` in `run_command`, elevated reasoning `max_tokens` + `stream_options` + length-truncation notices across providers, stale R2 cache auto-fallback in `AppUpdater`, and compact per-conversation JSON persistence.
+- **交错式过程时间线**：任务执行中阶段说明原地保留不再闪现消失，相邻工具自动归并为单行胶囊（如 `已运行 4 条命令`）；任务完成后整段过程自动折叠为一行 `已工作 Xm Xs · N 步 >`，正文仅展示干净的最终结论。
+- **上下文进度环接入真实服务端用量**：长任务中的工具结果与思考链实时计入上下文占用，悬浮卡片新增「工具结果与思考增量 (实测)」分段。
+- **用量与历史页全面升级**：新增「缓存命中率」KPI 卡与总步数/首字延迟统计、「今日」视图升级为 24 小时分时柱状图（支持 `Token` / `费用` / `轮次` 切换）、近 6 个月「用量热力图」、以及「按模型 / 按提供商 / 按项目」三维分布榜。
+- **API 报错卡片一眼可读**：针对余额不足（402）、上下文超限、触发限流（429）、API Key 认证失败（401）、权限/模型不存在（403/404）、网络代理故障与服务端过载（5xx/529）提供直白中文原因与操作建议。
+- **长任务稳定性与 Windows 专项修复**：修复长任务中途自动压缩同步问题、多处文件/目录类型误判容错、Windows 换行符与特殊字符安全替换、终端中文输出乱码、深度思考输出长度上限自动抬升与截断提示、损坏工具调用自愈拦截、以及镜像旧缓存自动回退与紧凑会话落盘。
+- **Interleaved process timeline, Usage analytics & Windows reliability fixes**: live milestone narrations stay in place with compact tool-batch pills and auto-collapse upon completion; real server-reported input tokens power the context ring; upgraded Usage dashboard with 24h hourly chart, 6-month heatmap, cache hit rate, and 3-way breakdowns; added friendly API error cards and hardened mid-run compaction, Windows file/shell handling, reasoning token limits, and updater fallback.
 
 ## [1.3.1](https://github.com/muyibuyiya/half-harness/releases/tag/v1.3.1)
 
