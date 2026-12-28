@@ -1,5 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
+  ArrowRight,
   BookOpen,
   Brain,
   Check,
@@ -16,7 +18,8 @@ import {
   Search,
   Shield,
   Sparkles,
-  Trash2
+  Trash2,
+  X
 } from 'lucide-react';
 import { useI18n } from '../i18n';
 import type {
@@ -85,7 +88,11 @@ export const PluginsView: React.FC<{
   onToast: (msg: string) => void;
 }> = ({ onPluginsUpdated, onOpenFolder, onOpenMcpSettings, onOpenPluginPanel, onToast }) => {
   const { t } = useI18n();
-  const [subTab, setSubTab] = useState<'marketplace' | 'installed'>('marketplace');
+  const [subTab, setSubTab] = useState<'marketplace' | 'external' | 'installed'>('marketplace');
+  const [selectedCategory, setSelectedCategory] = useState<string>('all');
+  const [selectedSource, setSelectedSource] = useState<'all' | ExternalPluginCandidate['source']>('all');
+  const [externalNoticeDismissed, setExternalNoticeDismissed] = useState(false);
+  const [detailItem, setDetailItem] = useState<MarketplacePluginItem | null>(null);
   const [search, setSearch] = useState('');
   const [installed, setInstalled] = useState<InstalledPluginRecord[]>([]);
   const [marketplace, setMarketplace] = useState<MarketplacePluginItem[]>([]);
@@ -116,29 +123,83 @@ export const PluginsView: React.FC<{
 
   const q = search.trim().toLowerCase();
 
+  const allCategoryNames = useMemo(() => {
+    const names: string[] = [];
+    for (const m of marketplace) {
+      if (!names.includes(m.category)) names.push(m.category);
+    }
+    return names;
+  }, [marketplace]);
+
   const filteredMarketplace = useMemo(
     () =>
       marketplace.filter(
         (m) =>
-          !q ||
-          m.name.toLowerCase().includes(q) ||
-          m.description.toLowerCase().includes(q) ||
-          m.category.toLowerCase().includes(q) ||
-          m.tags.some((t) => t.toLowerCase().includes(q))
+          (selectedCategory === 'all' || m.category === selectedCategory) &&
+          (!q ||
+            m.name.toLowerCase().includes(q) ||
+            m.description.toLowerCase().includes(q) ||
+            m.category.toLowerCase().includes(q) ||
+            m.tags.some((t) => t.toLowerCase().includes(q)))
       ),
-    [marketplace, q]
+    [marketplace, q, selectedCategory]
   );
 
-  const filteredExternal = useMemo(
+  // Deduplicate same-name external candidates across harnesses (e.g. sprite-stacking in AGY & Codex)
+  const groupedExternal = useMemo(() => {
+    const map = new Map<
+      string,
+      {
+        key: string;
+        primary: ExternalPluginCandidate;
+        variants: ExternalPluginCandidate[];
+        sources: ExternalPluginCandidate['source'][];
+        anyInstalled: boolean;
+      }
+    >();
+    for (const cand of external) {
+      const key = cand.name.trim().toLowerCase();
+      const existing = map.get(key);
+      if (!existing) {
+        map.set(key, {
+          key,
+          primary: cand,
+          variants: [cand],
+          sources: [cand.source],
+          anyInstalled: cand.alreadyInstalled
+        });
+      } else {
+        existing.variants.push(cand);
+        if (!existing.sources.includes(cand.source)) existing.sources.push(cand.source);
+        if (cand.alreadyInstalled) existing.anyInstalled = true;
+      }
+    }
+    return Array.from(map.values());
+  }, [external]);
+
+  const availableExternalSources = useMemo(() => {
+    const set = new Set<ExternalPluginCandidate['source']>();
+    for (const e of external) set.add(e.source);
+    return Array.from(set);
+  }, [external]);
+
+  const filteredExternalGroups = useMemo(
     () =>
-      external.filter(
-        (e) =>
-          !q ||
-          e.name.toLowerCase().includes(q) ||
-          e.description.toLowerCase().includes(q) ||
-          e.source.toLowerCase().includes(q)
-      ),
-    [external, q]
+      groupedExternal.filter((g) => {
+        if (selectedSource !== 'all' && !g.sources.includes(selectedSource)) return false;
+        if (!q) return true;
+        return (
+          g.primary.name.toLowerCase().includes(q) ||
+          g.primary.description.toLowerCase().includes(q) ||
+          g.sources.some((s) => s.toLowerCase().includes(q) || SOURCE_LABELS[s].label.toLowerCase().includes(q))
+        );
+      }),
+    [groupedExternal, selectedSource, q]
+  );
+
+  const unmountedExternalCount = useMemo(
+    () => groupedExternal.filter((g) => !g.anyInstalled).length,
+    [groupedExternal]
   );
 
   const filteredInstalled = useMemo(
@@ -153,17 +214,19 @@ export const PluginsView: React.FC<{
     [installed, q]
   );
 
+  const featured = useMemo(() => marketplace.find((m) => m.featured) ?? marketplace[0], [marketplace]);
+  const showHero = Boolean(featured && !q && selectedCategory === 'all');
+
   const categories = useMemo(() => {
     const map = new Map<string, MarketplacePluginItem[]>();
     for (const item of filteredMarketplace) {
+      if (showHero && featured && item.id === featured.id) continue;
       const list = map.get(item.category) ?? [];
       list.push(item);
       map.set(item.category, list);
     }
     return Array.from(map.entries());
-  }, [filteredMarketplace]);
-
-  const featured = useMemo(() => marketplace.find((m) => m.featured) ?? marketplace[0], [marketplace]);
+  }, [filteredMarketplace, showHero, featured]);
 
   const handleInstallMarketplace = async (item: MarketplacePluginItem) => {
     setBusyId(item.id);
@@ -269,6 +332,14 @@ export const PluginsView: React.FC<{
             </button>
             <button
               type="button"
+              data-active={subTab === 'external'}
+              onClick={() => setSubTab('external')}
+              className="hh-segmented-item px-3.5 py-1"
+            >
+              本机兼容{groupedExternal.length > 0 ? ` (${groupedExternal.length})` : ''}
+            </button>
+            <button
+              type="button"
               data-active={subTab === 'installed'}
               onClick={() => setSubTab('installed')}
               className="hh-segmented-item px-3.5 py-1"
@@ -319,46 +390,98 @@ export const PluginsView: React.FC<{
       </div>
 
       {subTab === 'marketplace' ? (
-        <div className="mt-6 space-y-7">
+        <div className="mt-5 space-y-6">
+          {/* Category Filter Pills */}
+          {allCategoryNames.length > 1 && (
+            <div className="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => setSelectedCategory('all')}
+                className="rounded-full px-3 py-1 text-[12px] font-medium transition"
+                style={{
+                  backgroundColor: selectedCategory === 'all' ? 'var(--hh-accent-soft)' : 'var(--hh-well)',
+                  color: selectedCategory === 'all' ? 'var(--hh-accent)' : 'var(--hh-fg-secondary)',
+                  border:
+                    selectedCategory === 'all'
+                      ? '1px solid var(--hh-accent)'
+                      : '1px solid var(--hh-border)'
+                }}
+              >
+                全部
+              </button>
+              {allCategoryNames.map((catName) => {
+                const active = selectedCategory === catName;
+                return (
+                  <button
+                    key={catName}
+                    type="button"
+                    onClick={() => setSelectedCategory(catName)}
+                    className="rounded-full px-3 py-1 text-[12px] font-medium transition"
+                    style={{
+                      backgroundColor: active ? 'var(--hh-accent-soft)' : 'var(--hh-well)',
+                      color: active ? 'var(--hh-accent)' : 'var(--hh-fg-secondary)',
+                      border: active ? '1px solid var(--hh-accent)' : '1px solid var(--hh-border)'
+                    }}
+                  >
+                    {catName}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
           {/* Featured Hero Banner */}
-          {featured && !q && (
+          {showHero && featured && (
             <div
-              className="grid grid-cols-1 items-center gap-6 overflow-hidden rounded-[22px] p-6 sm:grid-cols-12"
+              className="grid grid-cols-1 items-center gap-5 overflow-hidden rounded-[22px] p-5 sm:grid-cols-12"
               style={{
                 background:
                   'linear-gradient(135deg, rgba(47, 117, 195, 0.08) 0%, rgba(139, 92, 246, 0.08) 55%, rgba(16, 185, 129, 0.07) 100%)',
                 border: '1px solid var(--hh-border)'
               }}
             >
-              <div className="flex items-center justify-center gap-3 sm:col-span-5">
+              <div className="flex items-center justify-center gap-3 sm:col-span-4">
                 {(['book', 'globe', 'brain', 'code'] as const).map((ic, idx) => (
                   <div
                     key={ic}
-                    className="flex h-12 w-12 items-center justify-center rounded-2xl shadow-sm"
+                    className="flex h-11 w-11 items-center justify-center rounded-2xl shadow-sm"
                     style={{
                       backgroundColor: 'var(--hh-card)',
                       border: '1px solid var(--hh-border)',
-                      transform: idx % 2 === 0 ? 'translateY(-4px)' : 'translateY(6px)'
+                      transform: idx % 2 === 0 ? 'translateY(-3px)' : 'translateY(5px)'
                     }}
                   >
                     {renderPluginIcon(ic)}
                   </div>
                 ))}
               </div>
-              <div className="sm:col-span-7">
-                <div
-                  className="text-[11px] font-semibold uppercase tracking-wider"
-                  style={{ color: 'var(--hh-accent)' }}
-                >
-                  {t('plg.featured')}
+              <div className="sm:col-span-8">
+                <div className="flex items-center gap-2">
+                  <span
+                    className="text-[11px] font-semibold uppercase tracking-wider"
+                    style={{ color: 'var(--hh-accent)' }}
+                  >
+                    {t('plg.featured')}
+                  </span>
+                  <div className="flex flex-wrap gap-1">
+                    {featured.tags.map((tag) => (
+                      <span
+                        key={tag}
+                        className="whitespace-nowrap rounded-full px-2 py-0.5 text-[10px]"
+                        style={{ backgroundColor: 'var(--hh-card)', color: 'var(--hh-fg-muted)' }}
+                      >
+                        {tag}
+                      </span>
+                    ))}
+                  </div>
                 </div>
-                <div className="mt-1 text-[18px] font-semibold" style={{ color: 'var(--hh-fg)' }}>
+                <div className="mt-1 text-[17px] font-semibold" style={{ color: 'var(--hh-fg)' }}>
                   {featured.name}
                 </div>
                 <p className="mt-1 text-[12.5px] leading-5" style={{ color: 'var(--hh-fg-muted)' }}>
                   {featured.description}
                 </p>
-                <div className="mt-4 flex items-center gap-2">
+                <div className="mt-3.5 flex items-center gap-2">
                   {installedMarketplaceIds.has(featured.id) ? (
                     <button
                       type="button"
@@ -392,166 +515,312 @@ export const PluginsView: React.FC<{
             </div>
           )}
 
-          {/* Auto-Detected External Harness Plugins (AGY / Claude Code / Codex / Cursor) */}
-          {filteredExternal.length > 0 && (
-            <div>
-              <div className="mb-3 flex items-center justify-between">
-                <div>
-                  <h2 className="text-[14px] font-semibold" style={{ color: 'var(--hh-fg)' }}>
-                    {t('plg.externalTitle')}
-                  </h2>
-                  <p className="mt-0.5 text-[11.5px]" style={{ color: 'var(--hh-fg-muted)' }}>
-                    {t('plg.externalDesc')}
-                  </p>
-                </div>
+          {/* Subtle Single-Line Notice for Local Compatible Plugins */}
+          {!q && !externalNoticeDismissed && unmountedExternalCount > 0 && (
+            <div
+              className="flex items-center justify-between gap-3 rounded-2xl px-4 py-2.5 text-[12px]"
+              style={{
+                backgroundColor: 'var(--hh-well)',
+                border: '1px solid var(--hh-border)'
+              }}
+            >
+              <div className="flex min-w-0 items-center gap-2" style={{ color: 'var(--hh-fg-secondary)' }}>
+                <Plug className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--hh-accent)' }} />
+                <span className="truncate">
+                  检测到本机 {unmountedExternalCount} 个来自{' '}
+                  {availableExternalSources.map((s) => SOURCE_LABELS[s].label).join(' / ')} 的兼容扩展
+                </span>
               </div>
-              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-                {filteredExternal.map((cand) => {
-                  const badge = SOURCE_LABELS[cand.source];
-                  const pills = formatStatsPills(cand.stats);
-                  return (
-                    <div
-                      key={cand.id}
-                      className="flex items-center justify-between gap-3 rounded-2xl p-3.5 transition"
-                      style={{
-                        backgroundColor: 'var(--hh-card)',
-                        border: '1px solid var(--hh-border)'
-                      }}
-                    >
-                      <div className="min-w-0 flex-1">
-                        <div className="flex items-center gap-2">
-                          <span className="truncate text-[13px] font-semibold" style={{ color: 'var(--hh-fg)' }}>
-                            {cand.name}
-                          </span>
-                          <span
-                            className="shrink-0 rounded-full px-2 py-0.5 text-[10px] font-medium"
-                            style={{ backgroundColor: badge.bg, color: badge.fg }}
-                          >
-                            {badge.label}
-                          </span>
-                        </div>
-                        <div className="mt-0.5 line-clamp-1 text-[11.5px]" style={{ color: 'var(--hh-fg-muted)' }}>
-                          {cand.description}
-                        </div>
-                        {pills.length > 0 && (
-                          <div className="mt-1.5 flex flex-wrap gap-1">
-                            {pills.map((p) => (
-                              <span
-                                key={p}
-                                className="rounded-full px-2 py-0.5 text-[10px]"
-                                style={{ backgroundColor: 'var(--hh-well)', color: 'var(--hh-fg-secondary)' }}
-                              >
-                                {p}
-                              </span>
-                            ))}
-                          </div>
-                        )}
-                      </div>
-
-                      {cand.alreadyInstalled ? (
-                        <span
-                          className="inline-flex shrink-0 items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-medium"
-                          style={{ backgroundColor: 'var(--hh-green-bg)', color: 'var(--hh-green)' }}
-                        >
-                          <Check className="h-3 w-3" />
-                          已挂载
-                        </span>
-                      ) : (
-                        <button
-                          type="button"
-                          disabled={busyId === cand.id}
-                          onClick={() => void handleMountExternal(cand)}
-                          className="hh-btn-secondary shrink-0 px-3 py-1 text-[11.5px]"
-                          style={{ color: 'var(--hh-accent)' }}
-                        >
-                          <Plus className="h-3.5 w-3.5" />
-                          {busyId === cand.id ? '挂载中…' : '挂载'}
-                        </button>
-                      )}
-                    </div>
-                  );
-                })}
+              <div className="flex shrink-0 items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setSubTab('external')}
+                  className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11.5px] font-medium transition hover:opacity-90"
+                  style={{ backgroundColor: 'var(--hh-accent-soft)', color: 'var(--hh-accent)' }}
+                >
+                  <span>前往挂载</span>
+                  <ArrowRight className="h-3 w-3" />
+                </button>
+                <button
+                  type="button"
+                  title="暂不提示"
+                  onClick={() => setExternalNoticeDismissed(true)}
+                  className="rounded-md p-1 opacity-55 transition hover:opacity-100"
+                  style={{ color: 'var(--hh-fg-muted)' }}
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
               </div>
             </div>
           )}
 
           {/* Categorized Marketplace Shelves */}
-          {categories.map(([cat, items]) => (
-            <div key={cat}>
-              <h2 className="mb-3 text-[14px] font-semibold" style={{ color: 'var(--hh-fg)' }}>
-                {cat}
-              </h2>
-              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-                {items.map((item) => {
-                  const isAdded = installedMarketplaceIds.has(item.id);
+          {categories.length === 0 ? (
+            <div
+              className="rounded-2xl p-10 text-center text-[12.5px]"
+              style={{
+                backgroundColor: 'var(--hh-well)',
+                border: '1px dashed var(--hh-border-strong)',
+                color: 'var(--hh-fg-muted)'
+              }}
+            >
+              没有匹配「{search}」的市场插件
+              {groupedExternal.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setSubTab('external')}
+                  className="ml-2 font-medium hover:underline"
+                  style={{ color: 'var(--hh-accent)' }}
+                >
+                  查看本机兼容扩展 →
+                </button>
+              )}
+            </div>
+          ) : (
+            categories.map(([cat, items]) => (
+              <div key={cat}>
+                <div className="mb-3 flex items-center justify-between">
+                  <h2 className="text-[14px] font-semibold" style={{ color: 'var(--hh-fg)' }}>
+                    {cat}
+                  </h2>
+                  <span className="text-[11px]" style={{ color: 'var(--hh-fg-subtle)' }}>
+                    {items.length} 项
+                  </span>
+                </div>
+                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                  {items.map((item) => {
+                    const isAdded = installedMarketplaceIds.has(item.id);
+                    return (
+                      <div
+                        key={item.id}
+                        role="button"
+                        tabIndex={0}
+                        onClick={() => setDetailItem(item)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            setDetailItem(item);
+                          }
+                        }}
+                        className="group flex cursor-pointer items-start justify-between gap-3 rounded-2xl p-3.5 transition"
+                        style={{
+                          backgroundColor: 'var(--hh-card)',
+                          border: '1px solid var(--hh-border)'
+                        }}
+                        onMouseEnter={(e) => {
+                          e.currentTarget.style.borderColor = 'var(--hh-border-strong)';
+                        }}
+                        onMouseLeave={(e) => {
+                          e.currentTarget.style.borderColor = 'var(--hh-border)';
+                        }}
+                      >
+                        <div className="flex min-w-0 flex-1 items-start gap-3">
+                          <div
+                            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl"
+                            style={{
+                              backgroundColor: 'var(--hh-well)',
+                              border: '1px solid var(--hh-divider)'
+                            }}
+                          >
+                            {renderPluginIcon(item.icon)}
+                          </div>
+                          <div className="min-w-0 flex-1">
+                            <div
+                              className="truncate text-[13.5px] font-semibold"
+                              style={{ color: 'var(--hh-fg)' }}
+                              title={item.name}
+                            >
+                              {item.name}
+                            </div>
+                            <p
+                              className="mt-1 line-clamp-2 text-[11.5px] leading-4"
+                              style={{ color: 'var(--hh-fg-muted)' }}
+                            >
+                              {item.description}
+                            </p>
+                            {item.tags.length > 0 && (
+                              <div className="mt-2 flex flex-wrap gap-1">
+                                {item.tags.map((tag) => (
+                                  <span
+                                    key={tag}
+                                    className="whitespace-nowrap rounded-full px-2 py-0.5 text-[10px]"
+                                    style={{ backgroundColor: 'var(--hh-well)', color: 'var(--hh-fg-secondary)' }}
+                                  >
+                                    {tag}
+                                  </span>
+                                ))}
+                              </div>
+                            )}
+                          </div>
+                        </div>
+
+                        {isAdded ? (
+                          <span
+                            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full"
+                            title="已安装"
+                            style={{ backgroundColor: 'var(--hh-green-bg)', color: 'var(--hh-green)' }}
+                          >
+                            <Check className="h-4 w-4" />
+                          </span>
+                        ) : (
+                          <button
+                            type="button"
+                            disabled={busyId === item.id}
+                            title={`添加 ${item.name}`}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              void handleInstallMarketplace(item);
+                            }}
+                            className="hh-btn-icon h-8 w-8 shrink-0"
+                          >
+                            <Plus className="h-4 w-4" />
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            ))
+          )}
+        </div>
+      ) : subTab === 'external' ? (
+        /* Local Compatible Extensions Tab (Deduplicated across AGY / Claude Code / Codex / Cursor) */
+        <div className="mt-5 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="text-[12px]" style={{ color: 'var(--hh-fg-muted)' }}>
+              {t('plg.externalDesc')}（同名扩展已自动聚合去重）
+            </p>
+            {availableExternalSources.length > 1 && (
+              <div className="flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setSelectedSource('all')}
+                  className="rounded-full px-2.5 py-0.5 text-[11.5px] font-medium transition"
+                  style={{
+                    backgroundColor: selectedSource === 'all' ? 'var(--hh-accent-soft)' : 'var(--hh-well)',
+                    color: selectedSource === 'all' ? 'var(--hh-accent)' : 'var(--hh-fg-secondary)',
+                    border:
+                      selectedSource === 'all'
+                        ? '1px solid var(--hh-accent)'
+                        : '1px solid var(--hh-border)'
+                  }}
+                >
+                  全部来源
+                </button>
+                {availableExternalSources.map((src) => {
+                  const active = selectedSource === src;
+                  const meta = SOURCE_LABELS[src];
                   return (
-                    <div
-                      key={item.id}
-                      className="flex items-center justify-between gap-3 rounded-2xl p-3.5 transition"
+                    <button
+                      key={src}
+                      type="button"
+                      onClick={() => setSelectedSource(src)}
+                      className="rounded-full px-2.5 py-0.5 text-[11.5px] font-medium transition"
                       style={{
-                        backgroundColor: 'var(--hh-card)',
-                        border: '1px solid var(--hh-border)'
+                        backgroundColor: active ? meta.bg : 'var(--hh-well)',
+                        color: active ? meta.fg : 'var(--hh-fg-secondary)',
+                        border: active ? `1px solid ${meta.fg}` : '1px solid var(--hh-border)'
                       }}
                     >
-                      <div className="flex min-w-0 flex-1 items-start gap-3">
-                        <div
-                          className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl"
-                          style={{
-                            backgroundColor: 'var(--hh-well)',
-                            border: '1px solid var(--hh-divider)'
-                          }}
-                        >
-                          {renderPluginIcon(item.icon)}
-                        </div>
-                        <div className="min-w-0 flex-1">
-                          <div className="flex items-center gap-1.5">
-                            <span className="truncate text-[13.5px] font-semibold" style={{ color: 'var(--hh-fg)' }}>
-                              {item.name}
-                            </span>
-                            {item.tags.map((tag) => (
-                              <span
-                                key={tag}
-                                className="rounded-full px-1.5 py-0.5 text-[9.5px]"
-                                style={{ backgroundColor: 'var(--hh-well)', color: 'var(--hh-fg-muted)' }}
-                              >
-                                {tag}
-                              </span>
-                            ))}
-                          </div>
-                          <p
-                            className="mt-0.5 line-clamp-2 text-[11.5px] leading-4"
-                            style={{ color: 'var(--hh-fg-muted)' }}
-                          >
-                            {item.description}
-                          </p>
-                        </div>
-                      </div>
-
-                      {isAdded ? (
-                        <span
-                          className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full"
-                          title="已安装"
-                          style={{ backgroundColor: 'var(--hh-green-bg)', color: 'var(--hh-green)' }}
-                        >
-                          <Check className="h-4 w-4" />
-                        </span>
-                      ) : (
-                        <button
-                          type="button"
-                          disabled={busyId === item.id}
-                          title={`添加 ${item.name}`}
-                          onClick={() => void handleInstallMarketplace(item)}
-                          className="hh-btn-icon h-8 w-8 shrink-0"
-                        >
-                          <Plus className="h-4 w-4" />
-                        </button>
-                      )}
-                    </div>
+                      {meta.label}
+                    </button>
                   );
                 })}
               </div>
+            )}
+          </div>
+
+          {filteredExternalGroups.length === 0 ? (
+            <div
+              className="rounded-2xl p-12 text-center"
+              style={{
+                backgroundColor: 'var(--hh-well)',
+                border: '1px dashed var(--hh-border-strong)'
+              }}
+            >
+              <Plug className="mx-auto mb-2.5 h-6 w-6 opacity-45" style={{ color: 'var(--hh-fg-muted)' }} />
+              <div className="text-[13.5px] font-medium" style={{ color: 'var(--hh-fg)' }}>
+                未检测到可挂载的本机扩展
+              </div>
+              <p className="mt-1 text-[12px]" style={{ color: 'var(--hh-fg-muted)' }}>
+                你也可以点击右上角「{t('plg.localDir')}」手动选择任意技能或插件目录。
+              </p>
             </div>
-          ))}
+          ) : (
+            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+              {filteredExternalGroups.map((group) => {
+                const targetCand =
+                  selectedSource !== 'all'
+                    ? group.variants.find((v) => v.source === selectedSource) ?? group.primary
+                    : group.primary;
+                const pills = formatStatsPills(targetCand.stats);
+                return (
+                  <div
+                    key={group.key}
+                    className="flex items-start justify-between gap-3 rounded-2xl p-3.5 transition"
+                    style={{
+                      backgroundColor: 'var(--hh-card)',
+                      border: '1px solid var(--hh-border)'
+                    }}
+                  >
+                    <div className="min-w-0 flex-1">
+                      <div className="truncate text-[13.5px] font-semibold" style={{ color: 'var(--hh-fg)' }}>
+                        {targetCand.name}
+                      </div>
+                      <div className="mt-1 line-clamp-2 text-[11.5px] leading-4" style={{ color: 'var(--hh-fg-muted)' }}>
+                        {targetCand.description}
+                      </div>
+                      <div className="mt-2 flex flex-wrap items-center gap-1">
+                        {group.sources.map((src) => {
+                          const badge = SOURCE_LABELS[src];
+                          return (
+                            <span
+                              key={src}
+                              className="whitespace-nowrap rounded-full px-2 py-0.5 text-[10px] font-medium"
+                              style={{ backgroundColor: badge.bg, color: badge.fg }}
+                            >
+                              {badge.label}
+                            </span>
+                          );
+                        })}
+                        {pills.map((p) => (
+                          <span
+                            key={p}
+                            className="whitespace-nowrap rounded-full px-2 py-0.5 text-[10px]"
+                            style={{ backgroundColor: 'var(--hh-well)', color: 'var(--hh-fg-secondary)' }}
+                          >
+                            {p}
+                          </span>
+                        ))}
+                      </div>
+                    </div>
+
+                    {group.anyInstalled ? (
+                      <span
+                        className="inline-flex shrink-0 items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-medium"
+                        style={{ backgroundColor: 'var(--hh-green-bg)', color: 'var(--hh-green)' }}
+                      >
+                        <Check className="h-3 w-3" />
+                        已挂载
+                      </span>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={busyId === targetCand.id}
+                        onClick={() => void handleMountExternal(targetCand)}
+                        className="hh-btn-secondary shrink-0 px-3 py-1 text-[11.5px]"
+                        style={{ color: 'var(--hh-accent)' }}
+                      >
+                        <Plus className="h-3.5 w-3.5" />
+                        {busyId === targetCand.id ? '挂载中…' : '挂载'}
+                      </button>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
         </div>
       ) : (
         /* Installed Plugins Tab */
@@ -706,6 +975,112 @@ export const PluginsView: React.FC<{
           </div>
         </div>
       )}
+
+      {/* Marketplace Plugin Detail Modal */}
+      {detailItem &&
+        createPortal(
+          <div
+            className="fixed inset-0 z-[1500] flex items-center justify-center bg-black/35 p-4 backdrop-blur-[2px]"
+            onClick={() => setDetailItem(null)}
+          >
+            <div
+              className="hh-popover-surface w-full max-w-[460px] rounded-2xl p-5"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-start justify-between gap-3">
+                <div className="flex min-w-0 items-start gap-3">
+                  <div
+                    className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl"
+                    style={{
+                      backgroundColor: 'var(--hh-well)',
+                      border: '1px solid var(--hh-border)'
+                    }}
+                  >
+                    {renderPluginIcon(detailItem.icon)}
+                  </div>
+                  <div className="min-w-0">
+                    <div className="text-[15.5px] font-semibold" style={{ color: 'var(--hh-fg)' }}>
+                      {detailItem.name}
+                    </div>
+                    <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                      <span
+                        className="rounded-full px-2 py-0.5 text-[10.5px] font-medium"
+                        style={{ backgroundColor: 'var(--hh-accent-soft)', color: 'var(--hh-accent)' }}
+                      >
+                        {detailItem.category}
+                      </span>
+                      {detailItem.tags.map((tag) => (
+                        <span
+                          key={tag}
+                          className="whitespace-nowrap rounded-full px-2 py-0.5 text-[10.5px]"
+                          style={{ backgroundColor: 'var(--hh-well)', color: 'var(--hh-fg-secondary)' }}
+                        >
+                          {tag}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setDetailItem(null)}
+                  className="hh-btn-icon h-7 w-7 shrink-0"
+                  title="关闭"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+
+              <p
+                className="mt-4 text-[13px] leading-6"
+                style={{ color: 'var(--hh-fg-secondary)' }}
+              >
+                {detailItem.description}
+              </p>
+
+              <div
+                className="mt-5 flex items-center justify-end gap-2 pt-3.5"
+                style={{ borderTop: '1px solid var(--hh-divider)' }}
+              >
+                <button
+                  type="button"
+                  onClick={() => setDetailItem(null)}
+                  className="hh-btn-secondary px-3.5 py-1.5 text-[12px]"
+                >
+                  关闭
+                </button>
+                {installedMarketplaceIds.has(detailItem.id) ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setDetailItem(null);
+                      setSubTab('installed');
+                    }}
+                    className="hh-btn-secondary px-4 py-1.5 text-[12px]"
+                    style={{ color: 'var(--hh-green)' }}
+                  >
+                    <Check className="h-3.5 w-3.5" />
+                    已安装 · 去管理
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={busyId === detailItem.id}
+                    onClick={async () => {
+                      await handleInstallMarketplace(detailItem);
+                      setDetailItem(null);
+                    }}
+                    className="hh-btn-primary px-4 py-1.5 text-[12px]"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    {busyId === detailItem.id ? '安装中…' : t('plg.add')}
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>,
+          document.body
+        )}
     </div>
   );
 };
