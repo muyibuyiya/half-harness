@@ -589,7 +589,13 @@ export const SettingsModal: React.FC<{
                 />
               )}
 
-              {tab === 'storage' && <StorageSettingsTab onNotice={setNotice} />}
+              {tab === 'storage' && (
+                <StorageSettingsTab
+                  config={config}
+                  onUpdateConfig={onUpdateConfig}
+                  onNotice={setNotice}
+                />
+              )}
 
               {tab === 'verify' && <ModelVerifyTab config={config} onNotice={setNotice} />}
             </div>

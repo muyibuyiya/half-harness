@@ -1,6 +1,8 @@
 import { existsSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { readdir, stat } from 'node:fs/promises';
 import path from 'node:path';
 import type {
+  ProjectStorageItem,
   StorageCategoryStats,
   StorageCleanAction,
   StorageStatsSnapshot,
@@ -217,4 +219,91 @@ export function cleanDeviceStorage(
   }
 
   return { ok: false, freedBytes: 0, message: '未知的清理操作' };
+}
+
+async function asyncDirSizeBounded(
+  rootPath: string,
+  opts: { maxFiles?: number; maxMs?: number; maxDepth?: number } = {}
+): Promise<{ bytes: number; partial: boolean }> {
+  const maxFiles = opts.maxFiles ?? 25_000;
+  const maxMs = opts.maxMs ?? 1500;
+  const maxDepth = opts.maxDepth ?? 8;
+  const deadline = Date.now() + maxMs;
+  let bytes = 0;
+  let visited = 0;
+  let partial = false;
+
+  const stack: Array<{ dir: string; depth: number }> = [{ dir: rootPath, depth: 0 }];
+  while (stack.length > 0) {
+    if (visited >= maxFiles || Date.now() > deadline) {
+      partial = true;
+      break;
+    }
+    const { dir, depth } = stack.pop()!;
+    let entries;
+    try {
+      entries = await readdir(dir, { withFileTypes: true });
+    } catch {
+      continue;
+    }
+    for (const ent of entries) {
+      if (visited >= maxFiles || Date.now() > deadline) {
+        partial = true;
+        break;
+      }
+      const full = path.join(dir, ent.name);
+      if (ent.isSymbolicLink()) continue;
+      if (ent.isDirectory()) {
+        if (depth < maxDepth) stack.push({ dir: full, depth: depth + 1 });
+      } else if (ent.isFile()) {
+        visited += 1;
+        try {
+          const st = await stat(full);
+          bytes += st.size;
+        } catch {
+          // ignore locked/vanished files
+        }
+      }
+    }
+  }
+  return { bytes, partial };
+}
+
+export async function scanProjectStorage(
+  storeData: WorkspaceStoreData
+): Promise<ProjectStorageItem[]> {
+  const convCountByProj = new Map<string, number>();
+  for (const c of storeData.conversations) {
+    if (!c.projectId) continue;
+    convCountByProj.set(c.projectId, (convCountByProj.get(c.projectId) ?? 0) + 1);
+  }
+
+  const items: ProjectStorageItem[] = [];
+  for (const proj of storeData.projects) {
+    const exists = Boolean(proj.path && existsSync(proj.path));
+    if (!exists) {
+      items.push({
+        id: proj.id,
+        name: proj.name,
+        path: proj.path,
+        exists: false,
+        bytes: 0,
+        partial: false,
+        conversationCount: convCountByProj.get(proj.id) ?? 0
+      });
+      continue;
+    }
+    const { bytes, partial } = await asyncDirSizeBounded(proj.path);
+    items.push({
+      id: proj.id,
+      name: proj.name,
+      path: proj.path,
+      exists: true,
+      bytes,
+      partial,
+      conversationCount: convCountByProj.get(proj.id) ?? 0
+    });
+  }
+
+  return items.sort((a, b) => b.bytes - a.bytes);
 }

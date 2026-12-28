@@ -333,6 +333,7 @@ export interface HalfHarnessApi {
   previewTurnRevert: (turnMessageIds: string[]) => Promise<TurnRevertPreview>;
   undoByTurns: (turnMessageIds: string[], revision: string) => Promise<{ ok: boolean; count: number; message: string }>;
   scanDeviceStorage: () => Promise<import('../shared/types').StorageStatsSnapshot>;
+  scanProjectStorage: () => Promise<import('../shared/types').ProjectStorageItem[]>;
   cleanDeviceStorage: (action: import('../shared/types').StorageCleanAction) => Promise<{
     ok: boolean;
     freedBytes: number;

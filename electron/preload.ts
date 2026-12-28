@@ -298,6 +298,7 @@ export interface HalfHarnessApi {
   previewTurnRevert: (turnMessageIds: string[]) => Promise<TurnRevertPreview>;
   undoByTurns: (turnMessageIds: string[], revision: string) => Promise<{ ok: boolean; count: number; message: string }>;
   scanDeviceStorage: () => Promise<import('./core/types').StorageStatsSnapshot>;
+  scanProjectStorage: () => Promise<import('./core/types').ProjectStorageItem[]>;
   cleanDeviceStorage: (action: import('./core/types').StorageCleanAction) => Promise<{
     ok: boolean;
     freedBytes: number;
@@ -497,6 +498,7 @@ const api: HalfHarnessApi = {
   previewTurnRevert: (turnMessageIds) => ipcRenderer.invoke('snapshots:previewTurnRevert', turnMessageIds),
   undoByTurns: (turnMessageIds, revision) => ipcRenderer.invoke('snapshots:undoByTurns', turnMessageIds, revision),
   scanDeviceStorage: () => ipcRenderer.invoke('storage:scan'),
+  scanProjectStorage: () => ipcRenderer.invoke('storage:scanProjects'),
   cleanDeviceStorage: (action) => ipcRenderer.invoke('storage:clean', action),
   getVerifyBankInfo: () => ipcRenderer.invoke('verify:bankInfo'),
   runModelVerify: (opts) => ipcRenderer.invoke('verify:run', opts),

@@ -1,6 +1,6 @@
 import { app, BrowserWindow, dialog, ipcMain } from 'electron';
 import { mkdirSync, writeFileSync } from 'node:fs';
-import { cleanDeviceStorage, scanDeviceStorage } from '../core/deviceStorage';
+import { cleanDeviceStorage, scanDeviceStorage, scanProjectStorage } from '../core/deviceStorage';
 import { ModelVerifyStore, runModelVerification } from '../core/modelVerify';
 import type { BackgroundProcessManager } from '../core/processManager';
 import type { SnapshotStore } from '../core/snapshots';
@@ -145,6 +145,10 @@ export function registerRuntimeIpc(deps: RuntimeIpcDeps): void {
   // --- Device Storage IPC ---
   ipcMain.handle('storage:scan', () =>
     scanDeviceStorage(app.getPath('userData'), getWorkspaceStore().getData())
+  );
+
+  ipcMain.handle('storage:scanProjects', () =>
+    scanProjectStorage(getWorkspaceStore().getData())
   );
 
   ipcMain.handle('storage:clean', (_event, action: StorageCleanAction) => {

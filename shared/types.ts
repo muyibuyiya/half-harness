@@ -1104,6 +1104,16 @@ export type StorageCleanAction =
   | 'clean_checkpoints'
   | 'clean_cache';
 
+export interface ProjectStorageItem {
+  id: string;
+  name: string;
+  path: string;
+  exists: boolean;
+  bytes: number;
+  partial: boolean;
+  conversationCount: number;
+}
+
 export interface ModelVerifyOptions {
   endpointId: string;
   model: string;

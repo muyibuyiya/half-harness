@@ -1,6 +1,11 @@
 import React, { useEffect, useState } from 'react';
-import { FolderOpen, HardDrive, RefreshCw, Trash2 } from 'lucide-react';
-import type { StorageCleanAction, StorageStatsSnapshot } from '../../types';
+import { Folder, FolderOpen, HardDrive, Loader2, RefreshCw, Trash2 } from 'lucide-react';
+import type {
+  HarnessConfig,
+  ProjectStorageItem,
+  StorageCleanAction,
+  StorageStatsSnapshot
+} from '../../types';
 
 function formatBytes(bytes: number): string {
   if (bytes <= 0) return '0 B';
@@ -15,13 +20,17 @@ function formatBytes(bytes: number): string {
 }
 
 export const StorageSettingsTab: React.FC<{
+  config: HarnessConfig;
+  onUpdateConfig: (patch: Partial<HarnessConfig>) => Promise<void>;
   onNotice: (msg: string) => void;
-}> = ({ onNotice }) => {
+}> = ({ config, onUpdateConfig, onNotice }) => {
   const [snap, setSnap] = useState<StorageStatsSnapshot | null>(null);
   const [loading, setLoading] = useState(true);
+  const [projects, setProjects] = useState<ProjectStorageItem[]>([]);
+  const [projectsLoading, setProjectsLoading] = useState(true);
   const [busyAction, setBusyAction] = useState<StorageCleanAction | null>(null);
 
-  const load = async () => {
+  const loadAppStorage = async () => {
     setLoading(true);
     try {
       const res = await window.halfHarness.scanDeviceStorage();
@@ -31,8 +40,23 @@ export const StorageSettingsTab: React.FC<{
     }
   };
 
+  const loadProjectStorage = async () => {
+    setProjectsLoading(true);
+    try {
+      const list = await window.halfHarness.scanProjectStorage();
+      setProjects(list);
+    } finally {
+      setProjectsLoading(false);
+    }
+  };
+
+  const loadAll = () => {
+    void loadAppStorage();
+    void loadProjectStorage();
+  };
+
   useEffect(() => {
-    void load();
+    loadAll();
   }, []);
 
   const handleClean = async (action: StorageCleanAction, confirmText: string) => {
@@ -56,6 +80,8 @@ export const StorageSettingsTab: React.FC<{
   const total = Math.max(1, snap?.totalBytes ?? 0);
   const ckptCat = snap?.categories.find((c) => c.id === 'checkpoints');
   const cacheCat = snap?.categories.find((c) => c.id === 'cache');
+  const projectsTotalBytes = projects.reduce((sum, p) => sum + p.bytes, 0);
+  const projectsHasPartial = projects.some((p) => p.partial);
 
   return (
     <div className="space-y-6">
@@ -64,11 +90,11 @@ export const StorageSettingsTab: React.FC<{
           设备存储
         </h2>
         <p className="mt-1 text-[12.5px]" style={{ color: 'var(--hh-fg-muted)' }}>
-          查看此电脑上 Half Harness 的本地存储空间占用情况并安全清理缓存数据。
+          查看此电脑上 Half Harness 应用数据与关联项目目录的本地存储占用情况。
         </p>
       </div>
 
-      {/* Overview & Segmented Storage Bar */}
+      {/* Section 1: Half Harness App Data Overview */}
       <div
         className="rounded-2xl p-4"
         style={{
@@ -81,7 +107,7 @@ export const StorageSettingsTab: React.FC<{
           <div className="flex items-center gap-2">
             <HardDrive className="h-4 w-4" style={{ color: 'var(--hh-accent)' }} />
             <span className="text-[14px] font-semibold" style={{ color: 'var(--hh-fg)' }}>
-              Half Harness 占用{' '}
+              Half Harness 应用数据占用{' '}
               <span className="tabular-nums">
                 {snap ? formatBytes(snap.totalBytes) : '计算中…'}
               </span>
@@ -89,12 +115,12 @@ export const StorageSettingsTab: React.FC<{
           </div>
           <button
             type="button"
-            disabled={loading}
-            onClick={() => void load()}
+            disabled={loading || projectsLoading}
+            onClick={loadAll}
             className="hh-btn-secondary px-3 py-1 text-[11.5px]"
           >
-            <RefreshCw className={`h-3 w-3 ${loading ? 'animate-spin' : ''}`} />
-            {loading ? '扫描中…' : '重新扫描'}
+            <RefreshCw className={`h-3 w-3 ${loading || projectsLoading ? 'animate-spin' : ''}`} />
+            {loading || projectsLoading ? '扫描中…' : '重新扫描'}
           </button>
         </div>
 
@@ -222,42 +248,213 @@ export const StorageSettingsTab: React.FC<{
         </div>
       </div>
 
-      {/* Folder Locations */}
-      {snap && (
-        <div>
-          <h3 className="mb-2 text-[13px] font-semibold" style={{ color: 'var(--hh-fg)' }}>
-            本地数据目录
-          </h3>
-          <div
-            className="flex items-center justify-between gap-3 rounded-2xl px-4 py-3"
-            style={{
-              backgroundColor: 'var(--hh-card)',
-              border: '1px solid var(--hh-border)'
-            }}
-          >
+      {/* Section 2: Associated Project Folders (Separate from App Data) */}
+      <div>
+        <div className="mb-2 flex items-center justify-between gap-2">
+          <div>
+            <h3 className="text-[13.5px] font-semibold" style={{ color: 'var(--hh-fg)' }}>
+              关联项目空间
+            </h3>
+            <p className="mt-0.5 text-[11.5px]" style={{ color: 'var(--hh-fg-muted)' }}>
+              项目代码与素材位于你本机硬盘，不计入上方应用数据；此处仅展示体积以便按需打开整理。
+            </p>
+          </div>
+          {!projectsLoading && projects.length > 0 && (
+            <span className="tabular-nums shrink-0 text-[11.5px] font-medium" style={{ color: 'var(--hh-fg-muted)' }}>
+              合计 {projectsHasPartial ? '>' : ''}
+              {formatBytes(projectsTotalBytes)}
+            </span>
+          )}
+        </div>
+
+        <div
+          className="divide-y rounded-2xl"
+          style={{
+            backgroundColor: 'var(--hh-card)',
+            border: '1px solid var(--hh-border)',
+            borderColor: 'var(--hh-divider)'
+          }}
+        >
+          {projectsLoading ? (
+            <div
+              className="flex items-center justify-center gap-2 py-6 text-[12px]"
+              style={{ color: 'var(--hh-fg-muted)' }}
+            >
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              正在异步计算各项目目录体积…
+            </div>
+          ) : projects.length === 0 ? (
+            <div className="py-6 text-center text-[12px]" style={{ color: 'var(--hh-fg-muted)' }}>
+              尚未关联任何本地项目目录
+            </div>
+          ) : (
+            projects.map((proj) => (
+              <div key={proj.id} className="flex items-center justify-between gap-3 px-4 py-3">
+                <div className="flex min-w-0 flex-1 items-start gap-2.5">
+                  <Folder
+                    className="mt-0.5 h-4 w-4 shrink-0"
+                    style={{ color: proj.exists ? 'var(--hh-accent)' : 'var(--hh-fg-subtle)' }}
+                  />
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-2">
+                      <span className="truncate text-[13px] font-medium" style={{ color: 'var(--hh-fg)' }}>
+                        {proj.name}
+                      </span>
+                      <span
+                        className="shrink-0 rounded-full px-1.5 py-0.5 text-[10px]"
+                        style={{ backgroundColor: 'var(--hh-well)', color: 'var(--hh-fg-muted)' }}
+                      >
+                        {proj.conversationCount} 个对话
+                      </span>
+                    </div>
+                    <div
+                      className="hh-code-font mt-0.5 truncate text-[11px]"
+                      style={{ color: 'var(--hh-fg-muted)' }}
+                      title={proj.path}
+                    >
+                      {proj.path}
+                    </div>
+                  </div>
+                </div>
+                <div className="flex shrink-0 items-center gap-2.5">
+                  <span
+                    className="tabular-nums text-[12px] font-medium"
+                    style={{ color: proj.exists ? 'var(--hh-fg-secondary)' : 'var(--hh-fg-subtle)' }}
+                    title={proj.partial ? '目录文件较多，已达快速扫描上限，实际体积更大' : undefined}
+                  >
+                    {!proj.exists
+                      ? '目录不存在'
+                      : `${proj.partial ? '> ' : ''}${formatBytes(proj.bytes)}`}
+                  </span>
+                  <button
+                    type="button"
+                    disabled={!proj.exists}
+                    onClick={() => void window.halfHarness.openFolder(proj.path)}
+                    className="hh-btn-secondary px-2.5 py-1 text-[11.5px]"
+                  >
+                    <FolderOpen className="h-3.5 w-3.5" />
+                    打开
+                  </button>
+                </div>
+              </div>
+            ))
+          )}
+        </div>
+      </div>
+
+      {/* Section 3: Unified Local Directories */}
+      <div>
+        <h3 className="mb-2 text-[13.5px] font-semibold" style={{ color: 'var(--hh-fg)' }}>
+          本地数据与默认目录
+        </h3>
+        <div
+          className="divide-y rounded-2xl"
+          style={{
+            backgroundColor: 'var(--hh-card)',
+            border: '1px solid var(--hh-border)',
+            borderColor: 'var(--hh-divider)'
+          }}
+        >
+          {snap && (
+            <div className="flex items-center justify-between gap-3 px-4 py-3">
+              <div className="min-w-0">
+                <div className="text-[12.5px] font-medium" style={{ color: 'var(--hh-fg)' }}>
+                  应用数据文件夹
+                </div>
+                <div
+                  className="hh-code-font mt-0.5 truncate text-[11px]"
+                  style={{ color: 'var(--hh-fg-muted)' }}
+                  title={snap.userDataDir}
+                >
+                  {snap.userDataDir}
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => void window.halfHarness.openFolder(snap.userDataDir)}
+                className="hh-btn-secondary shrink-0 px-3 py-1 text-[11.5px]"
+              >
+                <FolderOpen className="h-3.5 w-3.5" />
+                浏览
+              </button>
+            </div>
+          )}
+
+          <div className="flex items-center justify-between gap-3 px-4 py-3">
             <div className="min-w-0">
               <div className="text-[12.5px] font-medium" style={{ color: 'var(--hh-fg)' }}>
-                应用数据文件夹
+                默认项目目录
               </div>
               <div
                 className="hh-code-font mt-0.5 truncate text-[11px]"
                 style={{ color: 'var(--hh-fg-muted)' }}
-                title={snap.userDataDir}
+                title={config.defaultProjectsDir}
               >
-                {snap.userDataDir}
+                {config.defaultProjectsDir}
               </div>
             </div>
-            <button
-              type="button"
-              onClick={() => void window.halfHarness.openFolder(snap.userDataDir)}
-              className="hh-btn-secondary shrink-0 px-3 py-1.5 text-[12px]"
-            >
-              <FolderOpen className="h-3.5 w-3.5" />
-              浏览
-            </button>
+            <div className="flex shrink-0 items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => void window.halfHarness.openFolder(config.defaultProjectsDir)}
+                className="hh-btn-secondary px-2.5 py-1 text-[11.5px]"
+              >
+                打开
+              </button>
+              <button
+                type="button"
+                onClick={async () => {
+                  const nextCfg = await window.halfHarness.pickProjectsDir();
+                  if (nextCfg) {
+                    void onUpdateConfig({ defaultProjectsDir: nextCfg.defaultProjectsDir });
+                    onNotice(`默认项目目录已更新：${nextCfg.defaultProjectsDir}`);
+                  }
+                }}
+                className="hh-btn-secondary px-2.5 py-1 text-[11.5px]"
+              >
+                更改
+              </button>
+            </div>
+          </div>
+
+          <div className="flex items-center justify-between gap-3 px-4 py-3">
+            <div className="min-w-0">
+              <div className="text-[12.5px] font-medium" style={{ color: 'var(--hh-fg)' }}>
+                临时工作目录
+              </div>
+              <div
+                className="hh-code-font mt-0.5 truncate text-[11px]"
+                style={{ color: 'var(--hh-fg-muted)' }}
+                title={config.defaultScratchDir}
+              >
+                {config.defaultScratchDir}
+              </div>
+            </div>
+            <div className="flex shrink-0 items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => void window.halfHarness.openFolder(config.defaultScratchDir)}
+                className="hh-btn-secondary px-2.5 py-1 text-[11.5px]"
+              >
+                打开
+              </button>
+              <button
+                type="button"
+                onClick={async () => {
+                  const nextCfg = await window.halfHarness.pickScratchDir();
+                  if (nextCfg) {
+                    void onUpdateConfig({ defaultScratchDir: nextCfg.defaultScratchDir });
+                    onNotice(`临时工作目录已更新：${nextCfg.defaultScratchDir}`);
+                  }
+                }}
+                className="hh-btn-secondary px-2.5 py-1 text-[11.5px]"
+              >
+                更改
+              </button>
+            </div>
           </div>
         </div>
-      )}
+      </div>
     </div>
   );
 };
