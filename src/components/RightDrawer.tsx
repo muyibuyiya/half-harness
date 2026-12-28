@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   ArrowLeftFromLine,
@@ -148,6 +148,7 @@ export const RightDrawer: React.FC<{
   conversationId?: string | null;
   isOpen?: boolean;
   expandMode?: 'outward' | 'inward';
+  onOutwardLockChange?: (locked: boolean) => void;
   onToggleExpandMode?: () => void;
   onOpenDrawer?: () => void;
   onCloseDrawer?: () => void;
@@ -193,6 +194,7 @@ export const RightDrawer: React.FC<{
   conversationId,
   isOpen = true,
   expandMode = 'outward',
+  onOutwardLockChange,
   onToggleExpandMode,
   onOpenDrawer,
   onCloseDrawer,
@@ -293,7 +295,6 @@ export const RightDrawer: React.FC<{
     prevContentTabCountRef.current = activeContentTabs.length;
   }, [activeContentTabs.length]);
 
-  const showSlimRail = !isOpen && hasActiveContent && !railDismissed;
   const SLIM_RAIL_WIDTH = 44;
   const [winMaximized, setWinMaximized] = useState(false);
 
@@ -303,22 +304,74 @@ export const RightDrawer: React.FC<{
   }, []);
 
   const isOutwardWindowResize = expandMode === 'outward' && !winMaximized;
+  const [visualOpen, setVisualOpen] = useState(isOpen);
+  const outwardOpSeqRef = useRef(0);
 
-  // Sync outward window expansion when drawer opens/closes (unless maximized inside window)
-  useEffect(() => {
-    if (isOpen === prevOpenRef.current) return;
+  // Sync outward window expansion with center-pane width lock so the chat area never squeezes/stretches
+  useLayoutEffect(() => {
+    if (isOpen === prevOpenRef.current) {
+      if (!isOutwardWindowResize && visualOpen !== isOpen) {
+        setVisualOpen(isOpen);
+      }
+      return;
+    }
     prevOpenRef.current = isOpen;
-    if (expandMode === 'outward') {
-      const railOffset = hasActiveContent && !railDismissed ? SLIM_RAIL_WIDTH : 0;
-      void window.halfHarness.adjustRightDrawer(
-        isOpen ? 'open' : 'close',
-        Math.max(120, width + 8 - railOffset)
-      );
+
+    if (!isOutwardWindowResize) {
+      outwardOpSeqRef.current++;
+      onOutwardLockChange?.(false);
+      setVisualOpen(isOpen);
+      if (!isOpen) setIsMaximized(false);
+      return;
     }
-    if (!isOpen) {
-      setIsMaximized(false);
+
+    const seq = ++outwardOpSeqRef.current;
+    const railOffset = hasActiveContent && !railDismissed ? SLIM_RAIL_WIDTH : 0;
+    const delta = Math.max(120, width + 8 - railOffset);
+
+    // Lock center pane to its exact pre-toggle pixel width before paint
+    onOutwardLockChange?.(true);
+
+    if (isOpen) {
+      // Paint drawer immediately (clipped to right edge until OS bounds expand 1 frame later)
+      setVisualOpen(true);
+      void window.halfHarness
+        .adjustRightDrawer('open', delta)
+        .catch(() => undefined)
+        .finally(() => {
+          if (outwardOpSeqRef.current !== seq) return;
+          requestAnimationFrame(() => {
+            if (outwardOpSeqRef.current === seq) {
+              onOutwardLockChange?.(false);
+            }
+          });
+        });
+    } else {
+      // Keep drawer painted while OS window shrinks over the right edge, then collapse cleanly
+      void window.halfHarness
+        .adjustRightDrawer('close', delta)
+        .catch(() => undefined)
+        .finally(() => {
+          if (outwardOpSeqRef.current !== seq) return;
+          setVisualOpen(false);
+          setIsMaximized(false);
+          requestAnimationFrame(() => {
+            if (outwardOpSeqRef.current === seq) {
+              onOutwardLockChange?.(false);
+            }
+          });
+        });
     }
-  }, [isOpen, expandMode]);
+  }, [isOpen, isOutwardWindowResize]);
+
+  useEffect(() => {
+    return () => {
+      onOutwardLockChange?.(false);
+    };
+  }, []);
+
+  const effectiveOpen = isOutwardWindowResize ? visualOpen : isOpen;
+  const showSlimRail = !effectiveOpen && hasActiveContent && !railDismissed;
 
   const openNewTabLauncher = () => {
     const existing = tabs.find((t) => t.kind === 'newtab');
@@ -758,11 +811,11 @@ export const RightDrawer: React.FC<{
     return { title: tabKindLabel(tab.kind) };
   };
 
-  const containerVisible = isOpen || showSlimRail;
+  const containerVisible = effectiveOpen || showSlimRail;
 
   return (
     <>
-      {isMaximized && isOpen && (
+      {isMaximized && effectiveOpen && (
         <div
           className="fixed inset-x-0 bottom-0 top-[40px] z-[899]"
           style={{ background: 'var(--hh-shell-bg)' }}
@@ -806,16 +859,16 @@ export const RightDrawer: React.FC<{
         )}
       <div
         className={`${
-          isMaximized && isOpen
+          isMaximized && effectiveOpen
             ? 'fixed inset-x-2 bottom-2 top-[44px] z-[900] flex'
             : 'relative flex h-full shrink-0 overflow-hidden'
         }`}
         aria-hidden={!containerVisible}
         style={
-          isMaximized && isOpen
+          isMaximized && effectiveOpen
             ? { opacity: 1, pointerEvents: 'auto' }
             : {
-                width: isOpen ? drawerPixelWidth : showSlimRail ? SLIM_RAIL_WIDTH : 0,
+                width: effectiveOpen ? drawerPixelWidth : showSlimRail ? SLIM_RAIL_WIDTH : 0,
                 opacity: containerVisible ? 1 : 0,
                 marginLeft: containerVisible ? 0 : -8,
                 pointerEvents: containerVisible ? 'auto' : 'none',
@@ -990,13 +1043,12 @@ export const RightDrawer: React.FC<{
             ? undefined
             : {
                 width: drawerPixelWidth,
-                opacity: isOpen ? 1 : 0,
-                transform: isOpen || isOutwardWindowResize ? 'translateX(0)' : 'translateX(16px)',
-                pointerEvents: isOpen ? 'auto' : 'none',
-                transition: isResizing
-                  ? 'none'
-                  : isOutwardWindowResize
-                    ? 'opacity 140ms ease'
+                opacity: effectiveOpen ? 1 : 0,
+                transform: effectiveOpen || isOutwardWindowResize ? 'translateX(0)' : 'translateX(16px)',
+                pointerEvents: effectiveOpen ? 'auto' : 'none',
+                transition:
+                  isResizing || isOutwardWindowResize
+                    ? 'none'
                     : 'transform 260ms cubic-bezier(0.16, 1, 0.3, 1), opacity 180ms ease'
               }
         }

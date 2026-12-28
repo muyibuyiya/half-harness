@@ -24,6 +24,7 @@ import {
   ZoomIn
 } from 'lucide-react';
 import { copyImageDataUrl, downloadImageDataUrl } from '../utils/imageActions';
+import { formatCompactTokens } from '../utils/formatTokens';
 import { useI18n } from '../i18n';
 import type {
   ApprovalDecision,
@@ -1178,14 +1179,18 @@ export const ChatPane: React.FC<{
                         </button>
                       ))}
 
-                      {msg.usage && (
-                        <span
-                          className="tabular-nums ml-auto text-[11px]"
-                          style={{ color: 'var(--hh-fg-subtle)' }}
-                        >
-                          {msg.model} · {(msg.usage.inputTokens + msg.usage.outputTokens).toLocaleString()} tok
-                        </span>
-                      )}
+                      {msg.usage && (() => {
+                        const turnTotal = msg.usage.inputTokens + msg.usage.outputTokens;
+                        return (
+                          <span
+                            className="tabular-nums ml-auto text-[11px]"
+                            style={{ color: 'var(--hh-fg-subtle)' }}
+                            title={`${turnTotal.toLocaleString()} tok`}
+                          >
+                            {msg.model} · {formatCompactTokens(turnTotal)} tok
+                          </span>
+                        );
+                      })()}
                     </div>
                   )}
                 </div>

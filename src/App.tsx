@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { ChatPane } from './components/ChatPane';
 import { CommandPalette } from './components/CommandPalette';
 import { CreateProjectModal } from './components/CreateProjectModal';
@@ -90,6 +90,51 @@ export const App: React.FC = () => {
   }, []);
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [rightDrawerOpen, setRightDrawerOpen] = useState(false);
+  const centerPaneRef = useRef<HTMLDivElement | null>(null);
+  const [centerPaneMetrics, setCenterPaneMetrics] = useState<{ left: number; width: number } | null>(
+    null
+  );
+  const handleOutwardLockChange = useCallback((locked: boolean) => {
+    const el = centerPaneRef.current;
+    if (!el) return;
+    if (locked) {
+      const rect = el.getBoundingClientRect();
+      if (rect.width > 0) {
+        const w = `${Math.round(rect.width)}px`;
+        el.style.flex = `0 0 ${w}`;
+        el.style.width = w;
+        el.style.minWidth = w;
+        el.style.maxWidth = w;
+      }
+    } else {
+      el.style.flex = '';
+      el.style.width = '';
+      el.style.minWidth = '';
+      el.style.maxWidth = '';
+    }
+  }, []);
+
+  useEffect(() => {
+    const el = centerPaneRef.current;
+    if (!el) return;
+    const measure = () => {
+      const rect = el.getBoundingClientRect();
+      const left = Math.round(rect.left);
+      const width = Math.round(rect.width);
+      if (width <= 0) return;
+      setCenterPaneMetrics((prev) =>
+        prev && prev.left === left && prev.width === width ? prev : { left, width }
+      );
+    };
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    window.addEventListener('resize', measure);
+    return () => {
+      ro.disconnect();
+      window.removeEventListener('resize', measure);
+    };
+  }, [sidebarOpen, rightDrawerOpen]);
   const [rightTab, setRightTab] = useState<RightDrawerTab>('review');
   const [focusedFile, setFocusedFile] = useState<FileChangeItem | null>(null);
 
@@ -1879,6 +1924,7 @@ export const App: React.FC = () => {
         canGoForward={navIndex >= 0 && navIndex < navStack.length - 1}
         sidebarOpen={sidebarOpen}
         rightDrawerOpen={rightDrawerOpen}
+        centerPaneMetrics={centerPaneMetrics}
         centerView={centerView}
         paneCount={panes.length}
         runningCount={runningCount}
@@ -2016,6 +2062,7 @@ export const App: React.FC = () => {
           style={{ paddingLeft: sidebarOpen ? 0 : 8 }}
         >
           <div
+            ref={centerPaneRef}
             className={`flex min-w-0 flex-1 flex-col overflow-hidden rounded-[14px] ${
               centerView === 'ensemble' ? '' : 'hh-sheet-surface'
             }`}
@@ -2441,6 +2488,7 @@ export const App: React.FC = () => {
               conversationId={activeConvId}
               isOpen={rightDrawerOpen}
               expandMode={config.rightDrawerExpandMode ?? 'outward'}
+              onOutwardLockChange={handleOutwardLockChange}
               onToggleExpandMode={() => {
                 const nextMode =
                   (config.rightDrawerExpandMode ?? 'outward') === 'outward' ? 'inward' : 'outward';

@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
   Layers,
   Activity,
@@ -73,6 +73,7 @@ export const TopTitleBar: React.FC<{
   canGoForward: boolean;
   sidebarOpen: boolean;
   rightDrawerOpen: boolean;
+  centerPaneMetrics?: { left: number; width: number } | null;
   centerView: CenterViewMode;
   paneCount: number;
   runningCount: number;
@@ -101,6 +102,7 @@ export const TopTitleBar: React.FC<{
   canGoForward,
   sidebarOpen,
   rightDrawerOpen,
+  centerPaneMetrics,
   centerView,
   paneCount,
   runningCount,
@@ -135,6 +137,54 @@ export const TopTitleBar: React.FC<{
   const [appMenuOpen, setAppMenuOpen] = useState(false);
   const [appSubmenu, setAppSubmenu] = useState<'file' | 'zoom' | null>(null);
   const appMenuRef = useRef<HTMLDivElement | null>(null);
+  const headerRef = useRef<HTMLElement | null>(null);
+  const leftFixedRef = useRef<HTMLDivElement | null>(null);
+  const navRef = useRef<HTMLElement | null>(null);
+  const rightControlsRef = useRef<HTMLDivElement | null>(null);
+  const [pillLayout, setPillLayout] = useState<{
+    pillLeft: number;
+    availableTitleWidth: number;
+  } | null>(null);
+
+  useLayoutEffect(() => {
+    const recompute = () => {
+      const header = headerRef.current;
+      const leftFixed = leftFixedRef.current;
+      const nav = navRef.current;
+      const rightEl = rightControlsRef.current;
+      if (!header || !leftFixed || !nav || !rightEl) return;
+      const hRect = header.getBoundingClientRect();
+      const leftEnd = leftFixed.getBoundingClientRect().right - hRect.left;
+      const rightStart = rightEl.getBoundingClientRect().left - hRect.left;
+      const pillW = nav.getBoundingClientRect().width;
+      const idealCenter =
+        centerPaneMetrics && centerPaneMetrics.width > 0
+          ? centerPaneMetrics.left - hRect.left + centerPaneMetrics.width / 2
+          : hRect.width / 2;
+      const minLeft = leftEnd + 8;
+      const maxLeft = Math.max(minLeft, rightStart - pillW - 10);
+      const nextPillLeft = Math.round(Math.min(Math.max(idealCenter - pillW / 2, minLeft), maxLeft));
+      const nextAvailTitle = Math.floor(nextPillLeft - leftEnd - 12);
+      setPillLayout((prev) =>
+        prev && prev.pillLeft === nextPillLeft && prev.availableTitleWidth === nextAvailTitle
+          ? prev
+          : { pillLeft: nextPillLeft, availableTitleWidth: nextAvailTitle }
+      );
+    };
+    recompute();
+    const ro = new ResizeObserver(recompute);
+    if (headerRef.current) ro.observe(headerRef.current);
+    if (navRef.current) ro.observe(navRef.current);
+    if (rightControlsRef.current) ro.observe(rightControlsRef.current);
+    window.addEventListener('resize', recompute);
+    return () => {
+      ro.disconnect();
+      window.removeEventListener('resize', recompute);
+    };
+  }, [centerPaneMetrics, sidebarOpen, rightDrawerOpen, paneCount, remote, availableUpdateVersion, gitBranch]);
+
+  const titleMaxWidth = pillLayout ? Math.min(180, Math.max(0, pillLayout.availableTitleWidth)) : 160;
+  const showTitle = editingTitle || titleMaxWidth >= 64;
 
   useEffect(() => {
     if (!appMenuOpen) {
@@ -187,10 +237,14 @@ export const TopTitleBar: React.FC<{
   };
 
   return (
-    <header className="drag-region relative flex h-[40px] w-full shrink-0 select-none items-center justify-between pr-0">
+    <header
+      ref={headerRef}
+      className="drag-region relative flex h-[40px] w-full shrink-0 select-none items-center justify-between pr-0"
+    >
       {/* Left Zone: Keep outer flex-1 DRAGGABLE! Only interactive controls get no-drag. */}
       <div className="flex min-w-0 flex-1 items-center">
         {/* Fixed Brand + Nav block — constant spacing whether sidebar is open or collapsed; leaves traffic-light inset on macOS */}
+        <div ref={leftFixedRef} className="flex shrink-0 items-center">
         <div className={`flex shrink-0 items-center justify-between ${brandLayout}`}>
           <div ref={appMenuRef} className="no-drag relative flex items-center">
             <button
@@ -405,8 +459,9 @@ export const TopTitleBar: React.FC<{
             opacity: sidebarOpen ? 0.55 : 0.9
           }}
         />
+        </div>
 
-        {/* Click-to-edit Conversation Title anchored cleanly to main panel left edge */}
+        {/* Click-to-edit Conversation Title dynamically capped so it never collides with center segmented bar */}
         {editingTitle ? (
           <input
             ref={titleInputRef}
@@ -420,14 +475,15 @@ export const TopTitleBar: React.FC<{
                 setEditingTitle(false);
               }
             }}
-            className="no-drag w-[190px] rounded-lg px-2 py-0.5 text-[13px] font-medium outline-none lg:w-[230px]"
+            className="no-drag relative z-20 rounded-lg px-2 py-0.5 text-[13px] font-medium outline-none"
             style={{
+              width: Math.max(120, Math.min(220, pillLayout ? pillLayout.availableTitleWidth : 180)),
               backgroundColor: 'var(--hh-card)',
               border: '1px solid var(--hh-accent)',
               color: 'var(--hh-fg)'
             }}
           />
-        ) : (
+        ) : showTitle ? (
           <button
             type="button"
             onClick={startEditingTitle}
@@ -436,10 +492,10 @@ export const TopTitleBar: React.FC<{
                 ? `${title || t('top.newChat')}（点击编辑标题）`
                 : title || t('top.newChat')
             }
-            className={`no-drag group hidden max-w-[190px] items-center gap-1.5 rounded-lg px-2 py-1 text-left text-[13px] font-medium transition md:inline-flex lg:max-w-[240px] ${
+            className={`no-drag group inline-flex items-center gap-1.5 rounded-lg px-2 py-1 text-left text-[13px] font-medium transition ${
               canRenameTitle ? 'cursor-text' : 'cursor-default'
             }`}
-            style={{ color: 'var(--hh-fg)' }}
+            style={{ color: 'var(--hh-fg)', maxWidth: titleMaxWidth }}
             onMouseEnter={(e) => {
               if (canRenameTitle) e.currentTarget.style.backgroundColor = 'var(--hh-muted)';
             }}
@@ -455,12 +511,20 @@ export const TopTitleBar: React.FC<{
               />
             )}
           </button>
-        )}
+        ) : null}
       </div>
 
-      {/* Center: Truly Centered Segmented View Switch (never shifts with title length) */}
-      <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
-        <nav className="no-drag pointer-events-auto hh-segmented text-[11.5px]">
+      {/* Center: Segmented View Switch centered over the chat workspace (clamped cleanly within titlebar bounds) */}
+      <div className="pointer-events-none absolute inset-0 flex items-center">
+        <nav
+          ref={navRef}
+          className="no-drag pointer-events-auto hh-segmented text-[11.5px]"
+          style={
+            pillLayout
+              ? { position: 'absolute', left: pillLayout.pillLeft }
+              : { marginInline: 'auto' }
+          }
+        >
           {(
             [
               ['chat', t('top.chat')],
@@ -484,7 +548,7 @@ export const TopTitleBar: React.FC<{
       </div>
 
       {/* Right: Update Pill / Git Branch / Status / Add Pane / Right-Drawer Toggle + Window Controls */}
-      <div className="no-drag flex shrink-0 items-center">
+      <div ref={rightControlsRef} className="no-drag flex shrink-0 items-center">
         <div className="flex items-center gap-1.5 pr-2">
           {remote && (
             <button type="button" title="管理远程控制" onClick={onOpenRemote}
