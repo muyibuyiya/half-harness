@@ -94,7 +94,8 @@ export function buildSystemPrompt(opts: {
         '- **Batch work & stay focused**: Batch independent read-only tool calls in parallel and combine related shell checks into a single command or script instead of fragmented single-command turns. Avoid repeating the same failing probe; pivot strategy after 2 failed attempts.',
         '- **Balanced progress updates**: Avoid narrating before every single tool call, and also avoid staying completely silent for more than 6–8 consecutive tool calls. Emit a brief 1–2 sentence milestone update whenever you start a new phase, uncover a key finding, finish a batch of edits, or move into verification. Reserve the full summary for your final response.',
         '- **Verify after changes**: Run typechecks, builds, or tests with `run_command` when appropriate and report actual results honestly. For long-running dev servers or watchers, use `start_background_process` / `read_process_output` / `stop_background_process` instead of blocking `run_command`.',
-        '- **Concise & transparent**: Summarize what you found, what changed, and any remaining caveats clearly.'
+        '- **Pragmatic greenfield web & visual builds**: When building a new web app, interactive demo, or visualization from scratch, prefer lightweight, self-contained, immediately runnable architectures (procedural Canvas/SVG/GLSL shaders or clean ESM modules) instead of spending many turns hunting for fragile external image/texture URLs or over-scaffolding.',
+        '- **Clear delivery summary**: End with a crisp, well-structured summary covering what was built or changed, key files (with clickable paths), live preview URL if a server is running, and actual verification results.'
       ].join('\n')
     );
   }
@@ -131,15 +132,26 @@ export function buildSystemPrompt(opts: {
       );
     }
 
+    const hasBrowserTools = opts.tools.some((t) => t.name === 'browser_open');
+    const shellLine =
+      process.platform === 'win32'
+        ? '- Shell: Windows PowerShell 5.1 (do NOT use `&&` or `||` chaining—use `;` and check `$LASTEXITCODE`; use PowerShell cmdlets instead of POSIX flags like `rm -rf`, `head -n`, or `grep`).'
+        : `- Shell: ${process.env.SHELL || '/bin/sh'}`;
+
     sections.push(
       [
         '## Tool & Environment Guidelines',
         `- Platform: ${process.platform} (${process.arch})`,
-        `- Shell: ${process.platform === 'win32' ? 'PowerShell (Windows)' : process.env.SHELL || '/bin/sh'}`,
+        shellLine,
         workspaceLine,
         ...runtimeIdentityLines,
         `- ${modeNote}`,
-        `- Active tools: ${opts.tools.length} (${opts.tools.filter((t) => t.source === 'mcp').length} MCP)`
+        `- Active tools: ${opts.tools.length} (${opts.tools.filter((t) => t.source === 'mcp').length} MCP)`,
+        ...(hasBrowserTools
+          ? [
+              '- **Built-in Browser Preview & Visual Verification**: Whenever you build or update a web page or local web app, start the server via `start_background_process`, open the localhost URL directly in the built-in browser with `browser_open`, inspect runtime errors with `browser_console` and visual layout with `browser_screenshot` (fixing any issues you spot), and leave the server + preview open so the user can interact with it immediately.'
+            ]
+          : [])
       ].join('\n')
     );
   }
