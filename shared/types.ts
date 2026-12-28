@@ -1078,3 +1078,96 @@ export interface LlmTurnResult {
     cacheWriteTokens?: number;
   };
 }
+
+export interface StorageCategoryStats {
+  id: 'conversations' | 'attachments' | 'checkpoints' | 'worktrees' | 'cache';
+  label: string;
+  bytes: number;
+  count: number;
+  color: string;
+  path: string;
+}
+
+export interface StorageStatsSnapshot {
+  userDataDir: string;
+  totalBytes: number;
+  categories: StorageCategoryStats[];
+  totalConversations: number;
+  archivedConversations: number;
+  activeWorktrees: number;
+  checkpointCount: number;
+  scannedAt: number;
+}
+
+export type StorageCleanAction =
+  | 'clean_archived_conversations'
+  | 'clean_checkpoints'
+  | 'clean_cache';
+
+export interface ModelVerifyOptions {
+  endpointId: string;
+  model: string;
+  runFingerprint: boolean;
+  runToolCheck: boolean;
+  runReasoningCheck: boolean;
+  runCacheCheck: boolean;
+  runVisionCheck?: boolean;
+  runContextCheck?: boolean;
+}
+
+export interface FingerprintMatchItem {
+  id: string;
+  displayName: string;
+  family: string;
+  familyName: string;
+  score: number;
+  confidence: number;
+  isLocalBaseline?: boolean;
+}
+
+export interface CapabilityCheckItem {
+  id: 'metadata' | 'tools' | 'reasoning' | 'cache' | 'vision' | 'context32k';
+  label: string;
+  status: 'pass' | 'warn' | 'fail' | 'skip';
+  summary: string;
+  detail?: string;
+  durationMs?: number;
+}
+
+export interface ModelVerifyBaseline {
+  id: string;
+  label: string;
+  endpointName: string;
+  declaredModel: string;
+  counts: number[];
+  validNumbers: number;
+  createdAt: number;
+}
+
+export interface ModelVerifyResult {
+  id: string;
+  timestamp: number;
+  endpointId: string;
+  endpointName: string;
+  protocol: ApiProtocol;
+  declaredModel: string;
+  verdict: 'match' | 'suspect' | 'unknown' | 'skipped';
+  verdictTitle: string;
+  verdictDetail: string;
+  validNumbers: number;
+  challengeCounts: number[];
+  rawCounts?: number[];
+  topMatches: FingerprintMatchItem[];
+  capabilities: CapabilityCheckItem[];
+  avgTtftMs?: number;
+  avgTokPerSec?: number;
+  durationMs: number;
+}
+
+export interface ModelVerifyBankInfo {
+  modelCount: number;
+  familyCount: number;
+  builtAt: string;
+  license: string;
+  baselineCount: number;
+}

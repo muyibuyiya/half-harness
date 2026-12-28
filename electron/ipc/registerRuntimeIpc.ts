@@ -1,13 +1,22 @@
-import { BrowserWindow, dialog, ipcMain } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain } from 'electron';
 import { mkdirSync, writeFileSync } from 'node:fs';
+import { cleanDeviceStorage, scanDeviceStorage } from '../core/deviceStorage';
+import { ModelVerifyStore, runModelVerification } from '../core/modelVerify';
 import type { BackgroundProcessManager } from '../core/processManager';
 import type { SnapshotStore } from '../core/snapshots';
+import type { WorkspaceStore } from '../core/store';
 import type { TerminalManager } from '../core/terminal';
-import type { HarnessConfig } from '../core/types';
+import type {
+  HarnessConfig,
+  ModelVerifyBaseline,
+  ModelVerifyOptions,
+  StorageCleanAction
+} from '../core/types';
 import type { UsageStore } from '../core/usageStore';
 
 export interface RuntimeIpcDeps {
   getConfig: () => HarnessConfig;
+  getWorkspaceStore: () => WorkspaceStore;
   terminalDirectory: (id:string,key:string)=>string;
   getMainWindow: () => BrowserWindow | null;
   terminalManager: TerminalManager;
@@ -22,12 +31,19 @@ export interface RuntimeIpcDeps {
 export function registerRuntimeIpc(deps: RuntimeIpcDeps): void {
   const {
     getConfig,
+    getWorkspaceStore,
     getMainWindow,
     terminalManager,
     processManager,
     snapshotStore,
     getUsageStore
   } = deps;
+  let verifyStore: ModelVerifyStore | null = null;
+  const getVerifyStore = () => {
+    if (!verifyStore) verifyStore = new ModelVerifyStore(app.getPath('userData'));
+    return verifyStore;
+  };
+  let activeVerifyAbort: AbortController | null = null;
 
   // --- Built-in Terminal IPC ---
   ipcMain.handle('terminal:ensure', () => {
@@ -124,5 +140,68 @@ export function registerRuntimeIpc(deps: RuntimeIpcDeps): void {
     const res = snapshotStore.undoByTurnMessages(turnMessageIds, revision);
     emitSnapshots();
     return res;
+  });
+
+  // --- Device Storage IPC ---
+  ipcMain.handle('storage:scan', () =>
+    scanDeviceStorage(app.getPath('userData'), getWorkspaceStore().getData())
+  );
+
+  ipcMain.handle('storage:clean', (_event, action: StorageCleanAction) => {
+    const store = getWorkspaceStore();
+    const res = cleanDeviceStorage(app.getPath('userData'), action, {
+      deleteArchivedConversations: () => {
+        const archivedIds = store
+          .getData()
+          .conversations.filter((c) => c.archived)
+          .map((c) => c.id);
+        for (const id of archivedIds) {
+          store.deleteConversation(id);
+          snapshotStore.deleteConversationCheckpoints(id);
+        }
+        return archivedIds.length;
+      },
+      clearCheckpoints: () => {
+        snapshotStore.clearAll();
+        emitSnapshots();
+      }
+    });
+    return {
+      ...res,
+      snapshot: scanDeviceStorage(app.getPath('userData'), store.getData())
+    };
+  });
+
+  // --- Model Fingerprint & Capability Verification IPC ---
+  ipcMain.handle('verify:bankInfo', () => getVerifyStore().getBankInfo());
+  ipcMain.handle('verify:baselines', () => getVerifyStore().listBaselines());
+  ipcMain.handle(
+    'verify:saveBaseline',
+    (_event, item: Omit<ModelVerifyBaseline, 'id' | 'createdAt'>) => getVerifyStore().saveBaseline(item)
+  );
+  ipcMain.handle('verify:deleteBaseline', (_event, id: string) => getVerifyStore().deleteBaseline(id));
+  ipcMain.handle('verify:history', () => getVerifyStore().listHistory());
+  ipcMain.handle('verify:clearHistory', () => {
+    getVerifyStore().clearHistory();
+    return { ok: true };
+  });
+  ipcMain.handle('verify:cancel', () => {
+    activeVerifyAbort?.abort();
+    activeVerifyAbort = null;
+    return { ok: true };
+  });
+  ipcMain.handle('verify:run', async (_event, opts: ModelVerifyOptions) => {
+    const cfg = getConfig();
+    const ep = cfg.endpoints.find((e) => e.id === opts.endpointId);
+    if (!ep) throw new Error('未找到指定的 API 提供商');
+    if (ep.protocol === 'local-cli') throw new Error('本地 CLI 桥接暂不支持直接运行指纹验真');
+    activeVerifyAbort?.abort();
+    const controller = new AbortController();
+    activeVerifyAbort = controller;
+    try {
+      return await runModelVerification(ep, opts, getVerifyStore(), controller.signal);
+    } finally {
+      if (activeVerifyAbort === controller) activeVerifyAbort = null;
+    }
   });
 }

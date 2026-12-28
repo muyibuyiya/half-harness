@@ -34,7 +34,8 @@ if (!existsSync(path.join(RELEASE_DIR, 'Half Harness.exe'))) {
 }
 
 const packaged = JSON.parse(readFileSync(path.join(RELEASE_DIR, 'resources/app/package.json'), 'utf8'));
-if ((packaged.hhUnifiedRelay === true) !== unified || (packaged.hhRemoteBeta === true) !== beta || packaged.version !== DISPLAY_VERSION)
+const expectUnified = unified || !beta;
+if ((packaged.hhUnifiedRelay === true) !== expectUnified || (packaged.hhRemoteBeta === true) !== beta || packaged.version !== DISPLAY_VERSION)
   throw Error('Installer channel or version mismatch');
 
 mkdirSync(BUILD_TMP, { recursive: true });

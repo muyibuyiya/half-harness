@@ -592,6 +592,7 @@ const assistant = registerPaneIpc({
 registerRuntimeIpc({
   terminalDirectory: (id, key) => sessionManager.terminalDirectory(id, key),
   getConfig: () => currentConfig,
+  getWorkspaceStore: () => workspaceStore,
   getMainWindow: () => mainWindow,
   terminalManager,
   processManager,
@@ -623,7 +624,7 @@ app.whenReady().then(async () => {
     enabled: process.platform === 'win32',
     window: () => mainWindow, config: () => currentConfig, store: () => workspaceStore.getData(), assistant
   });
-  const unifiedRelay = packagedBeta && packagedFlags.hhUnifiedRelay === true;
+  const unifiedRelay = packagedFlags.hhUnifiedRelay === true;
   currentConfig.updateChannel ??= packagedBeta ? 'beta' : 'stable';
   appUpdater.setChannel(currentConfig.updateChannel, packagedBeta);
   // Installed clients only need their own userData. A redirected Windows profile
@@ -639,7 +640,7 @@ app.whenReady().then(async () => {
   }
   const publicRelayLab = !!trialDir && userData === path.join(trialDir, 'enrollment');
   const localRelayLab = labEnabled && (remoteMode === 'encrypted-lab' || publicRelayLab);
-  const available = packagedBeta || localRelayLab || (!app.isPackaged && (remoteMode === '1' || remoteMode === 'settings'));
+  const available = unifiedRelay || packagedBeta || localRelayLab || (!app.isPackaged && (remoteMode === '1' || remoteMode === 'settings'));
   const fromDesktop = (e: Electron.IpcMainInvokeEvent) =>
     e.sender === mainWindow?.webContents && e.senderFrame === e.sender.mainFrame;
   ipcMain.handle('remote-beta:panel', (event, action) =>

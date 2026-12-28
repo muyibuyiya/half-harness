@@ -332,6 +332,23 @@ export interface HalfHarnessApi {
   undoSnapshot: (snapshotId?: string) => Promise<{ ok: boolean; message: string }>;
   previewTurnRevert: (turnMessageIds: string[]) => Promise<TurnRevertPreview>;
   undoByTurns: (turnMessageIds: string[], revision: string) => Promise<{ ok: boolean; count: number; message: string }>;
+  scanDeviceStorage: () => Promise<import('../shared/types').StorageStatsSnapshot>;
+  cleanDeviceStorage: (action: import('../shared/types').StorageCleanAction) => Promise<{
+    ok: boolean;
+    freedBytes: number;
+    message: string;
+    snapshot: import('../shared/types').StorageStatsSnapshot;
+  }>;
+  getVerifyBankInfo: () => Promise<import('../shared/types').ModelVerifyBankInfo>;
+  runModelVerify: (opts: import('../shared/types').ModelVerifyOptions) => Promise<import('../shared/types').ModelVerifyResult>;
+  cancelModelVerify: () => Promise<{ ok: boolean }>;
+  listVerifyBaselines: () => Promise<import('../shared/types').ModelVerifyBaseline[]>;
+  saveVerifyBaseline: (
+    item: Omit<import('../shared/types').ModelVerifyBaseline, 'id' | 'createdAt'>
+  ) => Promise<import('../shared/types').ModelVerifyBaseline[]>;
+  deleteVerifyBaseline: (id: string) => Promise<import('../shared/types').ModelVerifyBaseline[]>;
+  listVerifyHistory: () => Promise<import('../shared/types').ModelVerifyResult[]>;
+  clearVerifyHistory: () => Promise<{ ok: boolean }>;
   onAgentEvent: (handler: (event: AgentEvent) => void) => () => void;
 }
 

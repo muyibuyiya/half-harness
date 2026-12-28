@@ -5,8 +5,10 @@ import {
   Bell,
   BookOpen,
   Crown,
+  Fingerprint,
   Folder,
   Globe,
+  HardDrive,
   Keyboard,
   Palette,
   Plug,
@@ -44,9 +46,11 @@ import { GeneralSettingsTab } from './settings/GeneralSettingsTab';
 import { AssistSettingsTab } from './settings/AssistantSettings';
 import { McpSettingsTab } from './settings/McpSettingsTab';
 import { ModelsSettingsTab } from './settings/ModelsSettingsTab';
+import { ModelVerifyTab } from './settings/ModelVerifyTab';
 import { NotificationsSettingsTab } from './settings/NotificationsSettingsTab';
 import { PromptsSettingsTab } from './settings/PromptsSettingsTab';
 import { BrowserSettingsTab, PermissionsSettingsTab } from './settings/SecurityBrowserTabs';
+import { StorageSettingsTab } from './settings/StorageSettingsTab';
 import type { SettingsTab } from './settings/shared';
 
 export type { SettingsTab };
@@ -168,29 +172,51 @@ export const SettingsModal: React.FC<{
         ]
       },
       {
-        title: t('set.groupAgent'),
+        title: locale === 'en-US' ? 'Models & Usage' : locale === 'ja-JP' ? 'モデルと使用量' : locale === 'zh-TW' ? '模型與用量' : '模型与用量',
         items: [
           { id: 'models' as SettingsTab, label: t('set.models'), icon: Sparkles, keywords: 'openai responses anthropic api 提供商 手动添加 models' },
-          { id: 'assist' as SettingsTab, label: locale === 'en-US' ? 'AI Assist' : locale === 'ja-JP' ? 'AI アシスト' : locale === 'zh-TW' ? '智慧輔助' : '智能辅助', icon: HalfSkyIcon, keywords: '辅助模型 智能辅助 预测 视觉 识图 halfsky computer use prediction vision assist' },
           { id: 'usage' as SettingsTab, label: t('set.usage'), icon: BarChart3, keywords: '用量 历史 token 费用 统计 csv usage' },
-          { id: 'prompts' as SettingsTab, label: t('set.prompts'), icon: SlidersHorizontal, keywords: '内置提示词 方案 标准工程 代码审查 prompts' },
-          { id: 'skills' as SettingsTab, label: t('set.skills'), icon: BookOpen, keywords: 'skills commands 技能包 自定义指令 斜杠' },
-          { id: 'orchestrator' as SettingsTab, label: t('set.orchestrator'), icon: Crown, keywords: '编排 规划模型 执行模型 轻量 协奏建议 智能推荐 suggestions orchestrator' },
-          { id: 'ensemble' as SettingsTab, label: t('set.ensemble'), icon: ArrowRightLeft, keywords: '多模型协同 分屏 总线 熔断 白板 ensemble' },
-          { id: 'permissions' as SettingsTab, label: t('set.permissions'), icon: Shield, keywords: '审批 只读 自动 hooks 白名单 黑名单 permissions' },
-          { id: 'browser' as SettingsTab, label: t('set.browser'), icon: Globe, keywords: '浏览器 链接 下载 cookie 规则 browser url' }
+          { id: 'assist' as SettingsTab, label: locale === 'en-US' ? 'AI Assist' : locale === 'ja-JP' ? 'AI アシスト' : locale === 'zh-TW' ? '智慧輔助' : '智能辅助', icon: HalfSkyIcon, keywords: '辅助模型 智能辅助 预测 视觉 识图 halfsky computer use prediction vision assist' }
         ]
       },
       {
-        title: t('set.groupSystem'),
+        title: locale === 'en-US' ? 'Agents & Collab' : locale === 'ja-JP' ? 'エージェントと協調' : locale === 'zh-TW' ? '智能體與協作' : '智能体与协作',
         items: [
+          { id: 'prompts' as SettingsTab, label: t('set.prompts'), icon: SlidersHorizontal, keywords: '内置提示词 方案 标准工程 代码审查 prompts' },
+          { id: 'orchestrator' as SettingsTab, label: t('set.orchestrator'), icon: Crown, keywords: '编排 规划模型 执行模型 轻量 协奏建议 智能推荐 suggestions orchestrator' },
+          { id: 'ensemble' as SettingsTab, label: t('set.ensemble'), icon: ArrowRightLeft, keywords: '多模型协同 分屏 总线 熔断 白板 ensemble' },
+          { id: 'skills' as SettingsTab, label: t('set.skills'), icon: BookOpen, keywords: 'skills commands 技能包 自定义指令 斜杠' },
+          { id: 'permissions' as SettingsTab, label: t('set.permissions'), icon: Shield, keywords: '审批 只读 自动 hooks 白名单 黑名单 permissions' }
+        ]
+      },
+      {
+        title: locale === 'en-US' ? 'Tools & System' : locale === 'ja-JP' ? 'ツールとシステム' : locale === 'zh-TW' ? '工具與系統' : '工具与系统',
+        items: [
+          { id: 'mcp' as SettingsTab, label: t('set.mcp'), icon: Plug, keywords: 'gdbox claude codex mcp stdio 导入' },
+          { id: 'browser' as SettingsTab, label: t('set.browser'), icon: Globe, keywords: '浏览器 链接 下载 cookie 规则 browser url' },
           {
             id: 'environment' as SettingsTab,
             label: '运行环境',
             icon: SquareTerminal,
             keywords: '运行环境 并发 上限 分屏 调度 后台 remote beta 手机 远程控制 扫码 设备 配对 网络'
           },
-          { id: 'mcp' as SettingsTab, label: t('set.mcp'), icon: Plug, keywords: 'gdbox claude codex mcp stdio 导入' }
+          {
+            id: 'storage' as SettingsTab,
+            label: locale === 'en-US' ? 'Device Storage' : locale === 'ja-JP' ? 'デバイスストレージ' : locale === 'zh-TW' ? '裝置儲存空間' : '设备存储',
+            icon: HardDrive,
+            keywords: '存储 空间 清理 缓存 快照 工作树 归档 storage disk cache'
+          }
+        ]
+      },
+      {
+        title: locale === 'en-US' ? 'Lab & Diagnostics' : locale === 'ja-JP' ? 'ラボ・診断' : locale === 'zh-TW' ? '實驗室與診斷' : '实验室与诊断',
+        items: [
+          {
+            id: 'verify' as SettingsTab,
+            label: locale === 'en-US' ? 'Model Verification' : locale === 'ja-JP' ? 'モデル検証' : locale === 'zh-TW' ? '模型驗真' : '模型验真',
+            icon: Fingerprint,
+            keywords: '指纹 检测 验真 掺水 降智 替换 中转站 能力体检 fingerprint verify dubias modeltrace'
+          }
         ]
       }
     ],
@@ -562,6 +588,10 @@ export const SettingsModal: React.FC<{
                   onNotice={setNotice}
                 />
               )}
+
+              {tab === 'storage' && <StorageSettingsTab onNotice={setNotice} />}
+
+              {tab === 'verify' && <ModelVerifyTab config={config} onNotice={setNotice} />}
             </div>
           </div>
         </div>

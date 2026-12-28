@@ -852,6 +852,13 @@ export class SnapshotStore {
     }
   }
 
+  clearAll(): void {
+    this.stack = [];
+    this.checkpoints = [];
+    this.activeTurns.clear();
+    this.persist();
+  }
+
   private restoreSnapshot(
     snap: StoredSnapshot
   ): { ok: boolean; message: string; restored?: FileSnapshotItem } {

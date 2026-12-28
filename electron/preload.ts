@@ -297,6 +297,23 @@ export interface HalfHarnessApi {
   undoSnapshot: (snapshotId?: string) => Promise<{ ok: boolean; message: string }>;
   previewTurnRevert: (turnMessageIds: string[]) => Promise<TurnRevertPreview>;
   undoByTurns: (turnMessageIds: string[], revision: string) => Promise<{ ok: boolean; count: number; message: string }>;
+  scanDeviceStorage: () => Promise<import('./core/types').StorageStatsSnapshot>;
+  cleanDeviceStorage: (action: import('./core/types').StorageCleanAction) => Promise<{
+    ok: boolean;
+    freedBytes: number;
+    message: string;
+    snapshot: import('./core/types').StorageStatsSnapshot;
+  }>;
+  getVerifyBankInfo: () => Promise<import('./core/types').ModelVerifyBankInfo>;
+  runModelVerify: (opts: import('./core/types').ModelVerifyOptions) => Promise<import('./core/types').ModelVerifyResult>;
+  cancelModelVerify: () => Promise<{ ok: boolean }>;
+  listVerifyBaselines: () => Promise<import('./core/types').ModelVerifyBaseline[]>;
+  saveVerifyBaseline: (
+    item: Omit<import('./core/types').ModelVerifyBaseline, 'id' | 'createdAt'>
+  ) => Promise<import('./core/types').ModelVerifyBaseline[]>;
+  deleteVerifyBaseline: (id: string) => Promise<import('./core/types').ModelVerifyBaseline[]>;
+  listVerifyHistory: () => Promise<import('./core/types').ModelVerifyResult[]>;
+  clearVerifyHistory: () => Promise<{ ok: boolean }>;
   onAgentEvent: (handler: (event: AgentEvent) => void) => () => void;
 }
 
@@ -479,6 +496,16 @@ const api: HalfHarnessApi = {
   undoSnapshot: (snapshotId) => ipcRenderer.invoke('snapshots:undo', snapshotId),
   previewTurnRevert: (turnMessageIds) => ipcRenderer.invoke('snapshots:previewTurnRevert', turnMessageIds),
   undoByTurns: (turnMessageIds, revision) => ipcRenderer.invoke('snapshots:undoByTurns', turnMessageIds, revision),
+  scanDeviceStorage: () => ipcRenderer.invoke('storage:scan'),
+  cleanDeviceStorage: (action) => ipcRenderer.invoke('storage:clean', action),
+  getVerifyBankInfo: () => ipcRenderer.invoke('verify:bankInfo'),
+  runModelVerify: (opts) => ipcRenderer.invoke('verify:run', opts),
+  cancelModelVerify: () => ipcRenderer.invoke('verify:cancel'),
+  listVerifyBaselines: () => ipcRenderer.invoke('verify:baselines'),
+  saveVerifyBaseline: (item) => ipcRenderer.invoke('verify:saveBaseline', item),
+  deleteVerifyBaseline: (id) => ipcRenderer.invoke('verify:deleteBaseline', id),
+  listVerifyHistory: () => ipcRenderer.invoke('verify:history'),
+  clearVerifyHistory: () => ipcRenderer.invoke('verify:clearHistory'),
   onRemoteStatus: (listener) => {
     const receive=(_:Electron.IpcRendererEvent,enabled:boolean,pending:boolean)=>listener(enabled,pending);
     ipcRenderer.on('remote-beta:status',receive);

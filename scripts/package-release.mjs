@@ -82,9 +82,10 @@ const appDir = path.join(OUT_DIR, 'resources', 'app');
 mkdirSync(appDir, { recursive: true });
 
 const pkg = JSON.parse(readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
+const includeUnifiedRemote = unified || !remoteBeta;
 const releasePkg = {
   ...(remoteBeta ? { hhRemoteBeta: true } : {}),
-  ...(unified ? { hhUnifiedRelay: true } : {}),
+  ...(includeUnifiedRemote ? { hhUnifiedRelay: true } : {}),
   name: pkg.name,
   productName: pkg.productName ?? 'Half Harness',
   version: DISPLAY_VERSION,
@@ -138,9 +139,9 @@ writeFileSync(
   'utf8'
 );
 
-if (remoteBeta) {
+if (remoteBeta || includeUnifiedRemote) {
   const { packageRemote } = await import('./remote-beta/package.mjs');
-  await packageRemote(appDir, unified);
+  await packageRemote(appDir, includeUnifiedRemote);
 }
 
 console.log(
