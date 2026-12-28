@@ -91,16 +91,13 @@ export const App: React.FC = () => {
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [rightDrawerOpen, setRightDrawerOpen] = useState(false);
   const centerPaneRef = useRef<HTMLDivElement | null>(null);
-  const [centerPaneMetrics, setCenterPaneMetrics] = useState<{ left: number; width: number } | null>(
-    null
-  );
   const handleOutwardLockChange = useCallback((locked: boolean) => {
     const el = centerPaneRef.current;
     if (!el) return;
     if (locked) {
       const rect = el.getBoundingClientRect();
       if (rect.width > 0) {
-        const w = `${Math.round(rect.width)}px`;
+        const w = `${rect.width}px`;
         el.style.flex = `0 0 ${w}`;
         el.style.width = w;
         el.style.minWidth = w;
@@ -113,28 +110,6 @@ export const App: React.FC = () => {
       el.style.maxWidth = '';
     }
   }, []);
-
-  useEffect(() => {
-    const el = centerPaneRef.current;
-    if (!el) return;
-    const measure = () => {
-      const rect = el.getBoundingClientRect();
-      const left = Math.round(rect.left);
-      const width = Math.round(rect.width);
-      if (width <= 0) return;
-      setCenterPaneMetrics((prev) =>
-        prev && prev.left === left && prev.width === width ? prev : { left, width }
-      );
-    };
-    measure();
-    const ro = new ResizeObserver(measure);
-    ro.observe(el);
-    window.addEventListener('resize', measure);
-    return () => {
-      ro.disconnect();
-      window.removeEventListener('resize', measure);
-    };
-  }, [sidebarOpen, rightDrawerOpen]);
   const [rightTab, setRightTab] = useState<RightDrawerTab>('review');
   const [focusedFile, setFocusedFile] = useState<FileChangeItem | null>(null);
 
@@ -1924,7 +1899,7 @@ export const App: React.FC = () => {
         canGoForward={navIndex >= 0 && navIndex < navStack.length - 1}
         sidebarOpen={sidebarOpen}
         rightDrawerOpen={rightDrawerOpen}
-        centerPaneMetrics={centerPaneMetrics}
+        centerPaneRef={centerPaneRef}
         centerView={centerView}
         paneCount={panes.length}
         runningCount={runningCount}
