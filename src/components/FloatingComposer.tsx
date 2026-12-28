@@ -41,6 +41,7 @@ import {
   ZoomIn
 } from 'lucide-react';
 import { copyImageDataUrl, downloadImageDataUrl } from '../utils/imageActions';
+import { formatCompactTokens } from '../utils/formatTokens';
 import { useI18n } from '../i18n';
 import type {
   ApprovalDecision,
@@ -1807,10 +1808,8 @@ export const FloatingComposer: React.FC<{
               }}
             >
               <Database className="h-3 w-3 opacity-75" />
-              <span>
-                {t('comp.cumulative')} {telemetry.cumulativeTokens >= 1000
-                  ? `${(telemetry.cumulativeTokens / 1000).toFixed(1)}K tok`
-                  : `${telemetry.cumulativeTokens} tok`}
+              <span title={`${telemetry.cumulativeTokens.toLocaleString()} tok`}>
+                {t('comp.cumulative')} {formatCompactTokens(telemetry.cumulativeTokens)} tok
                 {telemetry.cacheHitPct > 0 ? ` · 缓存命中 ${telemetry.cacheHitPct}%` : ''}
               </span>
             </button>
@@ -1825,41 +1824,61 @@ export const FloatingComposer: React.FC<{
                     <Database className="h-3.5 w-3.5 opacity-80" />
                     {t('comp.tokenUsage')}
                   </span>
-                  <span className="font-semibold" style={{ color: 'var(--hh-fg)' }}>
-                    {telemetry.cumulativeTokens.toLocaleString()} tok
+                  <span
+                    className="tabular-nums font-semibold"
+                    style={{ color: 'var(--hh-fg)' }}
+                    title={`${telemetry.cumulativeTokens.toLocaleString()} tok`}
+                  >
+                    {formatCompactTokens(telemetry.cumulativeTokens)} tok
                   </span>
                 </div>
                 <div className="mt-2.5 space-y-2">
                   <div className="flex items-center justify-between">
                     <span style={{ color: 'var(--hh-fg-muted)' }}>{t('comp.cacheHit')}</span>
-                    <span style={{ color: telemetry.cacheHitPct > 0 ? 'var(--hh-green)' : 'var(--hh-fg)' }}>
+                    <span className="tabular-nums" style={{ color: telemetry.cacheHitPct > 0 ? 'var(--hh-green)' : 'var(--hh-fg)' }}>
                       {telemetry.cacheHitPct}%
                     </span>
                   </div>
                   <div className="flex items-center justify-between">
                     <span style={{ color: 'var(--hh-fg-muted)' }}>{t('comp.uncachedIn')}</span>
-                    <span style={{ color: 'var(--hh-fg)' }}>
-                      {telemetry.uncachedIn.toLocaleString()} tok
+                    <span
+                      className="tabular-nums"
+                      style={{ color: 'var(--hh-fg)' }}
+                      title={`${telemetry.uncachedIn.toLocaleString()} tok`}
+                    >
+                      {formatCompactTokens(telemetry.uncachedIn)} tok
                     </span>
                   </div>
                   <div className="flex items-center justify-between">
                     <span style={{ color: 'var(--hh-fg-muted)' }}>{t('comp.cacheRead')}</span>
-                    <span style={{ color: 'var(--hh-fg)' }}>
-                      {telemetry.cachedIn.toLocaleString()} tok
+                    <span
+                      className="tabular-nums"
+                      style={{ color: 'var(--hh-fg)' }}
+                      title={`${telemetry.cachedIn.toLocaleString()} tok`}
+                    >
+                      {formatCompactTokens(telemetry.cachedIn)} tok
                     </span>
                   </div>
                   {telemetry.cacheWrite > 0 && (
                     <div className="flex items-center justify-between">
                       <span style={{ color: 'var(--hh-fg-muted)' }}>{t('comp.cacheWrite')}</span>
-                      <span style={{ color: 'var(--hh-fg)' }}>
-                        {telemetry.cacheWrite.toLocaleString()} tok
+                      <span
+                        className="tabular-nums"
+                        style={{ color: 'var(--hh-fg)' }}
+                        title={`${telemetry.cacheWrite.toLocaleString()} tok`}
+                      >
+                        {formatCompactTokens(telemetry.cacheWrite)} tok
                       </span>
                     </div>
                   )}
                   <div className="flex items-center justify-between">
                     <span style={{ color: 'var(--hh-fg-muted)' }}>{t('comp.output')}</span>
-                    <span style={{ color: 'var(--hh-fg)' }}>
-                      {telemetry.totalOut.toLocaleString()} tok
+                    <span
+                      className="tabular-nums"
+                      style={{ color: 'var(--hh-fg)' }}
+                      title={`${telemetry.totalOut.toLocaleString()} tok`}
+                    >
+                      {formatCompactTokens(telemetry.totalOut)} tok
                     </span>
                   </div>
                 </div>
