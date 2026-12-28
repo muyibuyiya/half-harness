@@ -248,6 +248,40 @@ export function useAgentEvents(handlers: AgentEventHandlers): void {
           break;
 
         case 'compacted':
+          if (ev.inLoop && ev.messageId) {
+            h.updateConvPanes(
+              ev.conversationId,
+              (prev) =>
+                prev.map((p) =>
+                  p.id === ev.paneId
+                    ? {
+                        ...p,
+                        messages: p.messages.map((m) =>
+                          m.id === ev.messageId
+                            ? {
+                                ...m,
+                                compactionEvents: [
+                                  ...(m.compactionEvents ?? []),
+                                  {
+                                    id: `compact-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+                                    afterStepIndex: ev.stepIndex ?? (m.traceSteps?.length ?? 0),
+                                    stage: ev.stage ?? 'summary',
+                                    beforeTokens: ev.estimatedBefore,
+                                    afterTokens: ev.estimatedAfter,
+                                    compactedCount: ev.compactedCount,
+                                    timestamp: Date.now()
+                                  }
+                                ]
+                              }
+                            : m
+                        )
+                      }
+                    : p
+                ),
+              { persist: true }
+            );
+            break;
+          }
           h.updateConvPanes(
             ev.conversationId,
             (prev) =>

@@ -8,6 +8,7 @@ import {
   BookOpen,
   Check,
   ChevronDown,
+  ChevronLeft,
   ChevronRight,
   ExternalLink,
   FileCode2,
@@ -148,6 +149,7 @@ export const RightDrawer: React.FC<{
   isOpen?: boolean;
   expandMode?: 'outward' | 'inward';
   onToggleExpandMode?: () => void;
+  onOpenDrawer?: () => void;
   onCloseDrawer?: () => void;
   onAttachBrowserScreenshot?: (dataUrl: string, caption: string) => void;
   onSendBrowserRef?: (text: string) => void;
@@ -192,6 +194,7 @@ export const RightDrawer: React.FC<{
   isOpen = true,
   expandMode = 'outward',
   onToggleExpandMode,
+  onOpenDrawer,
   onCloseDrawer,
   onAttachBrowserScreenshot,
   onSendBrowserRef,
@@ -246,6 +249,14 @@ export const RightDrawer: React.FC<{
   const [width, setWidth] = useState(440);
   const [isResizing, setIsResizing] = useState(false);
   const [isMaximized, setIsMaximized] = useState(false);
+  const [railDismissed, setRailDismissed] = useState(false);
+  const [hoveredRailItem, setHoveredRailItem] = useState<{
+    top: number;
+    left: number;
+    title: string;
+    subtitle?: string;
+    badge?: string;
+  } | null>(null);
   const [launcherQuery, setLauncherQuery] = useState('');
   const [tabs, setTabs] = useState<DynamicDrawerTab[]>(() => [
     { id: 'newtab-1', kind: 'newtab' }
@@ -254,15 +265,47 @@ export const RightDrawer: React.FC<{
   const browserTabSeqRef = useRef(1);
   const newTabSeqRef = useRef(2);
   const prevOpenRef = useRef(false);
+  const prevContentTabCountRef = useRef(0);
   const prevActiveTabPropRef = useRef<RightDrawerTab>(activeTab);
   const prevBrowserUrlPropRef = useRef(browserUrl);
+
+  const activeContentTabs = useMemo(
+    () => tabs.filter((t) => t.kind !== 'newtab'),
+    [tabs]
+  );
+  const runningBgCount = useMemo(
+    () => backgroundProcesses.filter((p) => p.status === 'running').length,
+    [backgroundProcesses]
+  );
+  const hasActiveContent = activeContentTabs.length > 0 || runningBgCount > 0;
+
+  useEffect(() => {
+    if (isOpen) {
+      setRailDismissed(false);
+      setHoveredRailItem(null);
+    }
+  }, [isOpen]);
+
+  useEffect(() => {
+    if (activeContentTabs.length > prevContentTabCountRef.current) {
+      setRailDismissed(false);
+    }
+    prevContentTabCountRef.current = activeContentTabs.length;
+  }, [activeContentTabs.length]);
+
+  const showSlimRail = !isOpen && hasActiveContent && !railDismissed;
+  const SLIM_RAIL_WIDTH = 44;
 
   // Sync outward window expansion when drawer opens/closes (unless maximized inside window)
   useEffect(() => {
     if (isOpen === prevOpenRef.current) return;
     prevOpenRef.current = isOpen;
     if (expandMode === 'outward') {
-      void window.halfHarness.adjustRightDrawer(isOpen ? 'open' : 'close', width + 8);
+      const railOffset = hasActiveContent && !railDismissed ? SLIM_RAIL_WIDTH : 0;
+      void window.halfHarness.adjustRightDrawer(
+        isOpen ? 'open' : 'close',
+        Math.max(120, width + 8 - railOffset)
+      );
     }
     if (!isOpen) {
       setIsMaximized(false);
@@ -655,6 +698,59 @@ export const RightDrawer: React.FC<{
   const drawerPixelWidth = isMaximized
     ? Math.max(width, typeof window !== 'undefined' ? window.innerWidth - 32 : 1100)
     : width;
+  const reviewCount = (gitStatus.isRepo ? gitStatus.files.length : 0) + artifacts.length;
+
+  const getRailSummary = (tab: DynamicDrawerTab): { title: string; subtitle?: string; badge?: string } => {
+    if (tab.kind === 'browser') {
+      let host = '';
+      if (tab.url) {
+        try {
+          host = new URL(tab.url).host;
+        } catch {
+          host = tab.url;
+        }
+      }
+      return {
+        title: tab.title || host || t('drawer.browser'),
+        subtitle: tab.url || '内置网页预览'
+      };
+    }
+    if (tab.kind === 'review') {
+      return {
+        title: t('drawer.review'),
+        subtitle: reviewCount > 0 ? `${reviewCount} 项变更待查看` : '工作区与会话变更',
+        badge: reviewCount > 0 ? String(reviewCount) : undefined
+      };
+    }
+    if (tab.kind === 'files') {
+      return {
+        title: t('drawer.files'),
+        subtitle: previewPath || `${workspaceFiles.length} 个工作区文件`
+      };
+    }
+    if (tab.kind === 'terminal') {
+      return {
+        title: t('drawer.terminal'),
+        subtitle:
+          runningBgCount > 0
+            ? `${runningBgCount} 个后台任务运行中`
+            : terminalStatus.running
+              ? `运行中 · ${terminalStatus.cwd || '终端'}`
+              : '交互式终端',
+        badge: runningBgCount > 0 ? String(runningBgCount) : undefined
+      };
+    }
+    if (tab.kind === 'mcp') {
+      const connected = mcpStatus.filter((m) => m.connected).length;
+      return {
+        title: 'MCP 工具',
+        subtitle: `${connected}/${mcpStatus.length} 已连接`
+      };
+    }
+    return { title: tabKindLabel(tab.kind) };
+  };
+
+  const containerVisible = isOpen || showSlimRail;
 
   return (
     <>
@@ -665,23 +761,62 @@ export const RightDrawer: React.FC<{
           aria-hidden="true"
         />
       )}
+      {hoveredRailItem &&
+        showSlimRail &&
+        createPortal(
+          <div
+            className="hh-popover-surface pointer-events-none fixed z-[950] w-56 rounded-xl px-3 py-2 text-[12px]"
+            style={{
+              top: hoveredRailItem.top,
+              left: hoveredRailItem.left,
+              transform: 'translate(-100%, -50%)'
+            }}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="truncate font-semibold" style={{ color: 'var(--hh-fg)' }}>
+                {hoveredRailItem.title}
+              </span>
+              {hoveredRailItem.badge && (
+                <span
+                  className="hh-code-font shrink-0 rounded-full px-1.5 py-0.5 text-[10px] font-semibold"
+                  style={{ backgroundColor: 'var(--hh-accent-soft)', color: 'var(--hh-accent)' }}
+                >
+                  {hoveredRailItem.badge}
+                </span>
+              )}
+            </div>
+            {hoveredRailItem.subtitle && (
+              <div
+                className="mt-0.5 truncate text-[11px]"
+                style={{ color: 'var(--hh-fg-muted)' }}
+              >
+                {hoveredRailItem.subtitle}
+              </div>
+            )}
+          </div>,
+          document.body
+        )}
       <div
-        className={`${isMaximized && isOpen ? 'fixed inset-x-2 bottom-2 top-[44px] z-[900] flex' : `relative flex h-full shrink-0 ${isOpen ? 'overflow-visible' : 'overflow-hidden'}`}`}
-        aria-hidden={!isOpen}
-      style={
-        isMaximized && isOpen
-          ? { opacity: 1, pointerEvents: 'auto' }
-          : {
-              width: isOpen ? drawerPixelWidth : 0,
-              opacity: isOpen ? 1 : 0,
-              marginLeft: isOpen ? 0 : -8,
-              pointerEvents: isOpen ? 'auto' : 'none',
-              transition: isResizing
-                ? 'none'
-                : 'width 220ms cubic-bezier(0.22, 1, 0.36, 1), opacity 180ms ease, margin-left 220ms cubic-bezier(0.22, 1, 0.36, 1)'
-            }
-      }
-    >
+        className={`${
+          isMaximized && isOpen
+            ? 'fixed inset-x-2 bottom-2 top-[44px] z-[900] flex'
+            : 'relative flex h-full shrink-0 overflow-hidden'
+        }`}
+        aria-hidden={!containerVisible}
+        style={
+          isMaximized && isOpen
+            ? { opacity: 1, pointerEvents: 'auto' }
+            : {
+                width: isOpen ? drawerPixelWidth : showSlimRail ? SLIM_RAIL_WIDTH : 0,
+                opacity: containerVisible ? 1 : 0,
+                marginLeft: containerVisible ? 0 : -8,
+                pointerEvents: containerVisible ? 'auto' : 'none',
+                transition: isResizing
+                  ? 'none'
+                  : 'width 260ms cubic-bezier(0.16, 1, 0.3, 1), opacity 200ms ease, margin-left 260ms cubic-bezier(0.16, 1, 0.3, 1)'
+              }
+        }
+      >
       {isResizing &&
         createPortal(
           <div
@@ -690,12 +825,145 @@ export const RightDrawer: React.FC<{
           />,
           document.body
         )}
-      {/* Invisible Resizable Left Handle */}
+
+      {/* Collapsed Slim Rail Dock (visible only when collapsed AND drawer has active content) */}
+      {showSlimRail && (
+        <div
+          className="hh-sheet-surface flex h-full w-[44px] shrink-0 flex-col items-center gap-1.5 rounded-[14px] py-2"
+          onMouseLeave={() => setHoveredRailItem(null)}
+        >
+          <button
+            type="button"
+            title="展开右侧工作台"
+            onClick={() => {
+              setHoveredRailItem(null);
+              onOpenDrawer?.();
+            }}
+            className="flex h-7 w-7 items-center justify-center rounded-lg transition"
+            style={{ color: 'var(--hh-fg-muted)' }}
+            onMouseEnter={(e) => {
+              e.currentTarget.style.backgroundColor = 'var(--hh-muted)';
+              e.currentTarget.style.color = 'var(--hh-fg)';
+            }}
+            onMouseLeave={(e) => {
+              e.currentTarget.style.backgroundColor = 'transparent';
+              e.currentTarget.style.color = 'var(--hh-fg-muted)';
+            }}
+          >
+            <ChevronLeft className="h-4 w-4" />
+          </button>
+
+          <div className="h-px w-5 shrink-0" style={{ backgroundColor: 'var(--hh-divider)' }} />
+
+          <div className="flex min-h-0 flex-1 flex-col items-center gap-1.5 overflow-y-auto py-0.5">
+            {activeContentTabs.slice(0, 6).map((tab) => {
+              const Icon = tabKindIcon(tab.kind);
+              const isAct = tab.id === activeTabId;
+              const summary = getRailSummary(tab);
+              const showPulse =
+                tab.kind === 'terminal' && (terminalStatus.running || runningBgCount > 0);
+              const badgeNum =
+                tab.kind === 'review' && reviewCount > 0
+                  ? reviewCount
+                  : tab.kind === 'terminal' && runningBgCount > 0
+                    ? runningBgCount
+                    : null;
+              return (
+                <button
+                  key={`rail-${tab.id}`}
+                  type="button"
+                  onClick={() => {
+                    setHoveredRailItem(null);
+                    setActiveTabId(tab.id);
+                    if (tab.kind !== 'newtab') onTabChange(tab.kind);
+                    onOpenDrawer?.();
+                  }}
+                  onMouseEnter={(e) => {
+                    const rect = e.currentTarget.getBoundingClientRect();
+                    setHoveredRailItem({
+                      top: rect.top + rect.height / 2,
+                      left: rect.left - 10,
+                      ...summary
+                    });
+                  }}
+                  onMouseLeave={() => setHoveredRailItem(null)}
+                  className="relative flex h-8 w-8 shrink-0 items-center justify-center rounded-xl transition"
+                  style={{
+                    backgroundColor: isAct ? 'var(--hh-accent-soft)' : 'transparent',
+                    color: isAct ? 'var(--hh-accent)' : 'var(--hh-fg-secondary)'
+                  }}
+                >
+                  {tab.kind === 'browser' && tab.favicon ? (
+                    <img src={tab.favicon} alt="" className="h-4 w-4 rounded-sm object-contain" />
+                  ) : (
+                    <Icon className="h-4 w-4" />
+                  )}
+                  {showPulse && (
+                    <span className="absolute right-1 top-1 h-1.5 w-1.5 rounded-full bg-emerald-500" />
+                  )}
+                  {badgeNum !== null && (
+                    <span
+                      className="hh-code-font absolute -right-0.5 -top-0.5 flex h-3.5 min-w-[14px] items-center justify-center rounded-full px-0.5 text-[9px] font-semibold"
+                      style={{
+                        backgroundColor: 'var(--hh-accent)',
+                        color: 'var(--hh-accent-fg)'
+                      }}
+                    >
+                      {badgeNum > 99 ? '99' : badgeNum}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+            {runningBgCount > 0 && !activeContentTabs.some((t) => t.kind === 'terminal') && (
+              <button
+                type="button"
+                onClick={() => {
+                  setHoveredRailItem(null);
+                  onTabChange('terminal');
+                  onOpenDrawer?.();
+                }}
+                onMouseEnter={(e) => {
+                  const rect = e.currentTarget.getBoundingClientRect();
+                  setHoveredRailItem({
+                    top: rect.top + rect.height / 2,
+                    left: rect.left - 10,
+                    title: t('drawer.terminal'),
+                    subtitle: `${runningBgCount} 个后台任务运行中`,
+                    badge: String(runningBgCount)
+                  });
+                }}
+                onMouseLeave={() => setHoveredRailItem(null)}
+                className="relative flex h-8 w-8 shrink-0 items-center justify-center rounded-xl transition"
+                style={{ color: 'var(--hh-fg-secondary)' }}
+              >
+                <TerminalIcon className="h-4 w-4" />
+                <span className="absolute right-1 top-1 h-1.5 w-1.5 rounded-full bg-emerald-500" />
+              </button>
+            )}
+          </div>
+
+          <button
+            type="button"
+            title="隐藏停靠条"
+            onClick={() => {
+              setHoveredRailItem(null);
+              setRailDismissed(true);
+            }}
+            className="mt-auto flex h-6 w-6 items-center justify-center rounded-lg opacity-55 transition hover:opacity-100"
+            style={{ color: 'var(--hh-fg-muted)' }}
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      )}
+
+      {/* Inner Left-Edge Resize Handle (stays cleanly inside overflow-hidden) */}
       {isOpen && !isMaximized && (
         <div
           onMouseDown={startResize}
           title="拖拽调整右侧抽屉宽度"
-          className="group absolute -left-1.5 bottom-3 top-3 z-20 flex w-3 cursor-col-resize items-center justify-center"
+          className="group absolute bottom-3 left-0 top-3 z-20 flex w-2.5 cursor-col-resize items-center justify-center"
         >
           <div
             className={`h-10 w-[3px] rounded-full transition-opacity ${
@@ -708,7 +976,19 @@ export const RightDrawer: React.FC<{
 
       <aside
         className={`hh-sheet-surface flex h-full flex-col overflow-hidden rounded-[14px] ${isMaximized ? 'w-full' : 'shrink-0'}`}
-        style={isMaximized ? undefined : { width: drawerPixelWidth }}
+        style={
+          isMaximized
+            ? undefined
+            : {
+                width: drawerPixelWidth,
+                opacity: isOpen ? 1 : 0,
+                transform: isOpen ? 'translateX(0)' : 'translateX(16px)',
+                pointerEvents: isOpen ? 'auto' : 'none',
+                transition: isResizing
+                  ? 'none'
+                  : 'transform 260ms cubic-bezier(0.16, 1, 0.3, 1), opacity 180ms ease'
+              }
+        }
       >
         {/* Unified Dynamic Tab Bar (Antigravity / Codex style) */}
         <div

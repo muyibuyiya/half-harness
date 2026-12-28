@@ -494,6 +494,7 @@ export interface ToolCallRecord {
   status: 'pending_approval' | 'running' | 'done' | 'error' | 'rejected';
   risk: ToolRisk;
   result?: string;
+  images?: ImageAttachment[];
   diff?: string;
   filePath?: string;
   additions?: number;
@@ -537,6 +538,16 @@ export interface TraceStepRecord {
   error?: string;
 }
 
+export interface CompactionTimelineEvent {
+  id: string;
+  afterStepIndex: number;
+  stage: 'prune' | 'summary';
+  beforeTokens: number;
+  afterTokens: number;
+  compactedCount?: number;
+  timestamp: number;
+}
+
 export interface ChatMessage {
   instructionFor?: string;
   id: string;
@@ -548,6 +559,7 @@ export interface ChatMessage {
   isCompactionSummary?: boolean;
   toolCalls?: ToolCallRecord[];
   traceSteps?: TraceStepRecord[];
+  compactionEvents?: CompactionTimelineEvent[];
   changedFiles?: FileChangeItem[];
   usage?: TurnUsage;
   createdAt: number;
@@ -1005,6 +1017,10 @@ type AgentPayload =
       type: 'compacted';
       conversationId?: string | null;
       paneId: string;
+      messageId?: string;
+      stepIndex?: number;
+      stage?: 'prune' | 'summary';
+      inLoop?: boolean;
       summaryText: string;
       compactedCount: number;
       estimatedBefore: number;

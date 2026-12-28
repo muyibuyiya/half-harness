@@ -3,11 +3,14 @@ import {
   Activity,
   AlertTriangle,
   CheckCircle2,
+  ChevronDown,
   ChevronRight,
   ChevronUp,
   Clock,
   FileEdit,
+  FoldVertical,
   Globe,
+  Image as ImageIcon,
   Layers,
   Loader2,
   Plug,
@@ -15,7 +18,7 @@ import {
   Terminal,
   XCircle
 } from 'lucide-react';
-import type { ToolCallRecord, TraceStepRecord } from '../types';
+import type { CompactionTimelineEvent, ImageAttachment, ToolCallRecord, TraceStepRecord } from '../types';
 import { activeWork, elapsed, groupLabel, groupConsecutiveTools } from '../utils/toolProgress';
 import { DiffView } from './DiffView';
 
@@ -53,16 +56,19 @@ function ToolOutput({ text }: { text: string }) {
 export const WorkedForBlock: React.FC<{
   toolCalls: ToolCallRecord[];
   traceSteps?: TraceStepRecord[];
+  compactionEvents?: CompactionTimelineEvent[];
   isRunning: boolean;
   durationMs?: number;
   focus?: string | null;
   defaultExpanded?: boolean;
+  onPreviewImages?: (images: ImageAttachment[], index: number) => void;
   onInspectTool?: (toolCallId: string) => void;
   onInspectTurn?: () => void;
-}> = React.memo(({ toolCalls, traceSteps, isRunning, durationMs, focus, defaultExpanded = false, onInspectTool, onInspectTurn }) => {
+}> = React.memo(({ toolCalls, traceSteps, compactionEvents, isRunning, durationMs, focus, defaultExpanded = false, onPreviewImages, onInspectTool, onInspectTurn }) => {
   const [override, setExpanded] = useState<boolean>();
   const [showAllEntries, setShowAllEntries] = useState(false);
   const [expandedNarrations, setExpandedNarrations] = useState<Set<string>>(new Set());
+  const [collapsedGalleries, setCollapsedGalleries] = useState<Set<string>>(new Set());
   const [now, tick] = useState(Date.now);
   const prevRunningRef = React.useRef(isRunning);
   // Auto-collapse when a run transitions from running -> completed (Codex behavior)
@@ -86,19 +92,59 @@ export const WorkedForBlock: React.FC<{
 
   type TimelineSegment =
     | { kind: 'narration'; key: string; stepIndex: number; text: string }
-    | { kind: 'tools'; key: string; items: ToolCallRecord[] };
+    | { kind: 'tools'; key: string; items: ToolCallRecord[] }
+    | { kind: 'images'; key: string; items: ToolCallRecord[]; images: ImageAttachment[] }
+    | { kind: 'compacted'; key: string; event: CompactionTimelineEvent };
 
   const timelineSegments = useMemo<TimelineSegment[]>(() => {
     const toolById = new Map(toolCalls.map((t) => [t.id, t]));
     const consumed = new Set<string>();
     const segments: TimelineSegment[] = [];
     let pendingTools: ToolCallRecord[] = [];
+    let pendingImageTools: ToolCallRecord[] = [];
     let batchIdx = 0;
 
     const flushTools = () => {
       if (pendingTools.length === 0) return;
       segments.push({ kind: 'tools', key: `batch-${batchIdx++}-${pendingTools[0].id}`, items: pendingTools });
       pendingTools = [];
+    };
+
+    const flushImages = () => {
+      if (pendingImageTools.length === 0) return;
+      const imgs = pendingImageTools.flatMap((t) => t.images ?? []);
+      if (imgs.length > 0) {
+        segments.push({
+          kind: 'images',
+          key: `imgs-${batchIdx++}-${pendingImageTools[0].id}`,
+          items: pendingImageTools,
+          images: imgs
+        });
+      }
+      pendingImageTools = [];
+    };
+
+    const pushTool = (tc: ToolCallRecord) => {
+      if (tc.images && tc.images.length > 0) {
+        flushTools();
+        pendingImageTools.push(tc);
+      } else {
+        flushImages();
+        pendingTools.push(tc);
+      }
+    };
+
+    const sortedCompactions = [...(compactionEvents ?? [])].sort(
+      (a, b) => a.afterStepIndex - b.afterStepIndex || a.timestamp - b.timestamp
+    );
+    let compIdx = 0;
+    const emitCompactionsUpTo = (stepIndex: number) => {
+      while (compIdx < sortedCompactions.length && sortedCompactions[compIdx].afterStepIndex <= stepIndex) {
+        flushTools();
+        flushImages();
+        const ev = sortedCompactions[compIdx++];
+        segments.push({ kind: 'compacted', key: `compact-${ev.id}`, event: ev });
+      }
     };
 
     const sortedSteps = [...(traceSteps ?? [])].sort((a, b) => a.stepIndex - b.stepIndex);
@@ -114,22 +160,29 @@ export const WorkedForBlock: React.FC<{
       const text = step.content?.trim();
       if (text && (stepTools.length > 0 || step.toolCallIds.length > 0)) {
         flushTools();
+        flushImages();
         segments.push({ kind: 'narration', key: `narr-${step.stepIndex}`, stepIndex: step.stepIndex, text });
       }
-      if (stepTools.length > 0) {
-        pendingTools.push(...stepTools);
+      for (const tc of stepTools) {
+        pushTool(tc);
       }
+      emitCompactionsUpTo(step.stepIndex);
     }
 
     // Include any live tool calls not yet linked in traceSteps
     for (const tc of toolCalls) {
       if (!consumed.has(tc.id)) {
-        pendingTools.push(tc);
+        pushTool(tc);
       }
     }
     flushTools();
+    flushImages();
+    while (compIdx < sortedCompactions.length) {
+      const ev = sortedCompactions[compIdx++];
+      segments.push({ kind: 'compacted', key: `compact-${ev.id}`, event: ev });
+    }
     return segments;
-  }, [toolCalls, traceSteps]);
+  }, [toolCalls, traceSteps, compactionEvents]);
 
   const summarizeToolBatch = (items: ToolCallRecord[]): { label: string; icon: React.ComponentType<{ className?: string; style?: React.CSSProperties }> } => {
     const groups = groupConsecutiveTools(items);
@@ -423,6 +476,82 @@ export const WorkedForBlock: React.FC<{
               );
             }
 
+            if (seg.kind === 'compacted') {
+              const ev = seg.event;
+              const fmtK = (n: number) => (n >= 1000 ? `${(n / 1000).toFixed(1)}K` : `${n}`);
+              const tip = `约 ${fmtK(ev.beforeTokens)} → ${fmtK(ev.afterTokens)} tok${
+                ev.compactedCount ? `（处理 ${ev.compactedCount} 项）` : ''
+              }`;
+              return (
+                <div
+                  key={seg.key}
+                  title={tip}
+                  className="inline-flex items-center gap-1.5 rounded-lg px-2 py-1 text-[12px]"
+                  style={{ color: 'var(--hh-fg-muted)' }}
+                >
+                  <FoldVertical className="h-3.5 w-3.5 shrink-0 opacity-75" />
+                  <span>{ev.stage === 'prune' ? '上下文已自动精简' : '上下文已自动压缩'}</span>
+                  <span className="tabular-nums text-[11px] opacity-65">
+                    {fmtK(ev.beforeTokens)} → {fmtK(ev.afterTokens)}
+                  </span>
+                </div>
+              );
+            }
+
+            if (seg.kind === 'images') {
+              const isGalleryOpen = !collapsedGalleries.has(seg.key);
+              return (
+                <div key={seg.key} className="space-y-1.5">
+                  <button
+                    type="button"
+                    aria-expanded={isGalleryOpen}
+                    onClick={() =>
+                      setCollapsedGalleries((prev) => {
+                        const next = new Set(prev);
+                        if (next.has(seg.key)) next.delete(seg.key);
+                        else next.add(seg.key);
+                        return next;
+                      })
+                    }
+                    className="inline-flex max-w-full items-center gap-1.5 rounded-lg px-2 py-1 text-left text-[12px] transition"
+                    style={{ color: 'var(--hh-fg-muted)' }}
+                    onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = 'var(--hh-muted)')}
+                    onMouseLeave={(e) => (e.currentTarget.style.backgroundColor = 'transparent')}
+                  >
+                    <ImageIcon className="h-3.5 w-3.5 shrink-0 opacity-75" />
+                    <span>已查看 {seg.images.length} 张图像</span>
+                    <ChevronDown
+                      className={`h-3 w-3 shrink-0 opacity-55 transition-transform ${isGalleryOpen ? '' : '-rotate-90'}`}
+                    />
+                  </button>
+                  {isGalleryOpen && (
+                    <div className="flex flex-wrap gap-2 pl-2">
+                      {seg.images.map((img, imgIdx) => (
+                        <button
+                          key={`${seg.key}-${img.id}-${imgIdx}`}
+                          type="button"
+                          onClick={() => onPreviewImages?.(seg.images, imgIdx)}
+                          title={img.name ? `${img.name}（点击查看大图）` : '点击查看大图'}
+                          className="group/thumb relative overflow-hidden rounded-xl transition hover:opacity-95 focus:outline-none"
+                          style={{
+                            border: '1px solid var(--hh-border)',
+                            backgroundColor: 'var(--hh-well)'
+                          }}
+                        >
+                          <img
+                            src={img.dataUrl}
+                            alt={img.name || `图像 ${imgIdx + 1}`}
+                            loading="lazy"
+                            className="h-[82px] w-[134px] cursor-zoom-in object-cover transition-transform duration-200 group-hover/thumb:scale-[1.03]"
+                          />
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              );
+            }
+
             const isBatchOpen = expandedBatches.has(seg.key);
             const batchHasRunning = seg.items.some(
               (t) => t.status === 'running' || t.status === 'pending_approval'
@@ -504,6 +633,7 @@ export const WorkedForBlock: React.FC<{
 }, (prev, next) =>
   prev.toolCalls === next.toolCalls &&
   prev.traceSteps === next.traceSteps &&
+  prev.compactionEvents === next.compactionEvents &&
   prev.isRunning === next.isRunning &&
   prev.durationMs === next.durationMs &&
   prev.focus === next.focus &&

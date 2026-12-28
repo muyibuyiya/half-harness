@@ -21,7 +21,7 @@ import { runFetchUrl, runWebSearch } from './webTools';
 export const BUILTIN_TOOLS: ToolDefinition[] = [
   {
     name: 'read_file',
-    description: 'Read a text file in the workspace with optional 1-indexed line range.',
+    description: 'Read a text file (with optional 1-indexed line range) or view an image file (.png/.jpg/.jpeg/.webp/.gif) in the workspace.',
     risk: 'read',
     source: 'builtin',
     inputSchema: {
@@ -1344,6 +1344,34 @@ export async function executeBuiltinOrMcpTool(opts: {
       if (!existsSync(full)) throw new Error(`File not found: ${full}`);
       if (statSync(full).isDirectory()) {
         throw new Error(`Path "${rawPath}" is a directory, not a file. Use list_dir instead.`);
+      }
+      const imgExt = path.extname(full).toLowerCase();
+      const imageMimeMap: Record<string, string> = {
+        '.png': 'image/png',
+        '.jpg': 'image/jpeg',
+        '.jpeg': 'image/jpeg',
+        '.webp': 'image/webp',
+        '.gif': 'image/gif'
+      };
+      if (imageMimeMap[imgExt]) {
+        const st = statSync(full);
+        if (st.size > 10 * 1024 * 1024) {
+          throw new Error(`Image file "${rawPath}" exceeds 10 MB limit (${st.size} bytes).`);
+        }
+        const buf = readFileSync(full);
+        const mimeType = imageMimeMap[imgExt];
+        return {
+          filePath: full,
+          output: `Image: ${full} (${mimeType}, ${Math.round(st.size / 1024)} KB)`,
+          images: [
+            {
+              id: `img-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+              name: path.basename(full),
+              mimeType,
+              dataUrl: `data:${mimeType};base64,${buf.toString('base64')}`
+            }
+          ]
+        };
       }
       if (isSupportedDocumentPath(full)) {
         const doc = await extractDocumentText(full);

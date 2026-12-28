@@ -941,10 +941,12 @@ export const ChatPane: React.FC<{
                   <WorkedForBlock
                     toolCalls={msg.toolCalls ?? []}
                     traceSteps={msg.traceSteps}
+                    compactionEvents={msg.compactionEvents}
                     isRunning={isStreamingThis}
                     focus={pane.focus}
                     durationMs={msg.usage?.durationMs}
                     defaultExpanded={config.stepDetailLevel === 'detailed'}
+                    onPreviewImages={onPreviewImages}
                     onInspectTool={
                       onInspectTrace
                         ? (toolCallId) => onInspectTrace(pane.id, msg.id, toolCallId)

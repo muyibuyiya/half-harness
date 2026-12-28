@@ -49,6 +49,7 @@ import type {
   ExecutionMode,
   FileChangeItem,
   HarnessConfig,
+  ImageAttachment,
   LlmMessage,
   PaneDescriptor,
   PaneRole,
@@ -57,6 +58,35 @@ import type {
   ToolDefinition,
   UsageRecord
 } from './types';
+
+function makeToolThumbnails(images: ImageAttachment[]): ImageAttachment[] {
+  const limited = images.slice(0, 4);
+  let nativeImage: typeof import('electron').nativeImage | null = null;
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    nativeImage = require('electron')?.nativeImage ?? null;
+  } catch {
+    nativeImage = null;
+  }
+  return limited.map((img) => {
+    if (!nativeImage || !img.dataUrl?.startsWith('data:image/')) return img;
+    try {
+      const parsed = nativeImage.createFromDataURL(img.dataUrl);
+      if (parsed.isEmpty()) return img;
+      const { width } = parsed.getSize();
+      if (width <= 480 && img.dataUrl.length <= 60_000) return img;
+      const resized = width > 480 ? parsed.resize({ width: 480, quality: 'good' }) : parsed;
+      const jpegBuf = resized.toJPEG(78);
+      return {
+        ...img,
+        mimeType: 'image/jpeg',
+        dataUrl: `data:image/jpeg;base64,${jpegBuf.toString('base64')}`
+      };
+    } catch {
+      return img;
+    }
+  });
+}
 
 function estimateMessagesTokens(messages: LlmMessage[]): number {
   let chars = 0;
@@ -644,6 +674,20 @@ export class AgentRunner {
               paneId: ctx.paneId,
               focus: `已自动精简早期工具输出与图片，释放上下文空间…`
             });
+            if (inLoop) {
+              this.emit({
+                type: 'compacted',
+                paneId: ctx.paneId,
+                messageId,
+                stepIndex: totalSteps,
+                stage: 'prune',
+                inLoop: true,
+                summaryText: '',
+                compactedCount: pruned.prunedCount + offloaded.offloadedCount,
+                estimatedBefore: estBefore,
+                estimatedAfter: estAfterPrune
+              });
+            }
             return;
           }
         }
@@ -684,6 +728,10 @@ export class AgentRunner {
         this.emit({
           type: 'compacted',
           paneId: ctx.paneId,
+          messageId,
+          stepIndex: totalSteps,
+          stage: 'summary',
+          inLoop,
           summaryText,
           compactedCount: toSummarize.length,
           estimatedBefore: estBefore,
@@ -1296,6 +1344,10 @@ export class AgentRunner {
               record.result += feedback;
               res.output += feedback;
               if (hook.status === 'error') verificationError = 'after_file_edit: ' + hook.result;
+            }
+
+            if ('images' in res && Array.isArray(res.images) && res.images.length > 0) {
+              record.images = makeToolThumbnails(res.images);
             }
 
             this.emit({ type: 'tool_update', paneId: ctx.paneId, messageId, toolCall: { ...record } });

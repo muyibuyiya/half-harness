@@ -2386,6 +2386,7 @@ export const App: React.FC = () => {
                     : '右侧栏展开模式已切换为：向左挤占对话'
                 );
               }}
+              onOpenDrawer={() => setRightDrawerOpen(true)}
               onCloseDrawer={() => setRightDrawerOpen(false)}
               onAttachBrowserScreenshot={(dataUrl) => {
                 const targetPane = panesRef.current[0];
