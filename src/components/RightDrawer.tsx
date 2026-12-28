@@ -347,7 +347,7 @@ export const RightDrawer: React.FC<{
           });
         });
     } else {
-      // Keep drawer painted while OS window shrinks over the right edge, then collapse cleanly
+      // Keep drawer painted while OS window shrinks over the right edge, then collapse and unlock in the same layout commit
       void window.halfHarness
         .adjustRightDrawer('close', delta)
         .catch(() => undefined)
@@ -355,11 +355,7 @@ export const RightDrawer: React.FC<{
           if (outwardOpSeqRef.current !== seq) return;
           setVisualOpen(false);
           setIsMaximized(false);
-          requestAnimationFrame(() => {
-            if (outwardOpSeqRef.current === seq) {
-              onOutwardLockChange?.(false);
-            }
-          });
+          onOutwardLockChange?.(false);
         });
     }
   }, [isOpen, isOutwardWindowResize]);

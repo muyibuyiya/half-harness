@@ -36,7 +36,7 @@ export const TopTitleBar: React.FC<{
   canGoForward: boolean;
   sidebarOpen: boolean;
   rightDrawerOpen: boolean;
-  centerPaneMetrics?: { left: number; width: number } | null;
+  centerPaneRef?: React.RefObject<HTMLDivElement | null>;
   centerView: CenterViewMode;
   paneCount: number;
   runningCount: number;
@@ -63,7 +63,7 @@ export const TopTitleBar: React.FC<{
   canGoForward,
   sidebarOpen,
   rightDrawerOpen,
-  centerPaneMetrics,
+  centerPaneRef,
   centerView,
   paneCount,
   runningCount,
@@ -99,50 +99,58 @@ export const TopTitleBar: React.FC<{
   const leftFixedRef = useRef<HTMLDivElement | null>(null);
   const navRef = useRef<HTMLElement | null>(null);
   const rightControlsRef = useRef<HTMLDivElement | null>(null);
-  const [pillLayout, setPillLayout] = useState<{
-    pillLeft: number;
-    availableTitleWidth: number;
-  } | null>(null);
+  const titleBtnRef = useRef<HTMLButtonElement | null>(null);
+  const titleAvailRef = useRef<number>(180);
 
+  // Pure imperative DOM layout sync — zero React re-renders during fast border drags or sidebar slides
   useLayoutEffect(() => {
-    const recompute = () => {
+    const syncLayout = () => {
       const header = headerRef.current;
       const leftFixed = leftFixedRef.current;
       const nav = navRef.current;
       const rightEl = rightControlsRef.current;
       if (!header || !leftFixed || !nav || !rightEl) return;
       const hRect = header.getBoundingClientRect();
+      if (hRect.width <= 0) return;
       const leftEnd = leftFixed.getBoundingClientRect().right - hRect.left;
       const rightStart = rightEl.getBoundingClientRect().left - hRect.left;
       const pillW = nav.getBoundingClientRect().width;
+      const centerEl = centerPaneRef?.current;
+      const cRect = centerEl ? centerEl.getBoundingClientRect() : null;
       const idealCenter =
-        centerPaneMetrics && centerPaneMetrics.width > 0
-          ? centerPaneMetrics.left - hRect.left + centerPaneMetrics.width / 2
+        cRect && cRect.width > 0
+          ? cRect.left - hRect.left + cRect.width / 2
           : hRect.width / 2;
       const minLeft = leftEnd + 8;
       const maxLeft = Math.max(minLeft, rightStart - pillW - 10);
-      const nextPillLeft = Math.round(Math.min(Math.max(idealCenter - pillW / 2, minLeft), maxLeft));
-      const nextAvailTitle = Math.floor(nextPillLeft - leftEnd - 12);
-      setPillLayout((prev) =>
-        prev && prev.pillLeft === nextPillLeft && prev.availableTitleWidth === nextAvailTitle
-          ? prev
-          : { pillLeft: nextPillLeft, availableTitleWidth: nextAvailTitle }
-      );
+      const pillLeft = Math.round(Math.min(Math.max(idealCenter - pillW / 2, minLeft), maxLeft));
+      nav.style.left = `${pillLeft}px`;
+
+      const availTitle = Math.floor(pillLeft - leftEnd - 12);
+      titleAvailRef.current = availTitle;
+      const titleBtn = titleBtnRef.current;
+      if (titleBtn) {
+        const capped = Math.min(180, Math.max(0, availTitle));
+        if (capped < 64) {
+          titleBtn.style.display = 'none';
+        } else {
+          titleBtn.style.display = 'inline-flex';
+          titleBtn.style.maxWidth = `${capped}px`;
+        }
+      }
     };
-    recompute();
-    const ro = new ResizeObserver(recompute);
+    syncLayout();
+    const ro = new ResizeObserver(syncLayout);
     if (headerRef.current) ro.observe(headerRef.current);
     if (navRef.current) ro.observe(navRef.current);
     if (rightControlsRef.current) ro.observe(rightControlsRef.current);
-    window.addEventListener('resize', recompute);
+    if (centerPaneRef?.current) ro.observe(centerPaneRef.current);
+    window.addEventListener('resize', syncLayout);
     return () => {
       ro.disconnect();
-      window.removeEventListener('resize', recompute);
+      window.removeEventListener('resize', syncLayout);
     };
-  }, [centerPaneMetrics, sidebarOpen, rightDrawerOpen, paneCount, remote, availableUpdateVersion, gitBranch]);
-
-  const titleMaxWidth = pillLayout ? Math.min(180, Math.max(0, pillLayout.availableTitleWidth)) : 160;
-  const showTitle = editingTitle || titleMaxWidth >= 64;
+  }, [centerPaneRef, sidebarOpen, rightDrawerOpen, paneCount, remote, availableUpdateVersion, gitBranch, editingTitle]);
 
   useEffect(() => {
     void window.halfHarness.isWindowMaximized().then(setMaximized).catch(() => undefined);
@@ -258,14 +266,15 @@ export const TopTitleBar: React.FC<{
             }}
             className="no-drag relative z-20 rounded-lg px-2 py-0.5 text-[13px] font-medium outline-none"
             style={{
-              width: Math.max(120, Math.min(220, pillLayout ? pillLayout.availableTitleWidth : 180)),
+              width: Math.max(120, Math.min(220, titleAvailRef.current)),
               backgroundColor: 'var(--hh-card)',
               border: '1px solid var(--hh-accent)',
               color: 'var(--hh-fg)'
             }}
           />
-        ) : showTitle ? (
+        ) : (
           <button
+            ref={titleBtnRef}
             type="button"
             onClick={startEditingTitle}
             title={
@@ -276,7 +285,7 @@ export const TopTitleBar: React.FC<{
             className={`no-drag group inline-flex items-center gap-1.5 rounded-lg px-2 py-1 text-left text-[13px] font-medium transition ${
               canRenameTitle ? 'cursor-text' : 'cursor-default'
             }`}
-            style={{ color: 'var(--hh-fg)', maxWidth: titleMaxWidth }}
+            style={{ color: 'var(--hh-fg)' }}
             onMouseEnter={(e) => {
               if (canRenameTitle) e.currentTarget.style.backgroundColor = 'var(--hh-muted)';
             }}
@@ -292,19 +301,14 @@ export const TopTitleBar: React.FC<{
               />
             )}
           </button>
-        ) : null}
+        )}
       </div>
 
-      {/* Center: Segmented View Switch centered over the chat workspace (clamped cleanly within titlebar bounds) */}
+      {/* Center: Segmented View Switch centered over the chat workspace (imperatively positioned, zero re-render lag) */}
       <div className="pointer-events-none absolute inset-0 flex items-center">
         <nav
           ref={navRef}
-          className="no-drag pointer-events-auto hh-segmented text-[11.5px]"
-          style={
-            pillLayout
-              ? { position: 'absolute', left: pillLayout.pillLeft }
-              : { marginInline: 'auto' }
-          }
+          className="no-drag pointer-events-auto hh-segmented absolute text-[11.5px]"
         >
           {(
             [
