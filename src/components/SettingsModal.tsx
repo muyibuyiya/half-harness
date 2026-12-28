@@ -183,8 +183,8 @@ export const SettingsModal: React.FC<{
         title: locale === 'en-US' ? 'Agents & Collab' : locale === 'ja-JP' ? 'エージェントと協調' : locale === 'zh-TW' ? '智能體與協作' : '智能体与协作',
         items: [
           { id: 'prompts' as SettingsTab, label: t('set.prompts'), icon: SlidersHorizontal, keywords: '内置提示词 方案 标准工程 代码审查 prompts' },
-          { id: 'orchestrator' as SettingsTab, label: t('set.orchestrator'), icon: Crown, keywords: '编排 规划模型 执行模型 轻量 协奏建议 智能推荐 suggestions orchestrator' },
-          { id: 'ensemble' as SettingsTab, label: t('set.ensemble'), icon: ArrowRightLeft, keywords: '多模型协同 分屏 总线 熔断 白板 ensemble' },
+          { id: 'orchestrator' as SettingsTab, label: t('set.orchestrator'), icon: Crown, keywords: '编排 规划模型 执行模型 轻量 orchestrator' },
+          { id: 'ensemble' as SettingsTab, label: t('set.ensemble'), icon: ArrowRightLeft, keywords: '多模型协同 分屏 总线 熔断 白板 协奏模型池 协奏建议 智能推荐 suggestions ensemble' },
           { id: 'skills' as SettingsTab, label: t('set.skills'), icon: BookOpen, keywords: 'skills commands 技能包 自定义指令 斜杠' },
           { id: 'permissions' as SettingsTab, label: t('set.permissions'), icon: Shield, keywords: '审批 只读 自动 hooks 白名单 黑名单 permissions' }
         ]

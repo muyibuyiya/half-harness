@@ -23,14 +23,6 @@ export const OrchestratorSettingsTab: React.FC<{
           {t('set.orchestratorDesc')}
         </p>
       </div>
-      <WorkerPool
-        config={config}
-        update={(workerPool) => void onUpdateConfig({ ensemble: { ...config.ensemble, workerPool } })}
-      />
-      <SuggestionSettings
-        value={config.ensemble}
-        update={(ensemble) => void onUpdateConfig({ ensemble })}
-      />
 
       <div
         className="rounded-2xl"
@@ -271,6 +263,15 @@ export const EnsembleSettingsTab: React.FC<{
           />
         </div>
       </div>
+
+      <WorkerPool
+        config={config}
+        update={(workerPool) => void onUpdateConfig({ ensemble: { ...config.ensemble, workerPool } })}
+      />
+      <SuggestionSettings
+        value={config.ensemble}
+        update={(ensemble) => void onUpdateConfig({ ensemble })}
+      />
     </div>
   );
 };
