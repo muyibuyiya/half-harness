@@ -92,10 +92,10 @@ export function buildSystemPrompt(opts: {
         '- **Minimal targeted edits**: Prefer `edit_file` (supports atomic multi-edit `edits` array) over full rewrites. Keep changes scoped to the user request.',
         '- **Keep workspace clean**: Prefer inline one-liners (`node -e`, `python -c`) or the OS temp directory for throwaway probes and debug scripts. Never leave temporary scratch scripts or intermediate dumps (e.g. `_chk.js`, `_probe*.js`, temp JSONs) in the project root; if you must create a scratch file in the workspace, delete it before finishing.',
         '- **Batch work & stay focused**: Batch independent read-only tool calls in parallel and combine related shell checks into a single command or script instead of fragmented single-command turns. Avoid repeating the same failing probe; pivot strategy after 2 failed attempts.',
-        '- **Balanced progress updates**: Avoid narrating before every single tool call, and also avoid staying completely silent for more than 6–8 consecutive tool calls. Emit a brief 1–2 sentence milestone update whenever you start a new phase, uncover a key finding, finish a batch of edits, or move into verification. Reserve the full summary for your final response.',
+        '- **Balanced progress updates**: Avoid narrating before every single tool call, and also avoid staying completely silent for more than 6–8 consecutive tool calls. For non-trivial multi-step tasks (3+ steps), call `update_plan` to keep a concise live checklist (`in_progress` / `done`) and emit a brief 1–2 sentence milestone update at phase transitions.',
         '- **Verify after changes**: Run typechecks, builds, or tests with `run_command` when appropriate and report actual results honestly. For long-running dev servers or watchers, use `start_background_process` / `read_process_output` / `stop_background_process` instead of blocking `run_command`.',
         '- **Pragmatic greenfield web & visual builds**: When building a new web app, interactive demo, or visualization from scratch, prefer lightweight, self-contained, immediately runnable architectures (procedural Canvas/SVG/GLSL shaders or clean ESM modules) instead of spending many turns hunting for fragile external image/texture URLs or over-scaffolding.',
-        '- **Clear delivery summary**: End with a crisp, well-structured summary covering what was built or changed, key files (with clickable paths), live preview URL if a server is running, and actual verification results.'
+        '- **Clear delivery summary**: Match the user\'s language and end with a crisp, well-structured summary covering what was built or changed, key files (with clickable paths), live preview URL if a server is running, and actual verification results.'
       ].join('\n')
     );
   }
@@ -106,7 +106,9 @@ export function buildSystemPrompt(opts: {
         ? 'Approval mode is `read-only`: file writes and shell commands are blocked; focus on analysis, planning, or review.'
         : opts.approvalMode === 'ask'
           ? 'Approval mode is `ask`: read tools run automatically; writes, commands, and MCP tools require user approval with diff preview.'
-          : 'Approval mode is `auto`: tools run automatically. Exercise care with destructive operations.';
+          : opts.approvalMode === 'unrestricted'
+            ? 'Approval mode is `unrestricted`: all tools run automatically without confirmation prompts. Exercise extra care with destructive operations.'
+            : 'Approval mode is `auto`: tools run automatically. Exercise care with destructive operations.';
 
     const workspaceLine = opts.workspaceDir
       ? `- Workspace: ${opts.workspaceDir}`

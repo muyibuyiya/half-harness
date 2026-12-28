@@ -150,7 +150,8 @@ export const BUILTIN_TOOLS: ToolDefinition[] = [
   },
   {
     name: 'run_command',
-    description: 'Execute a shell command in the workspace directory and stream stdout/stderr.',
+    description:
+      'Execute a shell command in the workspace directory and stream stdout/stderr. On Windows this runs in PowerShell 5.1 (use `;` instead of `&&`/`||` and avoid POSIX-only flags).',
     risk: 'exec',
     source: 'builtin',
     inputSchema: {
@@ -294,7 +295,8 @@ export const BUILTIN_TOOLS: ToolDefinition[] = [
   },
   {
     name: 'browser_open',
-    description: 'Open a URL in the embedded Chromium browser panel (respects user URL allow/deny rules).',
+    description:
+      'Open a URL in the embedded Chromium browser panel (visible to the user; respects URL allow/deny rules). Prefer this over external Chrome/Playwright scripts when previewing or verifying local web apps.',
     risk: 'read',
     source: 'builtin',
     inputSchema: {
