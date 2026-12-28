@@ -2,6 +2,21 @@
 
 [README](./README.md) · [路线图 / Roadmap](./ROADMAP.md) · [Downloads / 下载](https://github.com/muyibuyiya/half-harness/releases)
 
+## [1.3.3](https://github.com/muyibuyiya/half-harness/releases/tag/v1.3.3)
+
+- **远程控制（邀请制）正式内置**：Windows 正式版直接集成 Unified Relay v2 远程控制能力（保持 `stable` 稳定更新通道与邀请码准入机制），并附带本地可视化 WPF 邀请码生成器与设备管理工具（`scripts/remote-beta/relay/invite-manager.cmd`）。
+- **实验室 → 模型验真与能力体检**：集成源自 MIT 开源项目 `dubias / ModelTrace` 的数字分布指纹算法与 90 款模型 / 17 个家族参考库，支持防中转站掺水/替换验真、自建官方本地基线、历史对比，以及连接速度、工具调用、深度思考链、Prompt Cache、视觉与长上下文防截断体检。
+- **设置侧栏 5 组重排与「设备存储」管理**：设置导航重构为「偏好设置 / 模型与用量 / 智能体与协作 / 工具与系统 / 实验室与诊断」；新增「设备存储」页，提供本地多色分段占用条、一键清理已归档对话/检查点快照/应用缓存与浏览数据目录。
+- **插件市场重构与过程时间线增强**：
+  - 插件页拆分为「插件市场 / 本机兼容 / 已安装」三 Tab，支持分类筛选、跨端同名扩展自动聚合去重、卡片排版清理与插件详情弹窗；
+  - 过程时间线新增内联「已查看 N 张图像」缩略图画廊（含 `read_file` 原生看图 + 轻量 JPEG 缩略图 + 灯箱）与「上下文已自动压缩/精简」持久化里程碑节点；
+  - 右侧栏改为全程 `overflow-hidden` 丝滑滑入动画，有活跃标签或后台任务时收起自动保留 44px 略缩停靠条（悬停预览摘要、点击直达、一键隐藏）。
+- **日常交互与统计精细打磨**：
+  - 支持双层上下文容量选择（模型配置物理校准 + 输入框上下文圆环当前会话切换，直通进度环与 80% 自动压缩）；
+  - 缓存命中率对齐 Magpie 严谨口径（区分显式 `0` 命中与未上报字段，分母自动剔除未上报缓存的旧记录）；
+  - 长用户消息默认折叠（超 180px 收起至 6 行 + 全主题渐隐遮罩，展开限高 420px 可滚动）；撤回消息同步回填附带图片；`PopoverMenu` 顶层 Portal 定位防滚动裁切；修复输入框下一句预测被思考额度截断与取消锁死问题；内置提示词新增工作区整洁规范。
+- **Invite-only Remote Control, Model Verification Lab, Device Storage & UX polish**: bundled invite-only Unified Relay v2 remote control into formal Windows releases alongside a native WPF invite manager; added Lab Model Verification (90-model / 17-family MIT fingerprint bank + capability probes + local baselines), Device Storage breakdown & cleanup, 5-group Settings reorganization, 3-tab Plugins Marketplace with deduplicated local scans, inline timeline image gallery & auto-compaction markers, smooth RightDrawer slide animation with 44px collapsed Slim Rail, dual-layer context window selector, Magpie-aligned cache hit rate, collapsible long user messages, revert image restoration, portaled `PopoverMenu`, and fixed composer input prediction.
+
 ## [1.3.2](https://github.com/muyibuyiya/half-harness/releases/tag/v1.3.2)
 
 - **Codex 风格交错过程时间线**：任务执行中阶段旁白原地保留不再闪现消失（修复 `step_end` 与 `tool_start` 之间的旁白去重），相邻工具自动归并为单行胶囊（如 `已运行 4 条命令`）；任务完成后整段过程自动折叠为一行 `已工作 Xm Xs · N 步 >`，正文仅展示干净的最终结论；系统提示词采用正向平衡的过程汇报节奏（避免过度刷屏或连续沉默）与批量探测引导。
