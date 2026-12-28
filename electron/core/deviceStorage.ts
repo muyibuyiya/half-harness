@@ -269,8 +269,21 @@ async function asyncDirSizeBounded(
   return { bytes, partial };
 }
 
+function normalizeComparePath(p: string): string {
+  const resolved = path.resolve(p).replace(/[\\/]+$/, '');
+  return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
+}
+
+function isInsideDir(targetPath: string, rootDir: string): boolean {
+  const t = normalizeComparePath(targetPath);
+  const r = normalizeComparePath(rootDir);
+  if (!t || !r) return false;
+  return t === r || t.startsWith(r + path.sep);
+}
+
 export async function scanProjectStorage(
-  storeData: WorkspaceStoreData
+  storeData: WorkspaceStoreData,
+  roots?: { defaultProjectsDir?: string; defaultScratchDir?: string }
 ): Promise<ProjectStorageItem[]> {
   const convCountByProj = new Map<string, number>();
   for (const c of storeData.conversations) {
@@ -278,14 +291,30 @@ export async function scanProjectStorage(
     convCountByProj.set(c.projectId, (convCountByProj.get(c.projectId) ?? 0) + 1);
   }
 
+  const rootDirs: string[] = [];
+  for (const raw of [roots?.defaultProjectsDir, roots?.defaultScratchDir]) {
+    if (!raw || !raw.trim()) continue;
+    const norm = normalizeComparePath(raw);
+    if (!rootDirs.some((d) => normalizeComparePath(d) === norm)) {
+      rootDirs.push(raw);
+    }
+  }
+
+  const linkedPathSet = new Set<string>();
   const items: ProjectStorageItem[] = [];
   for (const proj of storeData.projects) {
     const exists = Boolean(proj.path && existsSync(proj.path));
+    if (proj.path) linkedPathSet.add(normalizeComparePath(proj.path));
+    const inManagedRoot = proj.path
+      ? rootDirs.some((r) => isInsideDir(proj.path, r))
+      : false;
+    const category: ProjectStorageItem['category'] = inManagedRoot ? 'linked' : 'external';
     if (!exists) {
       items.push({
         id: proj.id,
         name: proj.name,
         path: proj.path,
+        category,
         exists: false,
         bytes: 0,
         partial: false,
@@ -298,11 +327,43 @@ export async function scanProjectStorage(
       id: proj.id,
       name: proj.name,
       path: proj.path,
+      category,
       exists: true,
       bytes,
       partial,
       conversationCount: convCountByProj.get(proj.id) ?? 0
     });
+  }
+
+  // Scan 1st-level unlinked subdirectories inside defaultProjectsDir & defaultScratchDir
+  const seenUnlinked = new Set<string>();
+  for (const rootDir of rootDirs) {
+    if (!existsSync(rootDir)) continue;
+    let entries;
+    try {
+      entries = await readdir(rootDir, { withFileTypes: true });
+    } catch {
+      continue;
+    }
+    for (const ent of entries) {
+      if (!ent.isDirectory() || ent.isSymbolicLink()) continue;
+      if (ent.name.startsWith('.') || ent.name === 'node_modules') continue;
+      const fullPath = path.join(rootDir, ent.name);
+      const norm = normalizeComparePath(fullPath);
+      if (linkedPathSet.has(norm) || seenUnlinked.has(norm)) continue;
+      seenUnlinked.add(norm);
+      const { bytes, partial } = await asyncDirSizeBounded(fullPath);
+      items.push({
+        id: `unlinked:${norm}`,
+        name: ent.name,
+        path: fullPath,
+        category: 'unlinked',
+        exists: true,
+        bytes,
+        partial,
+        conversationCount: 0
+      });
+    }
   }
 
   return items.sort((a, b) => b.bytes - a.bytes);

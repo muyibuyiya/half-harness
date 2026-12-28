@@ -1108,6 +1108,7 @@ export interface ProjectStorageItem {
   id: string;
   name: string;
   path: string;
+  category: 'linked' | 'unlinked' | 'external';
   exists: boolean;
   bytes: number;
   partial: boolean;

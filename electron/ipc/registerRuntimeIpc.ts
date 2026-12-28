@@ -147,9 +147,13 @@ export function registerRuntimeIpc(deps: RuntimeIpcDeps): void {
     scanDeviceStorage(app.getPath('userData'), getWorkspaceStore().getData())
   );
 
-  ipcMain.handle('storage:scanProjects', () =>
-    scanProjectStorage(getWorkspaceStore().getData())
-  );
+  ipcMain.handle('storage:scanProjects', () => {
+    const cfg = getConfig();
+    return scanProjectStorage(getWorkspaceStore().getData(), {
+      defaultProjectsDir: cfg.defaultProjectsDir,
+      defaultScratchDir: cfg.defaultScratchDir
+    });
+  });
 
   ipcMain.handle('storage:clean', (_event, action: StorageCleanAction) => {
     const store = getWorkspaceStore();
