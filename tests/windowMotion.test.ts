@@ -122,4 +122,25 @@ describe('Windows drawer and interactive resize', () => {
     vi.advanceTimersByTime(700);
     expect(shapes).toEqual([1100, 0]);
   });
+  it('excludes Windows thickFrame invisible left/right/bottom insets from setShape clip rects', async () => {
+    vi.useFakeTimers();
+    const bounds = { x: 100, y: 60, width: 1116, height: 808 };
+    const recordedRects: Array<{ x: number; y: number; width: number; height: number } | undefined> = [];
+    const win = Object.assign(new EventEmitter(), {
+      webContents: Object.assign(new EventEmitter(), { send: vi.fn(), getZoomFactor: () => 1 }),
+      getBounds: () => ({ ...bounds }),
+      // Simulate Windows 11 thickFrame 8px invisible border on left, right, and bottom
+      getContentBounds: () => ({ x: bounds.x + 8, y: bounds.y, width: bounds.width - 16, height: bounds.height - 8 }),
+      getMinimumSize: () => [960, 620],
+      setBounds: vi.fn((next: typeof bounds) => Object.assign(bounds, next)),
+      setShape: vi.fn((rects: typeof bounds[]) => recordedRects.push(rects[0])),
+      isMaximized: () => false, isDestroyed: () => false, isFullScreen: () => false, isMinimized: () => false
+    });
+    const motion = new WindowMotion(win as unknown as BrowserWindow, true);
+    const res = await Promise.resolve(motion.adjust(true, 448, area, false));
+    expect(recordedRects[0]).toEqual({ x: 8, y: 0, width: 1100, height: 800 });
+    motion.reveal(res.reveal!);
+    vi.advanceTimersByTime(320);
+    expect(recordedRects.at(-1)).toBeUndefined();
+  });
 });

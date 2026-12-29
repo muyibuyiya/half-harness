@@ -58,8 +58,15 @@ export class WindowMotion {
   private clip(width: number, height: number) {
     if (!this.canClip || this.win.isDestroyed()) return;
     try {
+      const bounds = this.win.getBounds();
+      const content = this.win.getContentBounds();
+      const insetX = Math.max(0, Math.round(content.x - bounds.x));
+      const insetY = Math.max(0, Math.round(content.y - bounds.y));
+      const frameW = Math.max(0, Math.round(bounds.width - content.width));
+      const clipH = Math.max(1, Math.round(content.height || height));
       this.visibleWidth = Math.max(1, Math.round(width));
-      this.win.setShape([{ x: 0, y: 0, width: this.visibleWidth, height }]);
+      const clipW = Math.max(1, this.visibleWidth - frameW);
+      this.win.setShape([{ x: insetX, y: insetY, width: clipW, height: clipH }]);
       this.clipped = true;
     } catch {
       this.canClip = false;
