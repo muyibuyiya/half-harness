@@ -73,7 +73,8 @@ export const TopTitleBar: React.FC<{
   canGoForward: boolean;
   sidebarOpen: boolean;
   rightDrawerOpen: boolean;
-  rightDrawerWidth?: number;
+  drawerInset: number;
+  lockedTitleViewport?: number;
   centerView: CenterViewMode;
   paneCount: number;
   runningCount: number;
@@ -102,7 +103,8 @@ export const TopTitleBar: React.FC<{
   canGoForward,
   sidebarOpen,
   rightDrawerOpen,
-  rightDrawerWidth = 440,
+  drawerInset,
+  lockedTitleViewport,
   centerView,
   paneCount,
   runningCount,
@@ -486,139 +488,15 @@ export const TopTitleBar: React.FC<{
           <button className="hh-segmented-item px-2 py-[3px]" title={presetLabels[locale].title} aria-label={presetLabels[locale].title} onClick={onPresets}><Layers size={14}/></button>
         </nav>
 
-        {/* Right flank: equal flex-1 width to left flank so segmented bar sits dead-center over chat pane */}
-        <div className="flex min-w-0 flex-1 items-center justify-end">
-          {!rightDrawerOpen && (
-            <>
-        <div className="no-drag flex shrink-0 items-center gap-1.5 pr-2">
-          {remote && (
-            <button type="button" title="管理远程控制" onClick={onOpenRemote}
-              className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-semibold"
-              style={{backgroundColor:'var(--hh-accent-soft)',color:'var(--hh-accent)'}}>
-              <Smartphone size={13}/>{remote}
-            </button>
-          )}
-          {availableUpdateVersion && onOpenUpdateSettings && (
-            <button
-              type="button"
-              onClick={onOpenUpdateSettings}
-              title={`检测到新版本 v${availableUpdateVersion}，点击查看更新详情`}
-              className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-semibold transition hover:opacity-90"
-              style={{
-                backgroundColor: 'var(--hh-accent-soft)',
-                color: 'var(--hh-accent)'
-              }}
-            >
-              <Download className="h-3 w-3" />
-              <span>v{availableUpdateVersion}</span>
-            </button>
-          )}
-          {gitBranch && (
-            <button
-              type="button"
-              onClick={onOpenGitPanel}
-              title={`当前 Git 分支：${gitBranch}${gitDirtyCount ? `（${gitDirtyCount} 个未提交改动）` : ''}`}
-              className="hh-btn-secondary hidden max-w-[150px] px-2.5 py-1 text-[11px] lg:inline-flex"
-            >
-              <GitBranch className="h-3 w-3 shrink-0" style={{ color: 'var(--hh-accent)' }} />
-              <span className="hh-code-font truncate">{gitBranch}</span>
-              {gitDirtyCount > 0 && (
-                <span
-                  className="tabular-nums rounded-full px-1 text-[10px]"
-                  style={{ backgroundColor: 'var(--hh-amber-bg)', color: 'var(--hh-amber)' }}
-                >
-                  {gitDirtyCount}
-                </span>
-              )}
-            </button>
-          )}
-
-          {(runningCount > 0 || paneCount > 1) && (
-            <button
-              type="button"
-              onClick={onOpenCollabDrawer}
-              className="hh-btn-secondary px-2.5 py-1 text-[11px]"
-              style={
-                runningCount > 0
-                  ? {
-                      backgroundColor: 'var(--hh-accent-soft)',
-                      borderColor: 'transparent',
-                      color: 'var(--hh-accent)'
-                    }
-                  : undefined
-              }
-            >
-              <Activity className={`h-3 w-3 ${runningCount > 0 ? 'animate-pulse' : ''}`} />
-              <span>
-                {runningCount > 0
-                  ? `${runningCount} ${t('top.running')}`
-                  : `${t('top.ensemble')} ${paneCount} ${t('top.seats')}`}
-              </span>
-            </button>
-          )}
-
-          {centerView === 'ensemble' && paneCount < 4 && (
-            <button
-              type="button"
-              onClick={onAddSplitPane}
-              className="hh-btn-secondary px-2.5 py-1 text-[11px]"
-            >
-              <Plus className="h-3 w-3" />
-              {t('top.addPane')}
-            </button>
-          )}
-
-          <button
-            type="button"
-            onClick={onToggleRightDrawer}
-            title={t('top.toggleDrawer')}
-            className="hh-btn-icon !rounded-full"
-          >
-            <PanelToggleIcon side="right" open={rightDrawerOpen} />
-          </button>
-        </div>
-
-        {!isMac && (
-          <>
-            <span className="h-4 w-px" style={{ backgroundColor: 'var(--hh-divider)' }} />
-
-            <div className="no-drag flex shrink-0 items-center">
-              <button
-                type="button"
-                aria-label="最小化"
-                onClick={() => void window.halfHarness.minimizeWindow()}
-                className="hh-win-btn"
-              >
-                <Minus className="h-3.5 w-3.5" />
-              </button>
-              <button
-                type="button"
-                aria-label={maximized ? '还原窗口' : '最大化'}
-                onClick={() => void window.halfHarness.toggleMaximizeWindow()}
-                className="hh-win-btn"
-              >
-                {maximized ? <Copy className="h-3 w-3" /> : <Square className="h-3 w-3" />}
-              </button>
-              <button
-                type="button"
-                aria-label="关闭窗口"
-                onClick={() => void window.halfHarness.closeWindow()}
-                className="hh-win-btn hh-win-close"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-          </>
-        )}
-            </>
-          )}
-        </div>
-      </div>
-
-      {rightDrawerOpen && (
+        {/* Both flanks share the spare space. During native motion only the
+            right flank absorbs viewport changes, keeping the nav stationary. */}
         <div
-          className="flex shrink-0 items-center justify-end"
-          style={{ width: Math.max(260, rightDrawerWidth + 8) }}
+          className="flex grow shrink-0 items-center justify-end"
+          style={{
+            flexBasis: lockedTitleViewport === undefined
+              ? drawerInset
+              : `max(0px, calc(100vw - ${lockedTitleViewport}px))`
+          }}
         >
           <div className="no-drag flex shrink-0 items-center gap-1.5 pr-2">
             {remote && (
@@ -662,46 +540,60 @@ export const TopTitleBar: React.FC<{
                 )}
               </button>
             )}
-            {runningCount > 0 && (
+
+            {(runningCount > 0 || paneCount > 1) && (
               <button
                 type="button"
                 onClick={onOpenCollabDrawer}
-                title="查看运行中的并行 Agent"
-                className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium"
-                style={{
-                  backgroundColor: 'var(--hh-accent-soft)',
-                  color: 'var(--hh-accent)'
-                }}
+                title={runningCount > 0 ? `${runningCount} ${t('top.running')}` : t('top.ensemble')}
+                className="hh-btn-secondary px-2.5 py-1 text-[11px]"
+                style={
+                  runningCount > 0
+                    ? {
+                        backgroundColor: 'var(--hh-accent-soft)',
+                        borderColor: 'transparent',
+                        color: 'var(--hh-accent)'
+                      }
+                    : undefined
+                }
               >
-                <Activity className="h-3 w-3 animate-pulse" />
-                <span>{runningCount}</span>
+                <Activity className={`h-3 w-3 ${runningCount > 0 ? 'animate-pulse' : ''}`} />
+                <span>
+                  {runningCount > 0
+                    ? (rightDrawerOpen ? runningCount : `${runningCount} ${t('top.running')}`)
+                    : `${t('top.ensemble')} ${paneCount} ${t('top.seats')}`}
+                </span>
               </button>
             )}
-            {centerView === 'ensemble' && (
+
+            {centerView === 'ensemble' && paneCount < 4 && (
               <button
                 type="button"
                 onClick={onAddSplitPane}
-                title="新增协奏分屏"
-                className="hh-btn-icon"
+                title={t('top.addPane')}
+                className={rightDrawerOpen ? 'hh-btn-icon' : 'hh-btn-secondary px-2.5 py-1 text-[11px]'}
               >
-                <Plus className="h-3.5 w-3.5" />
+                <Plus className="h-3 w-3" />
+                {!rightDrawerOpen && t('top.addPane')}
               </button>
             )}
+
             <button
               type="button"
               onClick={onToggleRightDrawer}
               title={t('top.toggleDrawer')}
-              className="hh-btn-icon"
-              style={{
-                color: rightDrawerOpen ? 'var(--hh-fg)' : undefined
-              }}
+              aria-expanded={rightDrawerOpen}
+              style={{ color: rightDrawerOpen ? 'var(--hh-fg)' : undefined }}
+              className="hh-btn-icon !rounded-full"
             >
               <PanelToggleIcon side="right" open={rightDrawerOpen} />
             </button>
           </div>
+
           {!isMac && (
             <>
               <span className="h-4 w-px" style={{ backgroundColor: 'var(--hh-divider)' }} />
+
               <div className="no-drag flex shrink-0 items-center">
                 <button
                   type="button"
@@ -731,7 +623,7 @@ export const TopTitleBar: React.FC<{
             </>
           )}
         </div>
-      )}
+      </div>
     </header>
   );
 };
