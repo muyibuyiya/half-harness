@@ -42,6 +42,7 @@ import {
 } from 'lucide-react';
 import { copyImageDataUrl, downloadImageDataUrl } from '../utils/imageActions';
 import { formatCompactTokens } from '../utils/formatTokens';
+import { projectContextOccupancy } from '../../shared/tokenEstimate';
 import { useI18n } from '../i18n';
 import type {
   ApprovalDecision,
@@ -271,7 +272,7 @@ export const FloatingComposer: React.FC<{
     pane.endpointId, pane.protocol, pane.model, pane.reasoningEffort, pane.approvalMode, pane.executionMode,
     pane.contextWindowOverride, pane.promptProfileId, pane.role, sharedBoard, projectMemory, config, compact, inspecting]);
 
-  const liveStepInputTokens = useMemo(() => {
+  const liveStepAnchor = useMemo(() => {
     for (let i = pane.messages.length - 1; i >= 0; i--) {
       const m = pane.messages[i];
       if (m.isCompactionSummary) return null;
@@ -279,26 +280,39 @@ export const FloatingComposer: React.FC<{
       if (m.traceSteps && m.traceSteps.length > 0) {
         for (let j = m.traceSteps.length - 1; j >= 0; j--) {
           const tIn = m.traceSteps[j].inputTokens;
-          if (typeof tIn === 'number' && tIn > 0) return tIn;
+          if (typeof tIn === 'number' && tIn > 0) {
+            return { key: `${conversationId ?? ''}:${pane.id}:${m.id}:step:${j}`, inputTokens: tIn };
+          }
         }
       }
       if (typeof m.usage?.inputTokens === 'number' && m.usage.inputTokens > 0 && (m.usage.steps ?? 1) <= 1) {
-        return m.usage.inputTokens;
+        return { key: `${conversationId ?? ''}:${pane.id}:${m.id}:usage`, inputTokens: m.usage.inputTokens };
       }
     }
     return null;
-  }, [pane.messages]);
+  }, [pane.messages, conversationId, pane.id]);
 
+  const anchorSampleRef = useRef<{ key: string; surfaceTokens: number } | null>(null);
   const ctxWin = contextSnap?.contextWindow;
   const staticEst = contextSnap?.totalTokens;
-  const liveDelta =
-    liveStepInputTokens != null && staticEst != null && liveStepInputTokens > staticEst
-      ? liveStepInputTokens - staticEst
-      : 0;
+  if (!liveStepAnchor) {
+    anchorSampleRef.current = null;
+  } else if (staticEst != null && anchorSampleRef.current?.key !== liveStepAnchor.key) {
+    anchorSampleRef.current = { key: liveStepAnchor.key, surfaceTokens: staticEst };
+  }
+
   const totalEst =
-    liveStepInputTokens != null
-      ? Math.max(staticEst ?? 0, liveStepInputTokens)
-      : staticEst;
+    staticEst != null
+      ? projectContextOccupancy({
+          currentSurfaceTokens: staticEst,
+          anchorInputTokens: liveStepAnchor?.inputTokens,
+          anchorSurfaceTokens: anchorSampleRef.current?.surfaceTokens
+        })
+      : (liveStepAnchor?.inputTokens ?? null);
+  const liveDelta =
+    totalEst != null && staticEst != null && totalEst > staticEst
+      ? totalEst - staticEst
+      : 0;
   const usedPct = ctxWin && totalEst != null
     ? Math.min(100, Math.round((totalEst / ctxWin) * 1000) / 10)
     : null;
