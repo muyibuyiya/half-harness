@@ -88,15 +88,13 @@ function makeToolThumbnails(images: ImageAttachment[]): ImageAttachment[] {
   });
 }
 
-function estimateMessagesTokens(messages: LlmMessage[]): number {
-  let chars = 0;
-  for (const m of messages) {
-    chars += (m.content?.length ?? 0) + (m.reasoningContent?.length ?? 0);
-    if (m.images?.length) chars += m.images.length * 4000; // rough vision token budget
-    if (m.toolCalls?.length) chars += JSON.stringify(m.toolCalls).length;
-  }
-  return Math.round(chars / 3.2);
-}
+import {
+  computeCompactionThreshold,
+  estimateMessagesTokens,
+  estimateTextTokens,
+  estimateToolsTokens,
+  projectContextOccupancy
+} from '../../shared/tokenEstimate';
 
 export class WorkerAuthorizationError extends Error {
   constructor() {
@@ -652,11 +650,24 @@ export class AgentRunner {
           ? ctx.contextWindowOverride
           : undefined;
       const contextWindow = sessionOverride || modelMeta?.contextWindow || catalogMeta?.contextWindow || 200_000;
+      const compactionThreshold = computeCompactionThreshold(contextWindow);
+      let anchorInputTokens: number | null = null;
+      let anchorSurfaceTokens: number | null = null;
+      const estimateCurrentSurfaceTokens = () =>
+        estimateMessagesTokens(workingMessages) +
+        estimateTextTokens(basePrompt) +
+        estimateToolsTokens(allTools);
+      const getProjectedContextTokens = () =>
+        projectContextOccupancy({
+          currentSurfaceTokens: estimateCurrentSurfaceTokens(),
+          anchorInputTokens,
+          anchorSurfaceTokens
+        });
       let messagesReplaced = false;
       const runAutoCompactionIfNeeded = async (inLoop: boolean) => {
         if (endpoint.protocol === 'local-cli') return;
-        const estBefore = estimateMessagesTokens(workingMessages) + Math.ceil(basePrompt.length / 3.5);
-        if (estBefore <= contextWindow * 0.8 || workingMessages.length <= 6) return;
+        const estBefore = getProjectedContextTokens();
+        if (estBefore <= compactionThreshold || workingMessages.length <= 6) return;
 
         // Stage 1: Zero-cost lossless pruning of oversized older tool outputs + image offload
         const pruned = pruneOversizedToolResults(workingMessages, {
@@ -667,8 +678,8 @@ export class AgentRunner {
         if (pruned.prunedCount > 0 || offloaded.offloadedCount > 0) {
           workingMessages = offloaded.messages;
           if (inLoop) messagesReplaced = true;
-          const estAfterPrune = estimateMessagesTokens(workingMessages) + Math.ceil(basePrompt.length / 3.5);
-          if (estAfterPrune <= contextWindow * 0.75) {
+          const estAfterPrune = getProjectedContextTokens();
+          if (estAfterPrune <= Math.floor(compactionThreshold * 0.92)) {
             this.emit({
               type: 'focus',
               paneId: ctx.paneId,
@@ -724,7 +735,7 @@ export class AgentRunner {
           ...tail
         ];
         if (inLoop) messagesReplaced = true;
-        const estAfter = estimateMessagesTokens(workingMessages);
+        const estAfter = getProjectedContextTokens();
         this.emit({
           type: 'compacted',
           paneId: ctx.paneId,
@@ -742,8 +753,7 @@ export class AgentRunner {
       const needsAutoCompaction = () =>
         endpoint.protocol !== 'local-cli' &&
         workingMessages.length > 6 &&
-        estimateMessagesTokens(workingMessages) + Math.ceil(basePrompt.length / 3.5) >
-          contextWindow * 0.8;
+        getProjectedContextTokens() > compactionThreshold;
 
       if (needsAutoCompaction()) {
         await runAutoCompactionIfNeeded(false);
@@ -873,6 +883,10 @@ export class AgentRunner {
           : basePrompt;
         const replaceMessagesThisStep = messagesReplaced;
         messagesReplaced = false;
+        const preTurnSurfaceTokens =
+          estimateMessagesTokens(workingMessages) +
+          estimateTextTokens(systemPrompt) +
+          estimateToolsTokens(allTools);
         let turn;
         try {
           turn = await inference.turn(
@@ -985,6 +999,10 @@ export class AgentRunner {
 
         if (turn.usage) {
           reportedSteps++;
+          if (turn.usage.inputTokens > 0) {
+            anchorInputTokens = turn.usage.inputTokens;
+            anchorSurfaceTokens = preTurnSurfaceTokens;
+          }
           totalInputTokens += turn.usage.inputTokens;
           totalOutputTokens += turn.usage.outputTokens;
           if (typeof turn.usage.cachedInputTokens === 'number') {

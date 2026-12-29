@@ -2,6 +2,7 @@ import { allowedModel } from '../../shared/team';
 import type { PaneRunContext } from './agent';
 import type { ModelCatalog } from './catalog';
 import type { HarnessConfig, ToolDefinition } from './types';
+import { estimateTextTokens, estimateToolsTokens } from '../../shared/tokenEstimate';
 import { getAllowedEfforts, inferReasoningProfile } from './reasoning';
 import { runtimeLimits } from '../../shared/runtimeLimits';
 import { leastAuthority } from './policy';
@@ -118,12 +119,8 @@ export function contextUsage(
   model: string,
   reportedRunTokens: { inputTokens: number; outputTokens: number; reportedSteps: number } | null
 ) {
-  const systemTokens = Math.round(systemPrompt.length / 3.2);
-  const toolTokens = Math.round(
-    JSON.stringify(
-      tools.map(({ name, description, inputSchema }) => ({ name, description, inputSchema }))
-    ).length / 3.2
-  );
+  const systemTokens = estimateTextTokens(systemPrompt);
+  const toolTokens = estimateToolsTokens(tools);
   const estimatedTokens = historyTokens + systemTokens + toolTokens;
   return {
     model,

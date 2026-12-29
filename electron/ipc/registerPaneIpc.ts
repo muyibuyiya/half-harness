@@ -1,6 +1,11 @@
 import { AssistantService } from '../core/assistantModels';
 import type { AssistantRequest } from '../../shared/assistantModels';
 import { askUserTool } from '../../shared/questions';
+import {
+  estimateMessageTokens,
+  estimateTextTokens,
+  estimateToolDefinitionTokens
+} from '../../shared/tokenEstimate';
 import { BrowserWindow, dialog, ipcMain } from 'electron';
 import { writeFileSync } from 'node:fs';
 import type { Preset, PresetAction } from '../../shared/ensemblePresets';
@@ -323,9 +328,27 @@ export function registerPaneIpc(deps: PaneIpcDeps): AssistantService {
         0,
         assembledSystemPrompt.length - rulesChars - memoryChars - skillsChars - projectNotes.length
       );
-      const toTok = (c: number) => Math.round(c / 3.2);
-      const toolTok = (t: (typeof allTools)[number]) =>
-        toTok(JSON.stringify({ name: t.name, desc: t.description, schema: t.inputSchema }).length);
+      const totalSystemTokens = estimateTextTokens(assembledSystemPrompt);
+      const rulesTokens = profile.includeWorkspaceRules
+        ? projCtx.snapshot.rules
+            .filter((r) => r.kind === 'rule')
+            .reduce((s, r) => s + Math.ceil(Math.min(12000, r.size) / 2.6), 0)
+        : 0;
+      const memoryTokens = profile.includeWorkspaceRules
+        ? estimateTextTokens(projCtx.snapshot.memoryContent.slice(0, 8000))
+        : 0;
+      const notesTokens = projectNotes ? estimateTextTokens(projectNotes) : 0;
+      const skillsTokens = profile.includeWorkspaceRules
+        ? skillsSnap.skills.reduce(
+            (s, sk) => s + estimateTextTokens(`${sk.name} ${sk.description}`) + 4,
+            0
+          )
+        : 0;
+      const corePromptTokens = Math.max(
+        0,
+        totalSystemTokens - rulesTokens - memoryTokens - notesTokens - skillsTokens
+      );
+      const toolTok = (t: (typeof allTools)[number]) => estimateToolDefinitionTokens(t);
 
       const buildGroup = (
         group: 'builtin' | 'collab' | 'plugin' | 'mcp',
@@ -355,6 +378,8 @@ export function registerPaneIpc(deps: PaneIpcDeps): AssistantService {
         allTools.map((t) => ({ name: t.name, desc: t.description, schema: t.inputSchema }))
       ).length;
 
+      const toolsTokens = toolGroups.reduce((s, g) => s + g.tokens, 0);
+
       const messageBreakdown = history.map((m, index) => {
         const textChars = (m.content?.length ?? 0) + (m.reasoningContent?.length ?? 0);
         const imageCount = m.images?.length ?? 0;
@@ -366,7 +391,7 @@ export function registerPaneIpc(deps: PaneIpcDeps): AssistantService {
           preview: (m.content || (imageCount > 0 ? `[${imageCount} 张图片]` : ''))
             .replace(/\s+/g, ' ')
             .slice(0, 140),
-          tokens: toTok(chars),
+          tokens: estimateMessageTokens(m),
           chars,
           imageCount,
           isCompacted:
@@ -376,20 +401,21 @@ export function registerPaneIpc(deps: PaneIpcDeps): AssistantService {
       });
 
       const historyChars = messageBreakdown.reduce((s, m) => s + m.chars, 0);
+      const historyTokens = messageBreakdown.reduce((s, m) => s + m.tokens, 0);
 
       const sections = [
         {
           id: 'core',
           label: '内置/自定义系统提示词',
           chars: corePromptChars,
-          tokens: toTok(corePromptChars),
+          tokens: corePromptTokens,
           color: '#3b82f6'
         },
         {
           id: 'rules',
           label: '项目规则 (AGENTS/CLAUDE.md)',
           chars: rulesChars,
-          tokens: toTok(rulesChars),
+          tokens: rulesTokens,
           color: '#8b5cf6'
         },
         ...(projectNotes
@@ -398,7 +424,7 @@ export function registerPaneIpc(deps: PaneIpcDeps): AssistantService {
                 id: 'notes',
                 label: '项目笔记',
                 chars: projectNotes.length,
-                tokens: toTok(projectNotes.length),
+                tokens: notesTokens,
                 color: '#0ea5e9'
               }
             ]
@@ -407,28 +433,28 @@ export function registerPaneIpc(deps: PaneIpcDeps): AssistantService {
           id: 'memory',
           label: '项目记忆 (MEMORY.md)',
           chars: memoryChars,
-          tokens: toTok(memoryChars),
+          tokens: memoryTokens,
           color: '#ec4899'
         },
         {
           id: 'skills',
           label: 'Skills 技能索引',
           chars: skillsChars,
-          tokens: toTok(skillsChars),
+          tokens: skillsTokens,
           color: '#14b8a6'
         },
         {
           id: 'tools',
           label: `工具 Schema (${allTools.length} 个)`,
           chars: toolsChars,
-          tokens: toTok(toolsChars),
+          tokens: toolsTokens,
           color: '#f59e0b'
         },
         {
           id: 'history',
           label: `对话历史 (${history.length} 条)`,
           chars: historyChars,
-          tokens: toTok(historyChars),
+          tokens: historyTokens,
           color: '#10b981'
         }
       ];
