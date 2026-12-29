@@ -89,9 +89,11 @@ export const App: React.FC = () => {
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [rightDrawerOpen, setRightDrawerOpen] = useState(false);
   const [drawerTitleOpen, setDrawerTitleOpen] = useState(false);
-  const [rightDrawerWidth, setRightDrawerWidth] = useState(440);
+  const [drawerInset, setDrawerInset] = useState(0);
+  const [lockedTitleViewport, setLockedTitleViewport] = useState<number>();
   const centerPaneRef = useRef<HTMLDivElement | null>(null);
-  const handleOutwardLockChange = useCallback((locked: boolean) => {
+  const handleOutwardLockChange = useCallback((locked: boolean, viewport?: number) => {
+    setLockedTitleViewport(locked ? viewport : undefined);
     const el = centerPaneRef.current;
     if (!el) return;
     if (locked) {
@@ -1896,7 +1898,8 @@ export const App: React.FC = () => {
         canGoForward={navIndex >= 0 && navIndex < navStack.length - 1}
         sidebarOpen={sidebarOpen}
         rightDrawerOpen={drawerTitleOpen}
-        rightDrawerWidth={rightDrawerWidth}
+        drawerInset={drawerInset}
+        lockedTitleViewport={lockedTitleViewport}
         centerView={centerView}
         paneCount={panes.length}
         runningCount={runningCount}
@@ -2414,7 +2417,7 @@ export const App: React.FC = () => {
               expandMode={config.rightDrawerExpandMode ?? 'outward'}
               onVisualOpenChange={setDrawerTitleOpen}
               onOutwardLockChange={handleOutwardLockChange}
-              onWidthChange={setRightDrawerWidth}
+              onInsetChange={setDrawerInset}
               onToggleExpandMode={() => {
                 const nextMode =
                   (config.rightDrawerExpandMode ?? 'outward') === 'outward' ? 'inward' : 'outward';

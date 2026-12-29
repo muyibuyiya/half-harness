@@ -149,8 +149,8 @@ export const RightDrawer: React.FC<{
   isOpen?: boolean;
   expandMode?: 'outward' | 'inward';
   onVisualOpenChange?: (open: boolean) => void;
-  onOutwardLockChange?: (locked: boolean) => void;
-  onWidthChange?: (width: number) => void;
+  onOutwardLockChange?: (locked: boolean, viewport?: number) => void;
+  onInsetChange?: (inset: number) => void;
   onToggleExpandMode?: () => void;
   onOpenDrawer?: () => void;
   onCloseDrawer?: () => void;
@@ -198,7 +198,7 @@ export const RightDrawer: React.FC<{
   expandMode = 'outward',
   onVisualOpenChange,
   onOutwardLockChange,
-  onWidthChange,
+  onInsetChange,
   onToggleExpandMode,
   onOpenDrawer,
   onCloseDrawer,
@@ -265,9 +265,6 @@ export const RightDrawer: React.FC<{
     preferredWidth.current = Math.round(value);
     try { localStorage.setItem('hh:drawer-width', String(preferredWidth.current)); } catch { /* session only */ }
   };
-  useEffect(() => {
-    onWidthChange?.(width);
-  }, [width, onWidthChange]);
   const [isResizing, setIsResizing] = useState(false);
   const [isMaximized, setIsMaximized] = useState(false);
   const [railDismissed, setRailDismissed] = useState(false);
@@ -330,6 +327,9 @@ export const RightDrawer: React.FC<{
   const [isOutwardWindowResize, setNativeLayout] = useState(false);
   const [effectiveOpen, setVisualOpen] = useState(false);
   const showSlimRail = !effectiveOpen && hasActiveContent && !railDismissed;
+  // Account for the workspace gap only while a drawer or docked rail occupies it.
+  const inset = effectiveOpen ? width + 8 : showSlimRail ? SLIM_RAIL_WIDTH + 8 : 0;
+  useLayoutEffect(() => { onInsetChange?.(inset); }, [inset, onInsetChange]);
 
   useLayoutEffect(() => {
     onVisualOpenChange?.(effectiveOpen);
@@ -373,7 +373,7 @@ export const RightDrawer: React.FC<{
     if (isOpen && !nativeRequested.current) anchor.current = window.innerWidth + 8 - rail;
     nativeRequested.current = true;
     // A reversal must keep the original center width, even at a partial viewport.
-    if (!moving.current) onOutwardLockChange?.(true);
+    if (!moving.current) onOutwardLockChange?.(true, window.innerWidth - inset);
     let stale = false;
     let raf = 0;
     let timeout: number | undefined;
