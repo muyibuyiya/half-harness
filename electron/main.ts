@@ -1,3 +1,4 @@
+import { windowMotion } from './core/windowMotion';
 import { getAllowedEfforts, inferReasoningProfile } from './core/reasoning';
 import type { RemoteIntent, RemoteReceipt } from '../shared/remoteBeta';
 import {randomUUID as remoteId} from 'node:crypto';
@@ -467,6 +468,7 @@ function createWindow(): void {
     }
   });
 
+  windowMotion(mainWindow);
   if (process.platform === 'win32' && app.isPackaged) {
     mainWindow.setAppDetails({
       appId: 'Half Harness',

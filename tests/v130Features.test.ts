@@ -21,18 +21,18 @@ describe('v1.3.0 windowLayout outward drawer expansion', () => {
     expect(res.expandedBy).toBe(440);
   });
 
-  it('shifts left cleanly when expanding near the right edge', () => {
-    const res = computeOutwardExpandBounds({ x: 700, y: 60, width: 1100, height: 800 }, workArea, 440);
-    expect(res.next.width).toBe(1540);
-    expect(res.next.x).toBe(1920 - 1540);
-    expect(res.expandedBy).toBe(440);
+  it('uses the remaining space without moving the left edge', () => {
+    const res = computeOutwardExpandBounds({ x: 650, y: 60, width: 1100, height: 800 }, workArea, 440);
+    expect(res.next.width).toBe(1270);
+    expect(res.next.x).toBe(650);
+    expect(res.expandedBy).toBe(170);
   });
 
   it('restores exact pre-expand bounds on close when user did not manually resize', () => {
-    const before = { x: 700, y: 60, width: 1100, height: 800 };
+    const before = { x: 100, y: 60, width: 1100, height: 800 };
     const { next: expanded } = computeOutwardExpandBounds(before, workArea, 440);
     const collapsed = computeOutwardCollapseBounds(expanded, { before, expanded });
-    expect(collapsed).toEqual({ x: 700, y: 60, width: 1100, height: 800 });
+    expect(collapsed).toEqual(before);
   });
 });
 

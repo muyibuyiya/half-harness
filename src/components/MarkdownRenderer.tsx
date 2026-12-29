@@ -132,12 +132,26 @@ export const MarkdownRenderer: React.FC<{
           components={{
             pre: FencedCode,
             a({ href, children, ...props }) {
+              const isFileHref = Boolean(href && /^file:\/\//i.test(href));
+              let decodedFilePath: string | undefined;
+              if (isFileHref && href) {
+                try {
+                  decodedFilePath = decodeURIComponent(href.replace(/^file:\/\/\/?/i, '')).replace(/#.*$/, '');
+                } catch {
+                  decodedFilePath = href.replace(/^file:\/\/\/?/i, '').replace(/#.*$/, '');
+                }
+              }
               return (
                 <a
                   {...props}
                   href={href}
+                  data-hh-link-url={href && /^https?:\/\//i.test(href) ? href : undefined}
+                  data-hh-file-path={decodedFilePath}
                   onClick={(e) => {
-                    if (href && /^https?:\/\//i.test(href) && onOpenLink) {
+                    if (decodedFilePath && onOpenFile) {
+                      e.preventDefault();
+                      onOpenFile(decodedFilePath);
+                    } else if (href && /^https?:\/\//i.test(href) && onOpenLink) {
                       e.preventDefault();
                       onOpenLink(href);
                     }
@@ -155,6 +169,7 @@ export const MarkdownRenderer: React.FC<{
                   return (
                     <button
                       type="button"
+                      data-hh-file-path={trimmed}
                       onClick={() => onOpenFile(trimmed)}
                       title={`在右侧预览 ${trimmed}`}
                       className="hh-code-font inline-flex cursor-pointer items-center gap-1 rounded-md px-1.5 py-0.5 align-baseline text-[12.5px] font-medium transition hover:opacity-80"
@@ -170,6 +185,7 @@ export const MarkdownRenderer: React.FC<{
                 }
                 return (
                   <span
+                    data-hh-file-path={trimmed}
                     className="hh-code-font inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 align-baseline text-[12.5px] font-medium"
                     style={{
                       backgroundColor: 'var(--hh-muted)',

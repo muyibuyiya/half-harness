@@ -10,9 +10,15 @@ import {
   Copy,
   Crown,
   Download,
+  ExternalLink,
+  FileCode2,
+  FileText,
+  FolderOpen,
   FolderPlus,
   GitFork,
+  Globe,
   Layers,
+  Link2,
   Play,
   Quote,
   RotateCcw,
@@ -315,6 +321,7 @@ export const ChatPane: React.FC<{
   onOpenMcpDrawer: () => void;
   onOpenMcpSettings: () => void;
   onOpenLink: (url: string) => void;
+  onOpenLinkInBuiltinBrowser?: (url: string) => void;
   onDismissUnboundBanner?: () => void;
   onInspectTrace?: (paneId: string, messageId: string, toolCallId?: string) => void;
   onOpenWorkspaceFile?: (relPath: string) => void;
@@ -367,6 +374,7 @@ export const ChatPane: React.FC<{
   onOpenMcpDrawer,
   onOpenMcpSettings,
   onOpenLink,
+  onOpenLinkInBuiltinBrowser,
   onDismissUnboundBanner,
   onInspectTrace,
   onOpenWorkspaceFile
@@ -907,12 +915,21 @@ export const ChatPane: React.FC<{
                       : { contentVisibility: 'auto', containIntrinsicSize: 'auto 180px' }
                   }
                   onContextMenu={(e) => {
+                    const targetEl = e.target as HTMLElement | null;
+                    const fileEl = targetEl?.closest<HTMLElement>('[data-hh-file-path]');
+                    const filePath = fileEl?.dataset.hhFilePath?.trim();
+                    const linkEl = targetEl?.closest<HTMLAnchorElement>('a[href]');
+                    const linkUrl =
+                      linkEl?.dataset.hhLinkUrl?.trim() ||
+                      (linkEl?.href && /^https?:\/\//i.test(linkEl.href) ? linkEl.href : undefined);
                     const selectedText = window.getSelection()?.toString().trim();
-                    openContextMenu(e, [
+
+                    const baseReplyItems = [
                       {
                         id: 'copy-asst',
                         label: selectedText ? '复制选中文本' : '复制整条回复',
                         icon: <Copy className="h-3.5 w-3.5" />,
+                        dividerBefore: Boolean(filePath || linkUrl),
                         onClick: () => copyMessage(msg.id, selectedText || msg.content)
                       },
                       {
@@ -932,7 +949,90 @@ export const ChatPane: React.FC<{
                         dividerBefore: pIdx === 0,
                         onClick: () => onForward(pane.handle, peer.id, selectedText || msg.content)
                       }))
-                    ]);
+                    ];
+
+                    if (filePath) {
+                      openContextMenu(e, [
+                        {
+                          id: 'file-preview',
+                          label: '打开文件',
+                          icon: <FileCode2 className="h-3.5 w-3.5" />,
+                          onClick: () => {
+                            if (onOpenWorkspaceFile) onOpenWorkspaceFile(filePath);
+                            else void window.halfHarness.openFileWithDefaultApp(filePath);
+                          }
+                        },
+                        {
+                          id: 'file-default-app',
+                          label: '用系统默认程序打开',
+                          icon: <ExternalLink className="h-3.5 w-3.5" />,
+                          onClick: () => void window.halfHarness.openFileWithDefaultApp(filePath)
+                        },
+                        {
+                          id: 'file-ide',
+                          label: '在外部编辑器中打开',
+                          icon: <FileText className="h-3.5 w-3.5" />,
+                          onClick: () => void window.halfHarness.openInIde(filePath)
+                        },
+                        {
+                          id: 'file-copy-path',
+                          label: '复制路径',
+                          icon: <Link2 className="h-3.5 w-3.5" />,
+                          dividerBefore: true,
+                          onClick: () => void navigator.clipboard.writeText(filePath)
+                        },
+                        {
+                          id: 'file-copy-content',
+                          label: '复制文件内容',
+                          icon: <Copy className="h-3.5 w-3.5" />,
+                          onClick: () => {
+                            void window.halfHarness.readWorkspaceFile(filePath).then((res) => {
+                              if (res.ok && typeof res.content === 'string') {
+                                void navigator.clipboard.writeText(res.content);
+                              }
+                            });
+                          }
+                        },
+                        {
+                          id: 'file-reveal',
+                          label: '在资源管理器中打开',
+                          icon: <FolderOpen className="h-3.5 w-3.5" />,
+                          onClick: () => void window.halfHarness.revealInExplorer(filePath)
+                        },
+                        ...baseReplyItems
+                      ]);
+                      return;
+                    }
+
+                    if (linkUrl) {
+                      openContextMenu(e, [
+                        {
+                          id: 'link-builtin',
+                          label: '在内置浏览器中打开',
+                          icon: <Globe className="h-3.5 w-3.5" />,
+                          onClick: () => {
+                            if (onOpenLinkInBuiltinBrowser) onOpenLinkInBuiltinBrowser(linkUrl);
+                            else onOpenLink?.(linkUrl);
+                          }
+                        },
+                        {
+                          id: 'link-external',
+                          label: '在外部浏览器中打开',
+                          icon: <ExternalLink className="h-3.5 w-3.5" />,
+                          onClick: () => void window.halfHarness.openExternalUrl(linkUrl)
+                        },
+                        {
+                          id: 'link-copy',
+                          label: '复制链接',
+                          icon: <Link2 className="h-3.5 w-3.5" />,
+                          onClick: () => void navigator.clipboard.writeText(linkUrl)
+                        },
+                        ...baseReplyItems
+                      ]);
+                      return;
+                    }
+
+                    openContextMenu(e, baseReplyItems);
                   }}
                 >
                   {msg.reasoning && (

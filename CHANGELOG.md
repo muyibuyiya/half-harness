@@ -2,6 +2,19 @@
 
 [README](./README.md) · [路线图 / Roadmap](./ROADMAP.md) · [Downloads / 下载](https://github.com/muyibuyiya/half-harness/releases)
 
+## [1.3.4](https://github.com/muyibuyiya/half-harness/releases/tag/v1.3.4)
+
+### 中文
+- **桌面运行时升级至 Electron 44.13.3 与窗口交互重构**：根治 Windows 无边框窗口快速拖动边缘露黑问题，升级右侧栏向外扩展/收起原生动效与空间自适应策略（右侧空间不足、最大化或全屏时保持窗口位置原地向内展开）。
+- **可折叠分步问答浮窗**：移除顶部任务栏重复问卷，仅保留底部单一可折叠分步浮窗，支持一键收起为单行胶囊随时查阅对话内容，并可随时切换全览模式。
+- **Codex 风格文件与网页右键菜单**：消息内文件引用支持直接打开、系统默认程序打开、外部编辑器打开、复制路径、复制文件内容及定位资源管理器；网页链接支持自由选择在内置浏览器或外部浏览器打开及复制链接；右键菜单升级高不透明实色底避免透字。
+- **标题栏、长对话与用量显示打磨**：顶部功能栏相对对话区居中且标题防重叠、超长对话启用 `content-visibility: auto` 提速、Token 用量自适应 `tok / K / M / B` 单位显示（悬停看精确值）、左侧时间轴节点悬停提示精准对齐圆点。
+
+### English
+- **Electron 44.13.3 runtime upgrade & refined window motion**: fixes Windows frameless-window rapid border-drag black-edge artifacts and upgrades outward right-drawer window motion with automatic in-place inward fallback when right-side screen space is insufficient, maximized, or fullscreen.
+- **Collapsible step-by-step floating Q&A card**: removes the duplicate top questionnaire in favor of a single bottom collapsible stepper card (with one-click collapse to a compact pill, draft preservation, and "Show all" toggle) so users can inspect conversation history without obstruction.
+- **Codex-style file & web link context menus**: adds file actions (Open, System Default App, External Editor, Copy Path, Copy File Contents, Reveal in Explorer) and web link actions (Open in Built-in Browser, Open in External Browser, Copy Link), paired with a crisp high-opacity menu surface in light/glass themes.
+- **Titlebar, long-chat & token formatting polish**: pure-CSS chat-centered titlebar pill with non-colliding titles, `content-visibility: auto` for smoother resizing in long sessions, adaptive `tok / K / M / B` token formatting with exact hover tooltips, and cursor-aligned left minimap previews.
 ## [1.3.3](https://github.com/muyibuyiya/half-harness/releases/tag/v1.3.3)
 
 - **远程控制（邀请制）正式上线**：Windows 正式版现已内置远程控制能力（设置 → 运行环境），持有效邀请码即可随时通过手机浏览器安全查看与接管本机任务。

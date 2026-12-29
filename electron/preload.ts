@@ -51,7 +51,9 @@ export interface HalfHarnessApi {
   toggleMaximizeWindow: () => Promise<{ maximized: boolean }>;
   closeWindow: () => Promise<{ ok: boolean }>;
   isWindowMaximized: () => Promise<boolean>;
-  adjustRightDrawer: (action: 'open' | 'close', drawerWidth: number) => Promise<{ adjusted: boolean; expandedBy?: number }>;
+  adjustRightDrawer: (action: 'open' | 'close', drawerWidth: number, reduced?: boolean, rail?: boolean) => Promise<{ adjusted: boolean; addedCss?: number; expandedBy?: number; targetWidth?: number; reveal?: number }>;
+  onDrawerWidthCommitted: (handler: (viewport: number) => void) => () => void;
+  drawerReady: (id: number) => void;
   onWindowMaximizedChange: (handler: (maximized: boolean) => void) => () => void;
   getConfig: () => Promise<HarnessConfig>;
   updateConfig: (next: Partial<HarnessConfig>) => Promise<HarnessConfig>;
@@ -324,8 +326,14 @@ const api: HalfHarnessApi = {
   toggleMaximizeWindow: () => ipcRenderer.invoke('window:toggleMaximize'),
   closeWindow: () => ipcRenderer.invoke('window:close'),
   isWindowMaximized: () => ipcRenderer.invoke('window:isMaximized'),
-  adjustRightDrawer: (action, drawerWidth) =>
-    ipcRenderer.invoke('window:adjustRightDrawer', action, drawerWidth),
+  adjustRightDrawer: (action, drawerWidth, reduced, rail) =>
+    ipcRenderer.invoke('window:adjustRightDrawer', action, drawerWidth, reduced, rail),
+  onDrawerWidthCommitted: (handler) => {
+    const listener = (_event: Electron.IpcRendererEvent, viewport: number) => handler(viewport);
+    ipcRenderer.on('window:drawerWidthCommitted', listener);
+    return () => ipcRenderer.removeListener('window:drawerWidthCommitted', listener);
+  },
+  drawerReady: (id) => ipcRenderer.send('window:drawerReady', id),
   onWindowMaximizedChange: (handler) => {
     const listener = (_event: Electron.IpcRendererEvent, maximized: boolean) => handler(maximized);
     ipcRenderer.on('window:maximized', listener);
