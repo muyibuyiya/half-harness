@@ -322,6 +322,11 @@ export const RightDrawer: React.FC<{
     return window.halfHarness.onWindowMaximizedChange(setWinMaximized);
   }, []);
 
+  const moving = useRef(false);
+  useLayoutEffect(() => () => {
+    if (moving.current) onOutwardLockChange?.(false);
+    moving.current = false;
+  }, [onOutwardLockChange]);
   const [isOutwardWindowResize, setNativeLayout] = useState(false);
   const [effectiveOpen, setVisualOpen] = useState(false);
   const showSlimRail = !effectiveOpen && hasActiveContent && !railDismissed;
@@ -335,7 +340,7 @@ export const RightDrawer: React.FC<{
   useLayoutEffect(() => {
     if (!isOpen || !effectiveOpen || !isOutwardWindowResize || winMaximized || isMaximized) return;
     const sync = () => {
-      if (anchor.current !== null) setWidth(Math.max(120, window.innerWidth - anchor.current));
+      if (!moving.current && anchor.current !== null) setWidth(Math.max(120, window.innerWidth - anchor.current));
     };
     const unsubscribe = window.halfHarness.onDrawerWidthCommitted?.((viewport) => {
       if (anchor.current !== null) rememberWidth(Math.max(120, viewport - anchor.current));
@@ -354,6 +359,8 @@ export const RightDrawer: React.FC<{
     const inwardWidth = Math.min(desired, Math.max(320, Math.floor(window.innerWidth * 0.65)));
     const tryOutward = expandMode === 'outward' && !winMaximized;
     if (!nativeRequested.current && (!isOpen || !tryOutward)) {
+      if (moving.current) onOutwardLockChange?.(false);
+      moving.current = false;
       if (isOpen) setWidth(inwardWidth);
       anchor.current = null;
       setNativeLayout(false);
@@ -363,12 +370,15 @@ export const RightDrawer: React.FC<{
     const bridge = window.halfHarness;
     const rail = showSlimRail ? SLIM_RAIL_WIDTH : 0;
     const delta = desired + 8 - rail;
+    if (isOpen && !nativeRequested.current) anchor.current = window.innerWidth + 8 - rail;
     nativeRequested.current = true;
-    onOutwardLockChange?.(true);
+    // A reversal must keep the original center width, even at a partial viewport.
+    if (!moving.current) onOutwardLockChange?.(true);
     let stale = false;
     let raf = 0;
     let timeout: number | undefined;
-    const unlock = () => onOutwardLockChange?.(false);
+    moving.current = true;
+    const unlock = () => { moving.current = false; onOutwardLockChange?.(false); };
     // Never strand the center pane if a native operation stops responding.
     timeout = window.setTimeout(() => {
       stale = true;
@@ -384,9 +394,8 @@ export const RightDrawer: React.FC<{
         window.clearTimeout(timeout);
         nativeRequested.current = adjusted && isOpen;
         if (isOpen && adjusted && targetWidth !== undefined && addedCss !== undefined) {
-          const actual = Math.min(desired, Math.max(120, Math.round(addedCss) - 8 + rail));
-          anchor.current = Math.round(targetWidth) - actual;
-          setWidth(actual);
+          anchor.current ??= Math.round(targetWidth - addedCss) + 8 - rail;
+          setWidth(Math.max(120, Math.round(targetWidth) - anchor.current));
         } else {
           anchor.current = null;
           if (isOpen) setWidth(inwardWidth);
@@ -394,26 +403,30 @@ export const RightDrawer: React.FC<{
         setNativeLayout(adjusted);
         setVisualOpen(isOpen);
         if (!adjusted) { unlock(); return; }
-        // Bounds IPC may resolve before Chromium gets its resize. Wait for the target
-        // viewport and a paint opportunity before unmasking the native window.
+        // Paint the full drawer offscreen before moving the native right edge.
+        // Keep both panes fixed until Chromium has reached the final viewport.
         const finish = () => {
           cancelAnimationFrame(raf);
           window.clearTimeout(timeout);
           unlock();
-          if (reveal !== undefined) bridge.drawerReady(reveal);
+          if (isOpen && anchor.current !== null) {
+            setWidth(Math.max(120, window.innerWidth - anchor.current));
+          }
         };
         const measure = () => {
           raf = requestAnimationFrame(targetWidth === undefined || Math.abs(window.innerWidth - targetWidth) <= 1
             ? finish : measure);
         };
-        timeout = window.setTimeout(finish, 300);
-        raf = requestAnimationFrame(measure);
+        timeout = window.setTimeout(finish, reveal === undefined ? 300 : 750);
+        raf = requestAnimationFrame(() => {
+          if (reveal !== undefined) bridge.drawerReady(reveal);
+          measure();
+        });
       });
     return () => {
       stale = true;
       cancelAnimationFrame(raf);
       window.clearTimeout(timeout);
-      unlock();
     };
     // Width, rail and preferences are snapshots at the instant of the toggle.
   }, [isOpen]);

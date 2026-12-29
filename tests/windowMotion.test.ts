@@ -31,20 +31,23 @@ describe('Windows drawer and interactive resize', () => {
       expect(writableBounds(rect, 1)).toEqual(rect);
     }
   });
-  it('reserves once and reveals intermediate widths only after readiness', async () => {
+  it('keeps the native frame intact and starts resizing only after readiness', async () => {
     const { toggle, motion, win, shapes, bounds } = setup(100, 1.25);
     const result = await toggle(true);
     expect(result.expandedBy).toBe(560);
     expect(result.targetWidth).toBe(1328);
     vi.advanceTimersByTime(100);
-    expect(shapes).toEqual([1100]);
+    expect(win.setBounds).not.toHaveBeenCalled();
     motion.reveal(result.reveal!);
     vi.advanceTimersByTime(90);
-    expect(shapes.at(-1)).toBeGreaterThan(1100);
-    expect(shapes.at(-1)).toBeLessThan(1660);
+    expect(bounds.width).toBeGreaterThan(1100);
+    expect(bounds.width).toBeLessThan(1660);
     vi.advanceTimersByTime(300);
-    expect(shapes.at(-1)).toBe(0);
-    expect(win.setBounds).toHaveBeenCalledTimes(1);
+    expect(shapes).toEqual([]);
+    expect(bounds.width).toBe(1660);
+    for (const [rect] of win.setBounds.mock.calls) {
+      expect(rect).toMatchObject({ x: 100, y: 60, height: 800 });
+    }
     bounds.x = 200;
     bounds.width += 12;
     const close = toggle(false);
@@ -87,60 +90,66 @@ describe('Windows drawer and interactive resize', () => {
     vi.advanceTimersByTime(50);
     const second = await toggle(true);
     expect((await close).adjusted).toBe(false);
-    const count = shapes.length;
+    const partial = bounds.width;
+    expect(partial).toBeGreaterThan(1100);
     motion.reveal(first.reveal!);
     vi.advanceTimersByTime(90);
-    expect(shapes.length).toBe(count);
+    expect(bounds.width).toBe(partial);
     expect(second.reveal).not.toBe(first.reveal);
     vi.advanceTimersByTime(700);
-    expect(shapes.at(-1)).toBe(0);
+    expect(shapes).toEqual([]);
     expect(bounds.width).toBe(1548);
     await toggle(false, true);
     expect(bounds.width).toBe(1100);
   });
-  it('honors reduced motion, interruption and unsupported shape', async () => {
-    const { toggle, shapes, win, bounds } = setup();
+  it('honors reduced motion and stops all pending frames on maximize', async () => {
+    const { toggle, shapes, win, bounds, motion } = setup();
     await toggle(true, true);
+    expect(bounds.width).toBe(1548);
     await toggle(false, true);
-    expect(shapes).toEqual([]);
-    await toggle(true);
+    const res = await toggle(true);
     win.emit('maximize');
-    expect(shapes.at(-1)).toBe(0);
+    motion.reveal(res.reveal!);
+    vi.advanceTimersByTime(700);
+    expect(bounds.width).toBe(1100);
+    expect(shapes).toEqual([]);
+  });
+  it('returns to the starting width when closed during opening or before readiness', async () => {
+    const { toggle, bounds, motion } = setup();
+    for (const delay of [0, 95]) {
+      const result = await toggle(true);
+      if (delay) motion.reveal(result.reveal!);
+      vi.advanceTimersByTime(delay);
+      const close = toggle(false);
+      vi.advanceTimersByTime(500);
+      await close;
+      expect(bounds.width).toBe(1100);
+    }
+  });
+  it('hands a partially open window to a manual right-edge drag', async () => {
+    const { toggle, win, bounds, shapes, motion } = setup();
+    motion.reveal((await toggle(true)).reveal!);
+    vi.advanceTimersByTime(70);
+    win.emit('will-resize', {}, { ...bounds, width: 1200 }, { edge: 'right' });
+    bounds.width = 1200;
+    win.emit('resized');
+    vi.advanceTimersByTime(700);
+    expect(bounds.width).toBe(1200);
+    expect(shapes).toEqual([]);
     await toggle(false, true);
-    win.setShape.mockImplementationOnce(() => { throw Error('unavailable'); });
-    expect((await toggle(true)).reveal).toBeUndefined();
-    await toggle(false);
     expect(bounds.width).toBe(1100);
   });
-  it('keeps native user resizing unclipped and interrupts an active reveal', async () => {
-    const { toggle, win, bounds, shapes } = setup();
-    const drag = () => win.emit('will-resize', {}, { ...bounds, width: 1200 }, { edge: 'right' });
-    drag();
-    expect(shapes).toEqual([]);
-    await toggle(true);
-    drag();
-    vi.advanceTimersByTime(700);
-    expect(shapes).toEqual([1100, 0]);
-  });
-  it('excludes Windows thickFrame invisible left/right/bottom insets from setShape clip rects', async () => {
-    vi.useFakeTimers();
-    const bounds = { x: 100, y: 60, width: 1116, height: 808 };
-    const recordedRects: Array<{ x: number; y: number; width: number; height: number } | undefined> = [];
-    const win = Object.assign(new EventEmitter(), {
-      webContents: Object.assign(new EventEmitter(), { send: vi.fn(), getZoomFactor: () => 1 }),
-      getBounds: () => ({ ...bounds }),
-      // Simulate Windows 11 thickFrame 8px invisible border on left, right, and bottom
-      getContentBounds: () => ({ x: bounds.x + 8, y: bounds.y, width: bounds.width - 16, height: bounds.height - 8 }),
-      getMinimumSize: () => [960, 620],
-      setBounds: vi.fn((next: typeof bounds) => Object.assign(bounds, next)),
-      setShape: vi.fn((rects: typeof bounds[]) => recordedRects.push(rects[0])),
-      isMaximized: () => false, isDestroyed: () => false, isFullScreen: () => false, isMinimized: () => false
-    });
-    const motion = new WindowMotion(win as unknown as BrowserWindow, true);
-    const res = await Promise.resolve(motion.adjust(true, 448, area, false));
-    expect(recordedRects[0]).toEqual({ x: 8, y: 0, width: 1100, height: 800 });
-    motion.reveal(res.reveal!);
-    vi.advanceTimersByTime(320);
-    expect(recordedRects.at(-1)).toBeUndefined();
+  it('preserves a moved and resized window when reversing a close', async () => {
+    const { toggle, bounds, motion } = setup();
+    await toggle(true, true);
+    Object.assign(bounds, { x: 210, y: 80, height: 720, width: 1600 });
+    const close = toggle(false);
+    vi.advanceTimersByTime(90);
+    motion.reveal((await toggle(true)).reveal!);
+    await close;
+    vi.advanceTimersByTime(300);
+    expect(bounds).toEqual({ x: 210, y: 80, width: 1600, height: 720 });
+    await toggle(false, true);
+    expect(bounds.width).toBe(1152);
   });
 });

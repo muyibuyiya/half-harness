@@ -268,10 +268,10 @@ export const TopTitleBar: React.FC<{
         </nav>
 
         {/* Right flank: equal flex-1 width to left flank so segmented bar sits dead-center over chat pane */}
-        <div className="no-drag flex min-w-0 flex-1 items-center justify-end">
+        <div className="flex min-w-0 flex-1 items-center justify-end">
           {!rightDrawerOpen && (
             <>
-        <div className="flex shrink-0 items-center gap-1.5 pr-2">
+        <div className="no-drag flex shrink-0 items-center gap-1.5 pr-2">
           {remote && (
             <button type="button" title="管理远程控制" onClick={onOpenRemote}
               className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-semibold"
@@ -364,7 +364,7 @@ export const TopTitleBar: React.FC<{
           <>
             <span className="h-4 w-px" style={{ backgroundColor: 'var(--hh-divider)' }} />
 
-            <div className="flex shrink-0 items-center">
+            <div className="no-drag flex shrink-0 items-center">
               <button
                 type="button"
                 aria-label="最小化"
@@ -399,10 +399,10 @@ export const TopTitleBar: React.FC<{
 
       {rightDrawerOpen && (
         <div
-          className="no-drag flex shrink-0 items-center justify-end"
+          className="flex shrink-0 items-center justify-end"
           style={{ width: Math.max(260, rightDrawerWidth + 8) }}
         >
-          <div className="flex shrink-0 items-center gap-1.5 pr-2">
+          <div className="no-drag flex shrink-0 items-center gap-1.5 pr-2">
             {remote && (
               <button type="button" title="管理远程控制" onClick={onOpenRemote}
                 className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-semibold"
@@ -484,7 +484,7 @@ export const TopTitleBar: React.FC<{
           {!isMac && (
             <>
               <span className="h-4 w-px" style={{ backgroundColor: 'var(--hh-divider)' }} />
-              <div className="flex shrink-0 items-center">
+              <div className="no-drag flex shrink-0 items-center">
                 <button
                   type="button"
                   aria-label="最小化"
