@@ -545,8 +545,15 @@ body,
 
 /* Antigravity-style seamless alpha fade at bottom of sidebar scroll list */
 .hh-sidebar-scroll {
+  scrollbar-gutter: stable;
   mask-image: linear-gradient(to bottom, #000 0%, #000 calc(100% - 28px), transparent 100%);
   -webkit-mask-image: linear-gradient(to bottom, #000 0%, #000 calc(100% - 28px), transparent 100%);
+}
+.hh-sidebar-scroll::-webkit-scrollbar-thumb {
+  background: transparent;
+}
+.hh-sidebar-scroll:hover::-webkit-scrollbar-thumb {
+  background: rgba(128, 134, 148, 0.28);
 }
 
 /* Soft bottom fade mask on scrolled chat stream in opaque themes only */
