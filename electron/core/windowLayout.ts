@@ -10,60 +10,28 @@ export interface SavedWindowExpansion {
   expanded: WindowRect;
 }
 
-/**
- * Computes new window bounds when expanding the right drawer outward so the
- * chat pane keeps its width whenever screen workArea allows.
- * If the window would overflow the right edge of the display workArea, it
- * shifts left up to workArea.x before capping width at workArea.width.
- */
+/** Prefer a narrow drawer over reflowing the conversation. All native bounds are DIP. */
 export function computeOutwardExpandBounds(
-  current: WindowRect,
-  workArea: WindowRect,
-  drawerWidth: number
+  current: WindowRect, workArea: WindowRect, drawerWidth: number, zoom = 1, minDelta = 128
 ): { next: WindowRect; expandedBy: number } {
-  const safeDrawer = Math.max(0, Math.round(drawerWidth));
-  const targetWidth = Math.min(workArea.width, current.width + safeDrawer);
-  let nextX = current.x;
-  const rightEdge = workArea.x + workArea.width;
-  if (nextX + targetWidth > rightEdge) {
-    nextX = Math.max(workArea.x, rightEdge - targetWidth);
-  }
-  const next: WindowRect = {
-    x: Math.round(nextX),
-    y: current.y,
-    width: Math.round(targetWidth),
-    height: current.height
-  };
-  return {
-    next,
-    expandedBy: Math.max(0, next.width - current.width)
-  };
+  const delta = Math.round(drawerWidth * zoom);
+  const room = Math.min(workArea.width, workArea.x + workArea.width - current.x) - current.width;
+  const minimum = Math.max(1, Math.round(minDelta * zoom));
+  const expandedBy = Number.isSafeInteger(delta) && delta >= minimum && room >= minimum
+    ? Math.min(room, delta) : 0;
+  return { next: { ...current, width: current.width + expandedBy }, expandedBy };
 }
 
-/**
- * Restores window bounds after closing an outward-expanded right drawer.
- * If the user hasn't manually resized the window significantly, restores the
- * exact pre-expand x & width; otherwise shrinks by the original expanded delta.
- */
 export function computeOutwardCollapseBounds(
-  current: WindowRect,
-  saved: SavedWindowExpansion,
-  minWidth = 960
+  current: WindowRect, saved: SavedWindowExpansion, minWidth = 960
 ): WindowRect {
-  const widthDeltaFromExpanded = Math.abs(current.width - saved.expanded.width);
-  if (widthDeltaFromExpanded <= 24) {
-    return {
-      x: saved.before.x,
-      y: current.y,
-      width: Math.max(minWidth, saved.before.width),
-      height: current.height
-    };
-  }
-  const expandedBy = Math.max(0, saved.expanded.width - saved.before.width);
-  return {
-    x: current.x,
-    y: current.y,
-    width: Math.max(minWidth, current.width - expandedBy),
-    height: current.height
-  };
+  const delta = saved.expanded.width - saved.before.width;
+  return { ...current, width: Math.max(minWidth, current.width - delta) };
+}
+
+/** Electron 44 preserves the Windows origin but rounds the extent outwards
+ * at fractional DPI. Start one DIP inside and check the actual bounds after applying. */
+export function writableBounds(rect: WindowRect, scale: number): WindowRect {
+  if (Number.isInteger(scale)) return rect;
+  return { ...rect, width: rect.width - 1, height: rect.height - 1 };
 }

@@ -148,6 +148,7 @@ export const RightDrawer: React.FC<{
   conversationId?: string | null;
   isOpen?: boolean;
   expandMode?: 'outward' | 'inward';
+  onVisualOpenChange?: (open: boolean) => void;
   onOutwardLockChange?: (locked: boolean) => void;
   onWidthChange?: (width: number) => void;
   onToggleExpandMode?: () => void;
@@ -195,6 +196,7 @@ export const RightDrawer: React.FC<{
   conversationId,
   isOpen = true,
   expandMode = 'outward',
+  onVisualOpenChange,
   onOutwardLockChange,
   onWidthChange,
   onToggleExpandMode,
@@ -250,7 +252,19 @@ export const RightDrawer: React.FC<{
       }).catch(e=>onToast(String(e)));
     return ()=>{active=false};
   },[conversationId,isOpen,activeTab]);
-  const [width, setWidth] = useState(440);
+  const preferredWidth = useRef(440);
+  const anchor = useRef<number | null>(null);
+  const [width, setWidth] = useState(() => {
+    try {
+      const saved = Number(localStorage.getItem('hh:drawer-width'));
+      if (saved >= 120 && saved <= 10000) preferredWidth.current = saved;
+    } catch { /* storage unavailable */ }
+    return preferredWidth.current;
+  });
+  const rememberWidth = (value: number) => {
+    preferredWidth.current = Math.round(value);
+    try { localStorage.setItem('hh:drawer-width', String(preferredWidth.current)); } catch { /* session only */ }
+  };
   useEffect(() => {
     onWidthChange?.(width);
   }, [width, onWidthChange]);
@@ -271,7 +285,7 @@ export const RightDrawer: React.FC<{
   const [activeTabId, setActiveTabId] = useState<string>('newtab-1');
   const browserTabSeqRef = useRef(1);
   const newTabSeqRef = useRef(2);
-  const prevOpenRef = useRef(false);
+  const nativeRequested = useRef(false);
   const prevContentTabCountRef = useRef(0);
   const prevActiveTabPropRef = useRef<RightDrawerTab>(activeTab);
   const prevBrowserUrlPropRef = useRef(browserUrl);
@@ -308,71 +322,101 @@ export const RightDrawer: React.FC<{
     return window.halfHarness.onWindowMaximizedChange(setWinMaximized);
   }, []);
 
-  const isOutwardWindowResize = expandMode === 'outward' && !winMaximized;
-  const [visualOpen, setVisualOpen] = useState(isOpen);
-  const outwardOpSeqRef = useRef(0);
-
-  // Sync outward window expansion with center-pane width lock so the chat area never squeezes/stretches
-  useLayoutEffect(() => {
-    if (isOpen === prevOpenRef.current) {
-      if (!isOutwardWindowResize && visualOpen !== isOpen) {
-        setVisualOpen(isOpen);
-      }
-      return;
-    }
-    prevOpenRef.current = isOpen;
-
-    if (!isOutwardWindowResize) {
-      outwardOpSeqRef.current++;
-      onOutwardLockChange?.(false);
-      setVisualOpen(isOpen);
-      if (!isOpen) setIsMaximized(false);
-      return;
-    }
-
-    const seq = ++outwardOpSeqRef.current;
-    const railOffset = hasActiveContent && !railDismissed ? SLIM_RAIL_WIDTH : 0;
-    const delta = Math.max(120, width + 8 - railOffset);
-
-    // Lock center pane to its exact pre-toggle pixel width before paint
-    onOutwardLockChange?.(true);
-
-    if (isOpen) {
-      // Paint drawer immediately (clipped to right edge until OS bounds expand 1 frame later)
-      setVisualOpen(true);
-      void window.halfHarness
-        .adjustRightDrawer('open', delta)
-        .catch(() => undefined)
-        .finally(() => {
-          if (outwardOpSeqRef.current !== seq) return;
-          requestAnimationFrame(() => {
-            if (outwardOpSeqRef.current === seq) {
-              onOutwardLockChange?.(false);
-            }
-          });
-        });
-    } else {
-      // Keep drawer painted while OS window shrinks over the right edge, then collapse and unlock in the same layout commit
-      void window.halfHarness
-        .adjustRightDrawer('close', delta)
-        .catch(() => undefined)
-        .finally(() => {
-          if (outwardOpSeqRef.current !== seq) return;
-          setVisualOpen(false);
-          setIsMaximized(false);
-          onOutwardLockChange?.(false);
-        });
-    }
-  }, [isOpen, isOutwardWindowResize]);
-
-  useEffect(() => {
-    return () => {
-      onOutwardLockChange?.(false);
-    };
-  }, []);
-
-  const effectiveOpen = isOutwardWindowResize ? visualOpen : isOpen;
+  const [isOutwardWindowResize, setNativeLayout] = useState(false);
+  const [effectiveOpen, setVisualOpen] = useState(false);
   const showSlimRail = !effectiveOpen && hasActiveContent && !railDismissed;
+
+  useLayoutEffect(() => {
+    onVisualOpenChange?.(effectiveOpen);
+  }, [effectiveOpen, onVisualOpenChange]);
+
+  // Anchor the divider to its distance from the left. The outer edge absorbs
+  // viewport changes until the 120px minimum is reached.
+  useLayoutEffect(() => {
+    if (!isOpen || !effectiveOpen || !isOutwardWindowResize || winMaximized || isMaximized) return;
+    const sync = () => {
+      if (anchor.current !== null) setWidth(Math.max(120, window.innerWidth - anchor.current));
+    };
+    const unsubscribe = window.halfHarness.onDrawerWidthCommitted?.((viewport) => {
+      if (anchor.current !== null) rememberWidth(Math.max(120, viewport - anchor.current));
+    });
+    window.addEventListener('resize', sync);
+    return () => {
+      window.removeEventListener('resize', sync);
+      unsubscribe?.();
+    };
+  }, [isOpen, effectiveOpen, isOutwardWindowResize, winMaximized, isMaximized]);
+
+  // Remember the actual mode for this open/close pair, even if the preference changes.
+  useLayoutEffect(() => {
+    if (!isOpen) setIsMaximized(false);
+    const desired = preferredWidth.current;
+    const inwardWidth = Math.min(desired, Math.max(320, Math.floor(window.innerWidth * 0.65)));
+    const tryOutward = expandMode === 'outward' && !winMaximized;
+    if (!nativeRequested.current && (!isOpen || !tryOutward)) {
+      if (isOpen) setWidth(inwardWidth);
+      anchor.current = null;
+      setNativeLayout(false);
+      setVisualOpen(isOpen);
+      return;
+    }
+    const bridge = window.halfHarness;
+    const rail = showSlimRail ? SLIM_RAIL_WIDTH : 0;
+    const delta = desired + 8 - rail;
+    nativeRequested.current = true;
+    onOutwardLockChange?.(true);
+    let stale = false;
+    let raf = 0;
+    let timeout: number | undefined;
+    const unlock = () => onOutwardLockChange?.(false);
+    // Never strand the center pane if a native operation stops responding.
+    timeout = window.setTimeout(() => {
+      stale = true;
+      unlock();
+      setNativeLayout(false);
+      setVisualOpen(isOpen);
+    }, 1000);
+    const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    void bridge.adjustRightDrawer(isOpen ? 'open' : 'close', delta, reduced, !!rail)
+      .catch(() => ({ adjusted: false, addedCss: undefined, targetWidth: undefined, reveal: undefined }))
+      .then(({ adjusted, addedCss, targetWidth, reveal }) => {
+        if (stale) return;
+        window.clearTimeout(timeout);
+        nativeRequested.current = adjusted && isOpen;
+        if (isOpen && adjusted && targetWidth !== undefined && addedCss !== undefined) {
+          const actual = Math.min(desired, Math.max(120, Math.round(addedCss) - 8 + rail));
+          anchor.current = Math.round(targetWidth) - actual;
+          setWidth(actual);
+        } else {
+          anchor.current = null;
+          if (isOpen) setWidth(inwardWidth);
+        }
+        setNativeLayout(adjusted);
+        setVisualOpen(isOpen);
+        if (!adjusted) { unlock(); return; }
+        // Bounds IPC may resolve before Chromium gets its resize. Wait for the target
+        // viewport and a paint opportunity before unmasking the native window.
+        const finish = () => {
+          cancelAnimationFrame(raf);
+          window.clearTimeout(timeout);
+          unlock();
+          if (reveal !== undefined) bridge.drawerReady(reveal);
+        };
+        const measure = () => {
+          raf = requestAnimationFrame(targetWidth === undefined || Math.abs(window.innerWidth - targetWidth) <= 1
+            ? finish : measure);
+        };
+        timeout = window.setTimeout(finish, 300);
+        raf = requestAnimationFrame(measure);
+      });
+    return () => {
+      stale = true;
+      cancelAnimationFrame(raf);
+      window.clearTimeout(timeout);
+      unlock();
+    };
+    // Width, rail and preferences are snapshots at the instant of the toggle.
+  }, [isOpen]);
 
   const openNewTabLauncher = () => {
     const existing = tabs.find((t) => t.kind === 'newtab');
@@ -619,12 +663,16 @@ export const RightDrawer: React.FC<{
     document.body.style.userSelect = 'none';
     const startX = e.clientX;
     const startW = width;
-    const maxW = Math.max(720, Math.floor(window.innerWidth * 0.65));
+    let last = startW;
+    const maxW = Math.max(startW, Math.floor(window.innerWidth * 0.65));
     const onMove = (ev: MouseEvent) => {
-      const next = Math.min(maxW, Math.max(320, startW + (startX - ev.clientX)));
+      const next = Math.min(maxW, Math.max(120, startW + (startX - ev.clientX)));
+      last = next;
+      if (anchor.current !== null) anchor.current = window.innerWidth - next;
       setWidth(next);
     };
     const onUp = () => {
+      if (last !== startW) rememberWidth(last);
       setIsResizing(false);
       document.body.style.cursor = prevCursor;
       document.body.style.userSelect = prevUserSelect;
@@ -812,6 +860,8 @@ export const RightDrawer: React.FC<{
     return { title: tabKindLabel(tab.kind) };
   };
 
+  const narrow = drawerPixelWidth < 240;
+  const compact = drawerPixelWidth < 360;
   const containerVisible = effectiveOpen || showSlimRail;
 
   return (
@@ -1056,10 +1106,10 @@ export const RightDrawer: React.FC<{
       >
         {/* Unified Dynamic Tab Bar (Antigravity / Codex style) */}
         <div
-          className="flex shrink-0 items-center gap-1 px-2 py-1.5"
+          className={narrow ? "flex shrink-0 flex-col-reverse items-stretch p-1 gap-1" : "flex shrink-0 items-center gap-1 px-2 py-1.5"}
           style={{ borderBottom: '1px solid var(--hh-divider)' }}
         >
-          <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">
+          <div className="flex min-w-0 items-center gap-1 overflow-x-auto" style={{ flex: narrow ? undefined : 1 }}>
             {tabs.map((tab) => {
               const Icon = tabKindIcon(tab.kind);
               const isAct = tab.id === activeTabId;
@@ -1104,7 +1154,7 @@ export const RightDrawer: React.FC<{
                   ) : (
                     <Icon className="h-3.5 w-3.5 shrink-0 opacity-80" />
                   )}
-                  <span className="truncate">{displayTitle}</span>
+                  {!narrow && <span className="truncate">{displayTitle}</span>}
                   <button
                     type="button"
                     aria-label="关闭标签"
@@ -1134,7 +1184,18 @@ export const RightDrawer: React.FC<{
           </div>
 
           {/* Right-aligned Window Controls: Expand Mode + Maximize + Close */}
-          <div className="flex shrink-0 items-center gap-0.5 pl-1" style={{ borderLeft: '1px solid var(--hh-divider)' }}>
+          <div className="flex shrink-0 items-center justify-end gap-0.5 pl-1" style={{ borderLeft: '1px solid var(--hh-divider)' }}>
+            {compact && !isMaximized && (
+              <button type="button" className="hh-btn-icon !h-6 !w-6"
+                title="扩至标准宽度（占用部分对话区）" aria-label="扩至标准宽度"
+                onClick={() => {
+                  if (anchor.current !== null) anchor.current = window.innerWidth - 440;
+                  setWidth(440);
+                  rememberWidth(440);
+                }}>
+                <Maximize2 className="h-3.5 w-3.5 rotate-45" />
+              </button>
+            )}
             {onToggleExpandMode && !isMaximized && (
               <button
                 type="button"
@@ -1219,7 +1280,7 @@ export const RightDrawer: React.FC<{
         };
 
         return (
-          <div className="flex min-h-0 flex-1 flex-col overflow-y-auto px-5 py-6">
+          <div className={narrow ? "flex min-h-0 flex-1 flex-col overflow-y-auto p-2" : "flex min-h-0 flex-1 flex-col overflow-y-auto px-5 py-6"}>
             {/* Omni Search / URL Input */}
             <form onSubmit={handleLauncherSubmit} className="relative">
               <Search
@@ -1230,7 +1291,8 @@ export const RightDrawer: React.FC<{
                 autoFocus
                 value={launcherQuery}
                 onChange={(e) => setLauncherQuery(e.target.value)}
-                placeholder="搜索项目文件或输入网址 URL…"
+                aria-label="搜索项目文件或输入网址"
+                placeholder={narrow ? "搜索" : compact ? "搜索文件或网址" : "搜索项目文件或输入网址 URL…"}
                 className="w-full rounded-full py-2.5 pl-10 pr-4 text-[13px] outline-none transition"
                 style={{
                   backgroundColor: 'var(--hh-well)',
@@ -1270,7 +1332,7 @@ export const RightDrawer: React.FC<{
               <div className="mb-2.5 text-[11.5px] font-medium" style={{ color: 'var(--hh-fg-subtle)' }}>
                 打开工作面板
               </div>
-              <div className="grid grid-cols-2 gap-2.5">
+              <div className={compact ? "grid grid-cols-1 gap-2" : "grid grid-cols-2 gap-2.5"}>
                 {[
                   {
                     kind: 'browser' as const,
@@ -1313,7 +1375,8 @@ export const RightDrawer: React.FC<{
                         replaceTabId: replaceId
                       })
                     }
-                    className="group flex flex-col items-start gap-1.5 rounded-2xl p-3.5 text-left transition hover:brightness-[0.98] dark:hover:brightness-110"
+                    title={sub}
+                    className={narrow ? "flex min-w-0 flex-col gap-1.5 rounded-xl p-2 text-left" : "group flex min-w-0 flex-col items-start gap-1.5 rounded-2xl p-3.5 text-left transition hover:brightness-[0.98] dark:hover:brightness-110"}
                     style={{
                       backgroundColor: 'var(--hh-card)',
                       border: '1px solid var(--hh-border)'
@@ -1336,9 +1399,11 @@ export const RightDrawer: React.FC<{
                     <div className="text-[13px] font-medium" style={{ color: 'var(--hh-fg)' }}>
                       {title}
                     </div>
-                    <div className="truncate text-[11px]" style={{ color: 'var(--hh-fg-muted)' }}>
-                      {sub}
-                    </div>
+                    {!narrow && (
+                      <div className="max-w-full truncate text-[11px]" style={{ color: 'var(--hh-fg-muted)' }}>
+                        {sub}
+                      </div>
+                    )}
                   </button>
                 ))}
               </div>

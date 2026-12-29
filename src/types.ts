@@ -87,7 +87,9 @@ export interface HalfHarnessApi {
   zoomWindow: (action: 'in' | 'out' | 'reset') => Promise<{ zoomLevel: number }>;
   closeWindow: () => Promise<{ ok: boolean }>;
   isWindowMaximized: () => Promise<boolean>;
-  adjustRightDrawer: (action: 'open' | 'close', drawerWidth: number) => Promise<{ adjusted: boolean; expandedBy?: number }>;
+  adjustRightDrawer: (action: 'open' | 'close', drawerWidth: number, reduced?: boolean, rail?: boolean) => Promise<{ adjusted: boolean; addedCss?: number; expandedBy?: number; targetWidth?: number; reveal?: number }>;
+  onDrawerWidthCommitted: (handler: (viewport: number) => void) => () => void;
+  drawerReady: (id: number) => void;
   onWindowMaximizedChange: (handler: (maximized: boolean) => void) => () => void;
   getConfig: () => Promise<HarnessConfig>;
   updateConfig: (next: Partial<HarnessConfig>) => Promise<HarnessConfig>;

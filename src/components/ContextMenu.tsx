@@ -100,7 +100,7 @@ export const ContextMenuProvider: React.FC<{ children: React.ReactNode }> = ({ c
       {menu && (
         <div
           ref={menuRef}
-          className="hh-popover-surface fixed z-[100] min-w-[196px] overflow-hidden rounded-2xl p-1.5 select-none"
+          className="hh-context-menu fixed z-[100] min-w-[204px] overflow-hidden rounded-2xl p-1.5 select-none"
           style={{ left: menu.x, top: menu.y }}
         >
           {menu.items.map((item) => (

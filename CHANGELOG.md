@@ -2,6 +2,34 @@
 
 [README](./README.md) · [路线图 / Roadmap](./ROADMAP.md) · [Downloads / 下载](https://github.com/muyibuyiya/half-harness/releases)
 
+## [1.4.0-beta.2](https://github.com/muyibuyiya/half-harness/releases/tag/v1.4.0-beta.2)
+
+### 中文
+- **桌面运行时升级至 Electron 44.13.3**：彻底解决 Windows 无边框窗口高速拖动边缘露黑与合成延迟问题，并采用新版原生右侧栏外扩/收起窗口动效（`WindowMotion` + 剩余空间自适应判断，空间不足、最大化或全屏时原地回退向内展开，同时保留液态玻璃与毛玻璃效果）。
+- **可折叠分步问答浮窗**：消除顶部任务栏与底部输入框的重复问卷展示，问答统一收归底部悬浮卡片；默认采用分步聚焦模式（支持页签切换、已答进度勾号、一键切「全部展开」与一键「收起为单行胶囊」），翻阅会话上下文与文档零遮挡且完整保留草稿。
+- **Codex 风格文件与网页右键菜单**：右键消息中的文件引用/本地文件链接支持「打开文件 / 用系统默认程序打开 / 在外部编辑器中打开 / 复制路径 / 复制文件内容 / 在资源管理器中打开」；右键网页链接支持「在内置浏览器中打开 / 在外部浏览器中打开 / 复制链接」；右键菜单在浅色与玻璃主题下升级为高不透明实色底，杜绝底下正文透字。
+- **体验与界面细节修复**：语音识别自动跟随界面语言输出简体/繁体/英/日；顶部功能栏改为纯 CSS 弹性布局相对对话区居中且标题动态防撞；超长对话历史消息启用 `content-visibility: auto` 提升缩放流畅度；Token 用量改为自适应 `tok / K / M / B` 单位（悬停看精确值）；左侧时间轴节点悬停提示精准跟随鼠标位置。
+
+### English
+- **Desktop runtime upgraded to Electron 44.13.3**: eliminates the Windows frameless-window rapid border-drag black-edge/compositor lag and introduces the new native outward right-drawer window motion (`WindowMotion` with remaining-space policy, automatic in-place inward fallback when space is tight, maximized, or fullscreen, while preserving Liquid Glass & Frosted themes).
+- **Collapsible step-by-step floating Q&A card**: removes the duplicate questionnaire from the top task panel so questions appear exclusively in a single bottom floating card; defaults to focused step-by-step view with answered checkmarks, a one-click "Show all / Step view" switch, and a "Collapse" button that shrinks it into a compact single-line pill while preserving drafts so users can freely scroll the conversation or inspect docs.
+- **Codex-style file & web link context menus**: right-clicking a file pill or local file link now offers Open File, Open with System Default App, Open in External Editor, Copy Path, Copy File Contents, and Reveal in Explorer; right-clicking any web URL lets you choose between Open in Built-in Browser, Open in External Browser, or Copy Link; upgraded context menus to a crisp high-opacity surface in light/glass themes to prevent underlying text bleed-through.
+- **UX & polish fixes**: voice transcription follows the UI language (Simplified/Traditional Chinese, English, Japanese); titlebar segmented switch centers over the chat area via pure CSS flex without colliding with titles; long-chat history messages use `content-visibility: auto` for smooth resizing; token counters format adaptively (`tok / K / M / B`) with exact hover tooltips; left minimap hover previews align to the hovered turn dot.
+
+## [1.3.4](https://github.com/muyibuyiya/half-harness/releases/tag/v1.3.4)
+
+### 中文
+- **桌面运行时升级至 Electron 44.13.3 与窗口交互重构**：根治 Windows 无边框窗口快速拖动边缘露黑问题，升级右侧栏向外扩展/收起原生动效与空间自适应策略（右侧空间不足、最大化或全屏时保持窗口位置原地向内展开）。
+- **可折叠分步问答浮窗**：移除顶部任务栏重复问卷，仅保留底部单一可折叠分步浮窗，支持一键收起为单行胶囊随时查阅对话内容，并可随时切换全览模式。
+- **Codex 风格文件与网页右键菜单**：消息内文件引用支持直接打开、系统默认程序打开、外部编辑器打开、复制路径、复制文件内容及定位资源管理器；网页链接支持自由选择在内置浏览器或外部浏览器打开及复制链接；右键菜单升级高不透明实色底避免透字。
+- **标题栏、长对话与用量显示打磨**：顶部功能栏相对对话区居中且标题防重叠、超长对话启用 `content-visibility: auto` 提速、Token 用量自适应 `tok / K / M / B` 单位显示（悬停看精确值）、左侧时间轴节点悬停提示精准对齐圆点。
+
+### English
+- **Electron 44.13.3 runtime upgrade & refined window motion**: fixes Windows frameless-window rapid border-drag black-edge artifacts and upgrades outward right-drawer window motion with automatic in-place inward fallback when right-side screen space is insufficient, maximized, or fullscreen.
+- **Collapsible step-by-step floating Q&A card**: removes the duplicate top questionnaire in favor of a single bottom collapsible stepper card (with one-click collapse to a compact pill, draft preservation, and "Show all" toggle) so users can inspect conversation history without obstruction.
+- **Codex-style file & web link context menus**: adds file actions (Open, System Default App, External Editor, Copy Path, Copy File Contents, Reveal in Explorer) and web link actions (Open in Built-in Browser, Open in External Browser, Copy Link), paired with a crisp high-opacity menu surface in light/glass themes.
+- **Titlebar, long-chat & token formatting polish**: pure-CSS chat-centered titlebar pill with non-colliding titles, `content-visibility: auto` for smoother resizing in long sessions, adaptive `tok / K / M / B` token formatting with exact hover tooltips, and cursor-aligned left minimap previews.
+
 ## [1.4.0-beta.1](https://github.com/muyibuyiya/half-harness/releases/tag/v1.4.0-beta.1)
 
 - **协奏空间（Ensemble Space）**：直接在协奏顶部新增「并排分屏 / 聚焦单窗 / 协奏空间」三态切换，并在协奏启动弹窗提供一键进入入口。支持在统一群聊中通过 `@成员` 或 `@all` 唤醒内置 API 模型、本机官方订阅 CLI（Claude Code / Codex / Gemini CLI）以及通过本地 MCP Server 接入的外部 IDE Agent（Antigravity / Cursor / Claude Desktop 等，无需反代订阅），并内置输入 `@` 键盘补全、消息引用回复、实时运行状态卡片与一键停止、连续接力熔断器、自动 Git 文件交付卡流转（支持一键指派评审与验收）以及持久化本地 MCP 配置。

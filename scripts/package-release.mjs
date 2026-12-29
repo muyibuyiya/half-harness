@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { cpSync, readdirSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
+import { createRequire } from 'node:module';
 import { rcedit } from 'rcedit';
 
 const ROOT = process.cwd();
@@ -14,7 +15,17 @@ const remoteBeta = unified || process.argv.includes("--remote-beta");
 const RELEASE_NAME = `Half-Harness-${DISPLAY_VERSION}` + (unified ? "-unified-beta" : remoteBeta ? "-remote-beta" : "");
 const BUILD_ROOT = unified ? path.join(ROOT, 'release', '.unified-build') : ROOT;
 const OUT_DIR = path.join(ROOT, 'release', RELEASE_NAME);
-const ELECTRON_DIST = path.join(ROOT, 'node_modules', 'electron', 'dist');
+// Electron 44 downloads its binary on first resolution, including on a clean npm ci.
+const require = createRequire(import.meta.url);
+const ELECTRON_DIST = path.dirname(require('electron'));
+const expectedRuntime = require('electron/package.json').version;
+const getRuntime = dir => {
+  const file = path.join(dir, 'version');
+  return existsSync(file) ? readFileSync(file, 'utf8').trim() : null;
+};
+if (getRuntime(ELECTRON_DIST) !== expectedRuntime || expectedRuntime !== PKG.devDependencies.electron) {
+  throw new Error('Electron runtime does not match the pinned version. Run npm ci and retry.');
+}
 
 if (!existsSync(path.join(ELECTRON_DIST, 'electron.exe'))) {
   throw new Error(`Electron runtime not found at ${ELECTRON_DIST}`);
@@ -30,6 +41,7 @@ if (!existsSync(path.join(BUILD_ROOT, 'dist-electron', 'main.cjs'))) {
 }
 
 const dstExe = path.join(OUT_DIR, 'Half Harness.exe');
+const previousRuntime = getRuntime(OUT_DIR);
 let inPlaceRefresh = false;
 
 console.log(`Packaging standalone release into: ${OUT_DIR}`);
@@ -37,7 +49,7 @@ try {
   rmSync(OUT_DIR, { recursive: true, force: true });
 } catch (err) {
   const code = (err && typeof err === 'object' && 'code' in err ? String(err.code) : '') || '';
-  if ((code === 'EPERM' || code === 'EBUSY') && existsSync(dstExe)) {
+  if ((code === 'EPERM' || code === 'EBUSY') && existsSync(dstExe) && previousRuntime === expectedRuntime) {
     console.warn(
       'Half Harness.exe is currently running; performing clean in-place refresh of resources/app/...'
     );

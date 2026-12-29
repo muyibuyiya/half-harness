@@ -223,7 +223,7 @@ export function TaskPanel({
   const paused = tasks.filter((x) => x.status === 'paused').length;
   const review = tasks.filter((x) => x.status === 'reviewing').length;
   const attention = tasks.filter(x => ['reviewing','failed','paused'].includes(x.status));
-  const inbox = attention.length > 0 || panes.some(p => p.pendingApproval || p.questions?.length ||
+  const inbox = attention.length > 0 || panes.some(p => p.pendingApproval || (panes.length > 1 && p.questions?.length) ||
     (!p.running && (p.hasPausedInbox || (p.executionMode === 'plan' && p.plan?.steps.length))));
   const openTask = (task: string) => {
     expand(true);

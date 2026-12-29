@@ -90,6 +90,7 @@ export const App: React.FC = () => {
   }, []);
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [rightDrawerOpen, setRightDrawerOpen] = useState(false);
+  const [drawerTitleOpen, setDrawerTitleOpen] = useState(false);
   const [rightDrawerWidth, setRightDrawerWidth] = useState(440);
   const centerPaneRef = useRef<HTMLDivElement | null>(null);
   const handleOutwardLockChange = useCallback((locked: boolean) => {
@@ -1695,14 +1696,18 @@ export const App: React.FC = () => {
     setRightDrawerOpen(true);
   };
 
+  const handleOpenLinkInBuiltinBrowser = (url: string) => {
+    setBrowserUrl(url);
+    setRightTab('browser');
+    setRightDrawerOpen(true);
+  };
+
   const handleOpenLink = (url: string) => {
     const mode = configRef.current?.browser?.linkOpenMode ?? 'builtin';
     if (mode === 'external') {
       void window.halfHarness.openExternalUrl(url);
     } else {
-      setBrowserUrl(url);
-      setRightTab('browser');
-      setRightDrawerOpen(true);
+      handleOpenLinkInBuiltinBrowser(url);
     }
   };
 
@@ -1899,7 +1904,7 @@ export const App: React.FC = () => {
         canGoBack={navIndex > 0}
         canGoForward={navIndex >= 0 && navIndex < navStack.length - 1}
         sidebarOpen={sidebarOpen}
-        rightDrawerOpen={rightDrawerOpen}
+        rightDrawerOpen={drawerTitleOpen}
         rightDrawerWidth={rightDrawerWidth}
         centerView={centerView}
         paneCount={panes.length}
@@ -2135,6 +2140,7 @@ export const App: React.FC = () => {
                 }}
                 onOpenMcpSettings={() => setSettingsModal({ open: true, tab: 'mcp' })}
                 onOpenLink={handleOpenLink}
+                onOpenLinkInBuiltinBrowser={handleOpenLinkInBuiltinBrowser}
                 onDismissUnboundBanner={() => void updatePartialConfig({ hideUnboundProjectBanner: true })}
                 onInspectTrace={handleInspectTrace}
                 onOpenWorkspaceFile={handleOpenWorkspaceFile}
@@ -2418,6 +2424,7 @@ export const App: React.FC = () => {
                     }}
                     onOpenMcpSettings={() => setSettingsModal({ open: true, tab: 'mcp' })}
                     onOpenLink={handleOpenLink}
+                    onOpenLinkInBuiltinBrowser={handleOpenLinkInBuiltinBrowser}
                     onDismissUnboundBanner={() => void updatePartialConfig({ hideUnboundProjectBanner: true })}
                     onInspectTrace={handleInspectTrace}
                     onOpenWorkspaceFile={handleOpenWorkspaceFile}
@@ -2464,6 +2471,7 @@ export const App: React.FC = () => {
               conversationId={activeConvId}
               isOpen={rightDrawerOpen}
               expandMode={config.rightDrawerExpandMode ?? 'outward'}
+              onVisualOpenChange={setDrawerTitleOpen}
               onOutwardLockChange={handleOutwardLockChange}
               onWidthChange={setRightDrawerWidth}
               onToggleExpandMode={() => {

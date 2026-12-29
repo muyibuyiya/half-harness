@@ -4,9 +4,9 @@ Half Harness treats **Windows** as its primary tested platform (with the custom 
 
 ## Prerequisites · 环境要求
 
-- Node.js **20+** (Node 24 recommended)
+- Node.js **22.12.0+** (Node 24 recommended)
 - Git
-- Internet access for `npm ci` (to fetch platform prebuilds for `electron`, `@lydell/node-pty`, and `@vscode/ripgrep`)
+- Internet access for `npm ci` and the first launch or packaging step. Electron 44 fetches the runtime on first use. To prefetch it, run `node -p "require('electron')"` after `npm ci`.
 
 ---
 

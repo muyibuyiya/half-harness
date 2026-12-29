@@ -19,11 +19,7 @@ import {
 import type { McpManager } from '../core/mcp';
 import type { PluginManager } from '../core/plugins';
 import type { PresetStore } from '../core/presetStore';
-import {
-  computeOutwardCollapseBounds,
-  computeOutwardExpandBounds,
-  type SavedWindowExpansion
-} from '../core/windowLayout';
+import { windowMotion } from '../core/windowMotion';
 import { loadProjectContext, saveProjectMemory } from '../core/projectContext';
 import { detectLocalClis } from '../core/providers/localCli';
 import { discoverProviderModels } from '../core/providers/models';
@@ -131,37 +127,18 @@ export function registerWorkspaceIpc(deps: WorkspaceIpcDeps): void {
 
   ipcMain.handle('window:isMaximized', () => getMainWindow()?.isMaximized() ?? false);
 
-  let savedDrawerExpansion: SavedWindowExpansion | null = null;
-  ipcMain.handle(
-    'window:adjustRightDrawer',
-    (_event, action: 'open' | 'close', drawerWidth: number) => {
-      const win = getMainWindow();
-      if (!win || win.isDestroyed() || win.isMaximized() || win.isFullScreen()) {
-        if (action === 'close') savedDrawerExpansion = null;
-        return { adjusted: false };
-      }
-      if (action === 'open') {
-        const before = win.getBounds();
-        const display = screen.getDisplayMatching(before);
-        const { next, expandedBy } = computeOutwardExpandBounds(before, display.workArea, drawerWidth);
-        if (expandedBy > 0) {
-          savedDrawerExpansion = { before, expanded: next };
-          win.setBounds(next, false);
-          return { adjusted: true, expandedBy };
-        }
-        savedDrawerExpansion = null;
-        return { adjusted: false };
-      }
-      if (savedDrawerExpansion) {
-        const current = win.getBounds();
-        const restored = computeOutwardCollapseBounds(current, savedDrawerExpansion, 960);
-        savedDrawerExpansion = null;
-        win.setBounds(restored, false);
-        return { adjusted: true };
-      }
-      return { adjusted: false };
-    }
-  );
+  ipcMain.handle('window:adjustRightDrawer', (event, action: 'open' | 'close', width: number, reduced: boolean, rail: boolean) => {
+    const win = getMainWindow();
+    if (!win || win.isDestroyed() || event.sender !== win.webContents ||
+        !['open', 'close'].includes(action) || !Number.isFinite(width)) return { adjusted: false };
+    const display = screen.getDisplayMatching(win.getBounds());
+    return windowMotion(win).adjust(action === 'open', width, display.workArea, reduced,
+      process.platform === 'win32' ? display.scaleFactor : 1, rail ? 84 : 128);
+  });
+  ipcMain.on('window:drawerReady', (event, id: number) => {
+    const win = getMainWindow();
+    if (win && !win.isDestroyed() && event.sender === win.webContents && Number.isInteger(id)) windowMotion(win).reveal(id);
+  });
 
   // --- Config & Discovery IPC ---
   ipcMain.handle('config:get', () => getConfig());
