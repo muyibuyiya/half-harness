@@ -13,22 +13,26 @@ export function windowMotion(win: BrowserWindow) {
   return motion;
 }
 
-/** Only one owner of the native window region. Never resize the webview on every animation tick. */
+/** Keep the system frame intact. A window region exposes invisible Windows resize borders. */
 export class WindowMotion {
   private saved?: SavedWindowExpansion;
   private generation = 0;
   private timer?: ReturnType<typeof setTimeout>;
-  private clipped = false;
-  private visibleWidth = 0;
   private finishClose?: (result: Result) => void;
   private pendingReveal?: number;
-  private canClip: boolean;
+  private scale = 1;
   private rightDrag = false;
   private addedCss = 0;
 
-  constructor(private win: BrowserWindow, windows = process.platform === 'win32') {
-    this.canClip = windows;
-    const cancel = () => { this.interrupt(); this.clear(); };
+  constructor(private win: BrowserWindow, private windows = process.platform === 'win32') {
+    const cancel = () => {
+      if (this.timer && this.saved && !win.isDestroyed() && !win.isMaximized() &&
+          !win.isMinimized() && !win.isFullScreen()) {
+        this.saved.expanded.width = Math.max(this.saved.before.width, win.getBounds().width);
+        this.addedCss = (this.saved.expanded.width - this.saved.before.width) / win.webContents.getZoomFactor();
+      }
+      this.interrupt();
+    };
     win.on('maximize', cancel);
     win.on('minimize', cancel);
     win.on('enter-full-screen', cancel);
@@ -38,7 +42,7 @@ export class WindowMotion {
     // Only a user drag on the outside right edge changes the native amount to reclaim.
     win.on('will-resize', (_event, _next, { edge }) => {
       // Native interactive resizing owns the whole surface on Electron 44.
-      if (this.clipped || this.finishClose) cancel();
+      if (this.timer) cancel();
       this.rightDrag = !!this.saved && edge.endsWith('right');
     });
     win.on('resized', () => {
@@ -55,60 +59,67 @@ export class WindowMotion {
     if (windows) win.on('will-move', cancel);
   }
 
-  private clip(width: number, height: number) {
-    if (!this.canClip || this.win.isDestroyed()) return;
-    try {
-      const bounds = this.win.getBounds();
-      const content = this.win.getContentBounds();
-      const insetX = Math.max(0, Math.round(content.x - bounds.x));
-      const insetY = Math.max(0, Math.round(content.y - bounds.y));
-      const frameW = Math.max(0, Math.round(bounds.width - content.width));
-      const clipH = Math.max(1, Math.round(content.height || height));
-      this.visibleWidth = Math.max(1, Math.round(width));
-      const clipW = Math.max(1, this.visibleWidth - frameW);
-      this.win.setShape([{ x: insetX, y: insetY, width: clipW, height: clipH }]);
-      this.clipped = true;
-    } catch {
-      this.canClip = false;
-      this.clear();
-    }
-  }
-
-  private clear() {
-    if (this.clipped && !this.win.isDestroyed()) {
-      try { this.win.setShape([]); } catch { this.canClip = false; }
-    }
-    this.clipped = false;
-  }
-
   private interrupt() {
     ++this.generation;
     clearTimeout(this.timer);
+    this.timer = undefined;
     this.pendingReveal = undefined;
     this.finishClose?.({ adjusted: false });
     this.finishClose = undefined;
   }
 
-  private animate(to: number, duration: number, done: () => void) {
+  private apply(rect: Rectangle) {
+    const { win, scale } = this;
+    const request = writableBounds(rect, scale);
+    win.setBounds(request, false);
+    if (Number.isInteger(scale)) return;
+    // Only compensate rounding. Do not fight OS constraints or a manual move.
+    const actual = win.getBounds();
+    const dw = rect.width - actual.width, dh = rect.height - actual.height;
+    if (actual.x === rect.x && actual.y === rect.y && (dw || dh) &&
+        Math.abs(dw) <= 1 && Math.abs(dh) <= 1) {
+      win.setBounds({ ...request, width: request.width + dw, height: request.height + dh }, false);
+    }
+  }
+
+  private animate(to: Rectangle, duration: number, done: () => void) {
     const seq = this.generation;
     const start = performance.now();
-    const from = this.visibleWidth;
-    const height = this.win.getBounds().height;
+    const from = this.win.getBounds().width;
+    let last = from;
     const tick = () => {
       if (seq !== this.generation || this.win.isDestroyed()) return;
-      const p = Math.min(1, (performance.now() - start) / duration);
-      if (p >= 1 || !this.canClip || Math.abs(to - from) <= 1) { done(); return; }
-      this.clip(to + (from - to) * (1 - p) ** 3, height);
-      this.timer = setTimeout(tick, 10);
+      const now = performance.now();
+      const p = Math.min(1, (now - start) / duration);
+      const width = Math.round(to.width + (from - to.width) * (1 - p) ** 3);
+      if (width === to.width || p >= 1) {
+        this.timer = undefined;
+        done();
+        return;
+      }
+      if (last !== width) {
+        // Always use the original geometry. Re-reading each tick accumulates DPI rounding.
+        try { this.win.setBounds(writableBounds({ ...to, width }, this.scale), false); }
+        catch { this.timer = undefined; done(); return; }
+        last = width;
+      }
+      // On Windows the native resize itself can consume most of a frame.
+      this.timer = setTimeout(tick, Math.max(1, 16 - (performance.now() - now)));
     };
     tick();
   }
 
   reveal(id: number) {
-    if (this.pendingReveal === undefined || id !== this.pendingReveal || this.win.isDestroyed()) return;
+    if (id !== this.pendingReveal || !this.saved || this.win.isDestroyed()) return;
     this.pendingReveal = undefined;
     clearTimeout(this.timer);
-    this.animate(this.win.getBounds().width, 260, () => this.clear());
+    const saved = this.saved;
+    this.animate(saved.expanded, 260, () => {
+      try { this.apply(saved.expanded); }
+      catch { /* Retain only the part that actually opened. */ }
+      saved.expanded = this.win.getBounds();
+      this.addedCss = (saved.expanded.width - saved.before.width) / this.win.webContents.getZoomFactor();
+    });
   }
 
   private target(): number {
@@ -121,67 +132,64 @@ export class WindowMotion {
   ): Result | Promise<Result> {
     const win = this.win;
     this.rightDrag = false;
+    const reversing = !!this.timer;
     this.interrupt();
+    this.scale = scale;
     if (win.isMaximized() || win.isFullScreen() || win.isMinimized()) {
-      this.clear();
       if (!open) this.saved = undefined;
       return { adjusted: false };
     }
     const before = win.getBounds();
-    const apply = (rect: Rectangle) => {
-      const request = writableBounds(rect, scale);
-      win.setBounds(request, false);
-      if (Number.isInteger(scale)) return;
-      // Only compensate rounding. Do not fight OS constraints or a manual move.
-      const actual = win.getBounds();
-      const dw = rect.width - actual.width, dh = rect.height - actual.height;
-      if (actual.x === rect.x && actual.y === rect.y && (dw || dh) &&
-          Math.abs(dw) <= 1 && Math.abs(dh) <= 1) {
-        win.setBounds({ ...request, width: request.width + dw, height: request.height + dh }, false);
-      }
-    };
-    const animate = this.canClip && !reduced;
+    const animate = this.windows && !reduced;
     if (open) {
+      const zoom = win.webContents.getZoomFactor();
       if (!this.saved) {
-        const startCss = this.target();
-        const { next, expandedBy } = computeOutwardExpandBounds(before, area, width, win.webContents.getZoomFactor(), minDelta);
-        if (!expandedBy) { this.clear(); return { adjusted: false }; }
-        if (animate) this.clip(before.width, before.height);
-        try {
-          apply(next);
-          const expanded = win.getBounds();
-          if (Math.abs(expanded.width - next.width) > 1 || Math.abs(expanded.x - before.x) > 1) {
-            apply(before);
-            this.clear();
-            return { adjusted: false };
-          }
-          this.saved = { before, expanded };
-          this.addedCss = this.target() - startCss;
-        } catch (error) { this.clear(); throw error; }
+        const { next, expandedBy } = computeOutwardExpandBounds(before, area, width, zoom, minDelta);
+        if (!expandedBy) return { adjusted: false };
+        this.saved = { before, expanded: next };
+        this.addedCss = expandedBy / zoom;
       }
-      if (animate && this.clipped) {
+      const saved = this.saved;
+      const remaining = saved.expanded.width - before.width;
+      let targetWidth = this.target();
+      if (remaining && animate) {
+        targetWidth += remaining / zoom;
         const seq = this.pendingReveal = this.generation;
         this.timer = setTimeout(() => this.reveal(seq), 350);
-      } else this.clear();
-      return { adjusted: true, targetWidth: this.target(), addedCss: this.addedCss, reveal: this.pendingReveal,
-        expandedBy: this.saved.expanded.width - this.saved.before.width };
+      } else if (remaining) {
+        try {
+          this.apply(saved.expanded);
+          const actual = win.getBounds();
+          if (Math.abs(actual.width - saved.expanded.width) > 1 || Math.abs(actual.x - before.x) > 1) {
+            this.saved = undefined;
+            this.apply(before);
+            return { adjusted: false };
+          }
+          saved.expanded = actual;
+          this.addedCss += this.target() - targetWidth - remaining / zoom;
+          targetWidth = this.target();
+        } catch (error) { this.saved = undefined; throw error; }
+      }
+      return { adjusted: true, targetWidth, addedCss: this.addedCss, reveal: this.pendingReveal,
+        expandedBy: saved.expanded.width - saved.before.width };
     }
-    if (!this.saved) { this.clear(); return { adjusted: false }; }
-    const restored = computeOutwardCollapseBounds(before, this.saved, win.getMinimumSize()[0]);
+    if (!this.saved) return { adjusted: false };
+    const restored = reversing ? { ...before, width: this.saved.before.width }
+      : computeOutwardCollapseBounds(before, this.saved, win.getMinimumSize()[0]);
+    // A reversal must return to the latest monitor, position and manual size.
+    if (!reversing) this.saved = { before: restored, expanded: before };
     return new Promise<Result>((resolve) => {
       this.finishClose = resolve;
       const finish = () => {
         this.finishClose = undefined;
         try {
-          apply(restored);
+          this.apply(restored);
           this.saved = undefined;
           resolve({ adjusted: true, targetWidth: this.target() });
         } catch { resolve({ adjusted: false }); }
-        finally { this.clear(); }
       };
-      if (!animate) return finish();
-      if (!this.clipped) this.visibleWidth = before.width;
-      this.animate(restored.width, 205, finish);
+      if (!animate || restored.width === before.width) return finish();
+      this.animate(restored, 205, finish);
     });
   }
 }

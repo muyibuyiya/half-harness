@@ -62,13 +62,17 @@ function FencedCode({ children }: { children?: React.ReactNode }) {
   return <CodeBlock language={/language-([^\s]+)/.exec(className || '')?.[1]} code={String(raw ?? '').replace(/\n$/, '')}/>;
 }
 
+const OPEN_PUNCT_RE = /^[（(《「【“‘『[{]/;
+const CLOSE_PUNCT_RE = /[：:，,。！？；、）》」】”’』?!.;,)\]}]$/;
+
 /**
  * 1. Disable CommonMark 4-space indented code blocks outside fenced ``` blocks so natural
  *    prose paragraphs indented by model streams are NEVER accidentally swallowed into a CodeBlock.
- * 2. Fix CommonMark CJK punctuation emphasis edge-case where `**时间：**2026` or `**「词」**后`
- *    fails to parse bold and leaks raw `**` markers.
+ * 2. Fix CommonMark CJK punctuation emphasis edge-case where `**时间：**2026` or `前**「词」**后`
+ *    fails to parse bold and leaks raw `**` markers, without corrupting closing `**` followed
+ *    by opening punctuation like `**改法**（说明）`.
  */
-function preprocessMarkdown(markdown: string): string {
+export function preprocessMarkdown(markdown: string): string {
   const lines = markdown.split(/\r?\n/);
   let inFence = false;
   let fenceChar = '';
@@ -96,17 +100,26 @@ function preprocessMarkdown(markdown: string): string {
       out = out.replace(/^(?:\t+| {4,})/, '');
     }
 
-    // Fix CJK punctuation adjacent to **bold** outside inline code spans
+    // Fix paired **bold** spans outside inline code spans
     const inlineParts = out.split(/(`[^`\n]+`)/g);
     out = inlineParts
       .map((part, idx) => {
         if (idx % 2 === 1) return part;
-        let s = part;
-        // Closing ** preceded by punctuation and followed directly by non-space text
-        s = s.replace(/(\*\*[^*\n]+?[：:，,。！？；、）》」】”’?!.;,)\]]\*\*)(?=[^\s*])/g, '$1 ');
-        // Opening ** preceded by non-space text and immediately followed by CJK/opening punctuation
-        s = s.replace(/([^\s*])(\*\*[（(《「【“‘])/g, '$1 $2');
-        return s;
+        return part.replace(/\*\*([^*\n]+?)\*\*/g, (match, inner: string, offset: number, full: string) => {
+          const trimmed = inner.trim();
+          if (!trimmed) return match;
+          const prevChar = offset > 0 ? full[offset - 1] : '';
+          const nextChar = full[offset + match.length] ?? '';
+          const needLeadSpace =
+            prevChar &&
+            !/[\s*]/.test(prevChar) &&
+            (OPEN_PUNCT_RE.test(trimmed) || (/^\s/.test(inner) && /[A-Za-z0-9]/.test(prevChar)));
+          const needTrailSpace =
+            nextChar &&
+            !/[\s*]/.test(nextChar) &&
+            (CLOSE_PUNCT_RE.test(trimmed) || (/\s$/.test(inner) && /[A-Za-z0-9]/.test(nextChar)));
+          return `${needLeadSpace ? ' ' : ''}**${trimmed}**${needTrailSpace ? ' ' : ''}`;
+        });
       })
       .join('');
     return out;
