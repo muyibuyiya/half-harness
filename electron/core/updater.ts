@@ -132,16 +132,17 @@ interface GitHubReleaseResponse {
   assets?: GitHubReleaseAsset[];
 }
 
-const betaAsset = /-(?:unified|remote)-beta-Setup\.exe$/i;
+const betaAsset = /(?:-beta\.(?:0|[1-9]\d*)|-(?:unified|remote)-beta)-Setup\.exe$/i;
 
 function betaInstaller(release: GitHubReleaseResponse) {
   const tag = release?.tag_name;
   if (!release?.prerelease || release.draft || !tag ||
       !/^v?\d+\.\d+\.\d+-beta\.(0|[1-9]\d*)$/.test(tag) || !Array.isArray(release.assets))
     return;
-  // A transition release can contain both Windows installers. Prefer V2 regardless of upload order.
-  for (const variant of ['unified', 'remote']) {
-    const name = 'Half-Harness-' + tag.replace(/^v/, '') + '-' + variant + '-beta-Setup.exe';
+  const ver = tag.replace(/^v/, '');
+  // Prefer standard Half-Harness-<ver>-Setup.exe, then fall back to legacy unified/remote-beta filenames.
+  for (const suffix of ['', '-unified-beta', '-remote-beta']) {
+    const name = 'Half-Harness-' + ver + suffix + '-Setup.exe';
     const url = 'https://github.com/muyibuyiya/half-harness/releases/download/' + tag + '/' + name;
     const asset = release.assets.find(a => a?.name === name && a.browser_download_url === url);
     if (asset) return asset;

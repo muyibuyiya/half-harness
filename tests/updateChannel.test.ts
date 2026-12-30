@@ -178,3 +178,29 @@ it('falls back to halfharness.cn/api/beta when GitHub Beta API returns HTTP 403'
   expect(result.assetName).toBe(v2.assets[0].name);
   expect(result.expectedSha256).toBe('d'.repeat(64));
 });
+
+it('recognizes standard Half-Harness-X.Y.Z-beta.N-Setup.exe installers on beta channel', async () => {
+  const tag = 'v1.4.0-beta.3';
+  const name = 'Half-Harness-1.4.0-beta.3-Setup.exe';
+  const stdBeta = {
+    tag_name: tag,
+    prerelease: true,
+    assets: [
+      {
+        name,
+        size: 10,
+        digest: 'sha256:' + 'e'.repeat(64),
+        browser_download_url:
+          'https://github.com/muyibuyiya/half-harness/releases/download/' + tag + '/' + name
+      }
+    ]
+  };
+  const u = new AppUpdater('1.4.0-beta.2', () => {}, 'win32', 'x64');
+  vi.stubGlobal('fetch', async () => Response.json([stdBeta]));
+  u.setChannel('beta', true);
+  const result = await u.checkForUpdates();
+  expect(result.status).toBe('available');
+  expect(result.latestVersion).toBe('1.4.0-beta.3');
+  expect(result.assetName).toBe(name);
+  expect(result.expectedSha256).toBe('e'.repeat(64));
+});
