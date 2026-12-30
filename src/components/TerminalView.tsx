@@ -22,7 +22,7 @@ export const TerminalView: React.FC<{
     const term = new Terminal({
       cursorBlink: true,
       cursorStyle: 'bar',
-      fontFamily: "'JetBrains Mono', 'Cascadia Code', 'Fira Code', Consolas, monospace",
+      fontFamily: "'Google Sans Code', 'JetBrains Mono', 'Cascadia Code', 'Fira Code', Consolas, monospace",
       fontSize: 12.5,
       lineHeight: 1.35,
       scrollback: 4000,
