@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { Brain, ChevronDown, ChevronRight } from 'lucide-react';
+import { MarkdownRenderer } from './MarkdownRenderer';
 
 export const ThinkingBlock: React.FC<{
   reasoning: string;
@@ -45,14 +46,18 @@ export const ThinkingBlock: React.FC<{
 
       {expanded && (
         <div
-          className="mt-2 max-h-64 overflow-y-auto break-words rounded-xl px-3.5 py-2.5 text-[12.5px] leading-6 whitespace-pre-wrap"
+          className={`mt-2 max-h-64 overflow-y-auto break-words rounded-xl px-3.5 py-2.5 text-[12.5px] leading-6 ${
+            isStreaming
+              ? 'whitespace-pre-wrap'
+              : '[&_.hh-prose]:leading-6 [&_.hh-prose>ol]:my-1 [&_.hh-prose>p]:my-1 [&_.hh-prose>ul]:my-1'
+          }`}
           style={{
             backgroundColor: 'var(--hh-well)',
             borderLeft: '2.5px solid var(--hh-accent)',
             color: 'var(--hh-fg-muted)'
           }}
         >
-          {reasoning}
+          {isStreaming ? reasoning : <MarkdownRenderer content={reasoning} allowBareFilenames={false} />}
         </div>
       )}
     </div>

@@ -106,7 +106,7 @@ export const EMPTY_COMPOSER_DRAFT: ComposerDraft = {
 };
 
 import {allowedModel} from '../../shared/team';
-import { FileExtBadge, splitDisplayPath } from './FileTypeIcon';
+import { FileExtBadge, parseAttachedFilesBlock, splitDisplayPath } from './FileTypeIcon';
 import { DescribeImages, usePrediction } from './ComposerAssist';
 import { paneHistory } from '../utils/promptQueue';
 
@@ -128,6 +128,7 @@ export const FloatingComposer: React.FC<{
   onSelectProject?: (projectId: string | null) => void;
   onOpenCreateProject?: () => void;
   onPreviewImages: (images: ImageAttachment[], index: number) => void;
+  onOpenFile?: (relPath: string) => void;
   onIgnoreDenyRule?: (rule: string, requestId: string) => void;
   onUpdatePane: (patch: Partial<PaneState>) => void;
   onToggleOrchestrator?: () => void;
@@ -157,6 +158,7 @@ export const FloatingComposer: React.FC<{
   onSelectProject,
   onOpenCreateProject,
   onPreviewImages,
+  onOpenFile,
   onIgnoreDenyRule,
   onUpdatePane,
   onToggleOrchestrator,
@@ -453,7 +455,13 @@ export const FloatingComposer: React.FC<{
     ) {
       consumedExternalNoncesRef.current.add(externalDraft.nonce);
       if (externalDraft.text) {
-        setText((prev) => (prev ? `${prev}\n${externalDraft.text}` : externalDraft.text));
+        const { attachedPaths, body } = parseAttachedFilesBlock(externalDraft.text);
+        if (attachedPaths.length > 0) {
+          insertFilePathRefs(attachedPaths);
+        }
+        if (body) {
+          setText((prev) => (prev ? `${prev}\n${body}` : body));
+        }
       }
       if (externalDraft.images && externalDraft.images.length > 0) {
         const incoming = externalDraft.images;
@@ -1084,9 +1092,14 @@ export const FloatingComposer: React.FC<{
               {attachedFiles.map((f) => (
                 <div
                   key={f.id}
-                  title={f.filePath || f.name}
+                  title={f.filePath ? `${f.filePath}（点击预览）` : f.name}
                   data-hh-file-path={f.filePath}
-                  className="group relative inline-flex max-w-[180px] items-center gap-2 rounded-xl px-2.5 py-1.5 text-[12px] transition"
+                  onClick={() => {
+                    if (f.filePath && onOpenFile) onOpenFile(f.filePath);
+                  }}
+                  className={`group relative inline-flex max-w-[180px] items-center gap-2 rounded-xl px-2.5 py-1.5 text-[12px] transition ${
+                    f.filePath && onOpenFile ? 'cursor-pointer hover:opacity-90' : ''
+                  }`}
                   style={{
                     backgroundColor: 'var(--hh-well)',
                     border: '1px solid var(--hh-border)',
@@ -1098,7 +1111,10 @@ export const FloatingComposer: React.FC<{
                   <button
                     type="button"
                     title="移除附件"
-                    onClick={() => setAttachedFiles((prev) => prev.filter((x) => x.id !== f.id))}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setAttachedFiles((prev) => prev.filter((x) => x.id !== f.id));
+                    }}
                     className="absolute -right-1.5 -top-1.5 flex h-4 w-4 items-center justify-center rounded-full shadow-xs transition hover:scale-105"
                     style={{
                       backgroundColor: 'var(--hh-card)',
@@ -1274,6 +1290,11 @@ export const FloatingComposer: React.FC<{
             }
             onKeyDown={(e) => {
               if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+              if (e.key === 'Backspace' && !text && attachedFiles.length > 0) {
+                e.preventDefault();
+                setAttachedFiles((prev) => prev.slice(0, -1));
+                return;
+              }
               if (e.key === 'Escape' && !text) prediction.dismiss();
               if (prediction.line && !e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey &&
                   (e.key === 'Tab' || e.key === 'Escape')) {
