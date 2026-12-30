@@ -1,6 +1,7 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
+  ArrowLeft,
   ArrowLeftFromLine,
   ArrowRightFromLine,
   ArrowRightLeft,
@@ -10,7 +11,9 @@ import {
   ChevronDown,
   ChevronLeft,
   ChevronRight,
+  Code2,
   ExternalLink,
+  Eye,
   FileCode2,
   FileDiff,
   Folder,
@@ -35,6 +38,8 @@ import {
   X
 } from 'lucide-react';
 import { useI18n } from '../i18n';
+import { FileTypeIcon, splitDisplayPath } from './FileTypeIcon';
+import { MarkdownRenderer } from './MarkdownRenderer';
 import type {
   ArtifactItem,
   BackgroundProcessInfo,
@@ -144,6 +149,13 @@ function stripAnsi(str: string): string {
   return str.replace(/\x1B\[[0-9;]*[A-Za-z]|\x1B\][^\x07]*\x07/g, '');
 }
 
+export interface SessionReviewTurn {
+  turnId: string;
+  turnIndex: number;
+  prompt: string;
+  files: FileChangeItem[];
+}
+
 export const RightDrawer: React.FC<{
   conversationId?: string | null;
   isOpen?: boolean;
@@ -159,6 +171,9 @@ export const RightDrawer: React.FC<{
   activeTab: RightDrawerTab;
   onTabChange: (tab: RightDrawerTab) => void;
   focusedFile: FileChangeItem | null;
+  focusedTurnId?: string | null;
+  reviewFocusNonce?: number;
+  sessionReviewTurns?: SessionReviewTurn[];
   externalPreviewFile?: { relPath: string; nonce: number } | null;
   artifacts: ArtifactItem[];
   workspaceFiles: string[];
@@ -207,6 +222,9 @@ export const RightDrawer: React.FC<{
   activeTab,
   onTabChange,
   focusedFile,
+  focusedTurnId = null,
+  reviewFocusNonce = 0,
+  sessionReviewTurns = [],
   externalPreviewFile,
   artifacts,
   workspaceFiles,
@@ -560,12 +578,41 @@ export const RightDrawer: React.FC<{
   }, [externalPreviewFile?.nonce]);
 
   useEffect(() => {
-    if (!focusedFile) return;
+    if (!focusedFile && !reviewFocusNonce) return;
     const current = tabs.find((t) => t.id === activeTabId);
     openOrFocusKind('review', {
       replaceTabId: current?.kind === 'newtab' ? current.id : undefined
     });
-  }, [focusedFile?.filePath]);
+    setReviewSubTab('session');
+    if (focusedTurnId) {
+      setSelectedReviewTurnId(focusedTurnId);
+    } else if (focusedFile) {
+      // Search from newest turn backward so the latest edit of that file is selected
+      const matched = [...sessionReviewTurns]
+        .reverse()
+        .find((turn) =>
+          turn.files.some((f) => f.filePath === focusedFile.filePath || f.relPath === focusedFile.relPath)
+        );
+      setSelectedReviewTurnId(matched ? matched.turnId : 'all');
+    }
+    if (focusedFile) {
+      const targetKey = focusedFile.filePath || focusedFile.relPath;
+      const targetTurn = focusedTurnId
+        ? sessionReviewTurns.find((t) => t.turnId === focusedTurnId)
+        : null;
+      // When clicking a specific file in a multi-file turn, collapse sibling files so focus stays crisp
+      if (targetTurn && targetTurn.files.length > 1) {
+        const collapsed = new Set<string>();
+        for (const f of targetTurn.files) {
+          const k = f.filePath || f.relPath;
+          if (k !== targetKey) collapsed.add(k);
+        }
+        setCollapsedDiffKeys(collapsed);
+      } else {
+        setCollapsedDiffKeys(new Set());
+      }
+    }
+  }, [focusedFile?.filePath, focusedTurnId, reviewFocusNonce]);
 
   const closeTab = (id: string) => {
     setTabs((prev) => {
@@ -619,18 +666,47 @@ export const RightDrawer: React.FC<{
   const currentTab = tabs.find((t) => t.id === activeTabId) ?? tabs[0];
   const effectiveKind: DynamicTabKind = currentTab?.kind ?? 'newtab';
   const [reviewSubTab, setReviewSubTab] = useState<'session' | 'git'>('git');
+  const [selectedReviewTurnId, setSelectedReviewTurnId] = useState<string>('all');
+  const [turnMenuOpen, setTurnMenuOpen] = useState(false);
+  const turnMenuRef = useRef<HTMLDivElement | null>(null);
+  const [collapsedDiffKeys, setCollapsedDiffKeys] = useState<Set<string>>(new Set());
+
+  useEffect(() => {
+    if (!turnMenuOpen) return;
+    const onDown = (e: MouseEvent) => {
+      if (turnMenuRef.current && !turnMenuRef.current.contains(e.target as Node)) {
+        setTurnMenuOpen(false);
+      }
+    };
+    window.addEventListener('mousedown', onDown);
+    return () => window.removeEventListener('mousedown', onDown);
+  }, [turnMenuOpen]);
+
+  const sessionChangeCount = useMemo(() => {
+    const turnCount = sessionReviewTurns.reduce((sum, turn) => sum + turn.files.length, 0);
+    return Math.max(turnCount, artifacts.length, focusedFile ? 1 : 0);
+  }, [sessionReviewTurns, artifacts.length, focusedFile]);
+
+  // Reset selected turn if it no longer exists in the active conversation
+  useEffect(() => {
+    if (selectedReviewTurnId !== 'all' && !sessionReviewTurns.some((t) => t.turnId === selectedReviewTurnId)) {
+      setSelectedReviewTurnId('all');
+    }
+  }, [sessionReviewTurns, selectedReviewTurnId]);
 
   // Auto-prefer session changes in Review tab when not a Git repo or Git has 0 changes
   useEffect(() => {
-    if ((!gitStatus.isRepo || gitStatus.files.length === 0) && artifacts.length > 0) {
+    if ((!gitStatus.isRepo || gitStatus.files.length === 0) && sessionChangeCount > 0) {
       setReviewSubTab('session');
     }
-  }, [gitStatus.isRepo, gitStatus.files.length, artifacts.length]);
+  }, [gitStatus.isRepo, gitStatus.files.length, sessionChangeCount]);
   const [fileFilter, setFileFilter] = useState('');
   const [expandedDirs, setExpandedDirs] = useState<Set<string>>(new Set());
   const [previewPath, setPreviewPath] = useState<string | null>(null);
   const [previewContent, setPreviewContent] = useState<string | null>(null);
   const [previewError, setPreviewError] = useState<string | null>(null);
+  const [previewMode, setPreviewMode] = useState<'rendered' | 'source'>('rendered');
+  const [previewFullHeight, setPreviewFullHeight] = useState(false);
 
   const [memoryOpen, setMemoryOpen] = useState(false);
   const [memoryDraft, setMemoryDraft] = useState(projectContext.memoryContent);
@@ -663,6 +739,7 @@ export const RightDrawer: React.FC<{
 
   useEffect(() => {
     if (externalPreviewFile?.relPath) {
+      setPreviewFullHeight(true);
       void openFilePreview(externalPreviewFile.relPath);
     }
   }, [externalPreviewFile?.nonce]);
@@ -811,6 +888,7 @@ export const RightDrawer: React.FC<{
 
   const openFilePreview = async (relPath: string) => {
     setPreviewPath(relPath);
+    setPreviewMode('rendered');
     setPreviewError(null);
     setPreviewContent(null);
     const res = await window.halfHarness.readWorkspaceFile(relPath);
@@ -925,7 +1003,7 @@ export const RightDrawer: React.FC<{
         className={`${
           isMaximized && effectiveOpen
             ? 'fixed inset-x-2 bottom-2 top-[44px] z-[900] flex'
-            : 'relative flex h-full shrink-0 overflow-hidden'
+            : `relative flex h-full shrink-0 ${effectiveOpen ? 'overflow-visible' : 'overflow-hidden'}`
         }`}
         aria-hidden={!containerVisible}
         style={
@@ -1084,15 +1162,16 @@ export const RightDrawer: React.FC<{
         </div>
       )}
 
-      {/* Inner Left-Edge Resize Handle (stays cleanly inside overflow-hidden) */}
+      {/* Gap-spanning Left-Edge Resize Handle (covers the entire 8px gap between chat pane and drawer) */}
       {isOpen && !isMaximized && (
         <div
           onMouseDown={startResize}
           title="拖拽调整右侧抽屉宽度"
-          className="group absolute bottom-3 left-0 top-3 z-20 flex w-2.5 cursor-col-resize items-center justify-center"
+          className="group absolute bottom-3 top-3 z-30 flex cursor-col-resize items-center justify-center"
+          style={{ left: -10, width: 14 }}
         >
           <div
-            className={`h-10 w-[3px] rounded-full transition-opacity ${
+            className={`h-12 w-[3px] rounded-full transition-opacity ${
               isResizing ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'
             }`}
             style={{ backgroundColor: 'var(--hh-accent)' }}
@@ -1598,31 +1677,33 @@ export const RightDrawer: React.FC<{
       {/* Tab: Diff Review + Real Git Workspace & Worktree */}
       {effectiveKind === 'review' && (
         <div className="flex min-h-0 flex-1 flex-col overflow-hidden p-3">
-          <div className="mb-2.5 flex items-center justify-between gap-2">
-            <div className="hh-segmented text-[11px]">
-              <button
-                type="button"
-                data-active={reviewSubTab === 'git'}
-                onClick={() => {
-                  setReviewSubTab('git');
-                  void onRefreshGit();
-                }}
-                className="hh-segmented-item px-2.5 py-0.5"
-              >
-                {t('drawer.gitWorkspace')} ({gitStatus.files.length})
-              </button>
-              <button
-                type="button"
-                data-active={reviewSubTab === 'session'}
-                onClick={() => setReviewSubTab('session')}
-                className="hh-segmented-item px-2.5 py-0.5"
-              >
-                {t('drawer.sessionChanges')} ({artifacts.length})
-              </button>
+          {(gitStatus.isRepo || gitStatus.files.length > 0) && (
+            <div className="mb-2 flex items-center justify-between gap-2">
+              <div className="hh-segmented text-[11px]">
+                <button
+                  type="button"
+                  data-active={reviewSubTab === 'git'}
+                  onClick={() => {
+                    setReviewSubTab('git');
+                    void onRefreshGit();
+                  }}
+                  className="hh-segmented-item px-2.5 py-0.5"
+                >
+                  {t('drawer.gitWorkspace')} ({gitStatus.files.length})
+                </button>
+                <button
+                  type="button"
+                  data-active={reviewSubTab === 'session'}
+                  onClick={() => setReviewSubTab('session')}
+                  className="hh-segmented-item px-2.5 py-0.5"
+                >
+                  {t('drawer.sessionChanges')} ({sessionChangeCount})
+                </button>
+              </div>
             </div>
-          </div>
+          )}
 
-          {reviewSubTab === 'git' ? (
+          {reviewSubTab === 'git' && (gitStatus.isRepo || gitStatus.files.length > 0) ? (
             <GitPanel
               status={gitStatus}
               onRefresh={onRefreshGit}
@@ -1631,74 +1712,275 @@ export const RightDrawer: React.FC<{
               onToast={onToast}
               onSendReviewComment={onSendBrowserRef}
             />
-          ) : (
-            <>
-              {artifacts.length > 0 && (
-                <div className="mb-2.5 flex gap-1.5 overflow-x-auto pb-1">
-                  {artifacts.map((art) => (
-                    <button
-                      key={art.id}
-                      type="button"
-                      onClick={() => onSelectArtifact(art)}
-                      className="shrink-0 rounded-full px-2.5 py-1 text-[11px] font-medium"
-                      style={{
-                        backgroundColor:
-                          focusedFile?.filePath && focusedFile.filePath === art.filePath
-                            ? 'var(--hh-accent-soft)'
-                            : 'var(--hh-well)',
-                        color:
-                          focusedFile?.filePath && focusedFile.filePath === art.filePath
-                            ? 'var(--hh-accent)'
-                            : 'var(--hh-fg-secondary)'
-                      }}
-                    >
-                      {art.title}
-                    </button>
-                  ))}
-                </div>
-              )}
+          ) : (() => {
+            const activeTurn =
+              selectedReviewTurnId !== 'all'
+                ? sessionReviewTurns.find((t) => t.turnId === selectedReviewTurnId) ?? null
+                : null;
+            // Newest-first when showing all turns so the latest edit stays at the top
+            const orderedTurns = [...sessionReviewTurns].reverse();
+            const listedFiles: FileChangeItem[] = activeTurn
+              ? activeTurn.files
+              : orderedTurns.length > 0
+                ? orderedTurns.flatMap((t) => t.files)
+                : focusedFile
+                  ? [focusedFile]
+                  : [];
 
-              {focusedFile ? (
-                <div className="min-h-0 flex-1 overflow-auto">
-                  <div className="mb-2 flex items-center justify-between gap-2 text-[12px]">
-                    <span className="hh-code-font truncate font-medium" style={{ color: 'var(--hh-fg)' }}>
-                      {focusedFile.relPath}
-                    </span>
-                    <span className="tabular-nums hh-code-font shrink-0 text-[11.5px]">
-                      <span style={{ color: 'var(--hh-green)' }}>+{focusedFile.additions}</span>{' '}
-                      <span style={{ color: 'var(--hh-red)' }}>-{focusedFile.deletions}</span>
-                    </span>
-                  </div>
-                  <DiffView
-                    diff={focusedFile.diff}
-                    filePath={focusedFile.relPath || focusedFile.filePath}
-                    maxHeightClass="max-h-none"
-                    onCommentHunk={
-                      onSendBrowserRef
-                        ? ({ filePath: fp, header, patch, comment }) => {
-                            const snippet = patch.split('\n').slice(0, 24).join('\n');
-                            onSendBrowserRef(
-                              `[Diff 审查批注] ${fp || focusedFile.relPath} (${header})\n修改要求：${comment}\n\`\`\`diff\n${snippet}\n\`\`\``
+            // Deduplicate by filePath keeping the FIRST (newest) occurrence
+            const dedupedFiles: FileChangeItem[] = [];
+            const seenKeys = new Set<string>();
+            for (const f of listedFiles) {
+              const key = f.filePath || f.relPath;
+              if (!seenKeys.has(key)) {
+                seenKeys.add(key);
+                dedupedFiles.push(f);
+              }
+            }
+            if (
+              focusedFile &&
+              !dedupedFiles.some(
+                (f) => f.filePath === focusedFile.filePath || f.relPath === focusedFile.relPath
+              )
+            ) {
+              dedupedFiles.unshift(focusedFile);
+            }
+
+            const activeTurnLabel = activeTurn
+              ? activeTurn.prompt.length > 18
+                ? `${activeTurn.prompt.slice(0, 18)}…`
+                : activeTurn.prompt
+              : null;
+
+            return (
+              <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+                {/* AGY-style Single-Line Turn Dropdown + Active Chip (zero horizontal scrollbar) */}
+                {sessionReviewTurns.length > 0 && (
+                  <div className="mb-2.5 flex items-center gap-1.5 text-[11.5px]">
+                    <div ref={turnMenuRef} className="relative shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => setTurnMenuOpen((v) => !v)}
+                        className="inline-flex items-center gap-1 rounded-lg px-2 py-1 font-medium transition"
+                        style={{
+                          backgroundColor: 'var(--hh-well)',
+                          border: '1px solid var(--hh-border)',
+                          color: 'var(--hh-fg-secondary)'
+                        }}
+                      >
+                        <span>按轮次</span>
+                        <ChevronDown className="h-3 w-3 opacity-65" />
+                      </button>
+
+                      {turnMenuOpen && (
+                        <div
+                          className="hh-popover-surface absolute left-0 top-full z-40 mt-1.5 max-h-64 w-64 overflow-y-auto rounded-xl p-1 text-[12px]"
+                          style={{ color: 'var(--hh-fg)' }}
+                        >
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSelectedReviewTurnId('all');
+                              setTurnMenuOpen(false);
+                            }}
+                            className="flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left transition hover:bg-black/5 dark:hover:bg-white/10"
+                            style={{
+                              backgroundColor:
+                                selectedReviewTurnId === 'all' ? 'var(--hh-accent-soft)' : undefined,
+                              color:
+                                selectedReviewTurnId === 'all' ? 'var(--hh-accent)' : 'var(--hh-fg)'
+                            }}
+                          >
+                            <span className="font-medium">全部轮次（最新优先）</span>
+                            <span className="text-[11px] opacity-65">
+                              {dedupedFiles.length} 文件
+                            </span>
+                          </button>
+                          <div className="my-1 h-px" style={{ backgroundColor: 'var(--hh-divider)' }} />
+                          {orderedTurns.map((turn) => {
+                            const active = selectedReviewTurnId === turn.turnId;
+                            return (
+                              <button
+                                key={turn.turnId}
+                                type="button"
+                                onClick={() => {
+                                  setSelectedReviewTurnId(turn.turnId);
+                                  setCollapsedDiffKeys(new Set());
+                                  setTurnMenuOpen(false);
+                                }}
+                                className="flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left transition hover:bg-black/5 dark:hover:bg-white/10"
+                                style={{
+                                  backgroundColor: active ? 'var(--hh-accent-soft)' : undefined,
+                                  color: active ? 'var(--hh-accent)' : 'var(--hh-fg)'
+                                }}
+                              >
+                                <span className="min-w-0 flex-1 truncate">
+                                  {turn.prompt || `第 ${turn.turnIndex} 轮`}
+                                </span>
+                                <span className="shrink-0 text-[11px] opacity-60">
+                                  {turn.files.length}
+                                </span>
+                              </button>
                             );
-                          }
-                        : undefined
-                    }
-                  />
-                </div>
-              ) : (
-                <div
-                  className="flex flex-1 flex-col items-center justify-center rounded-2xl p-6 text-center text-xs"
-                  style={{ color: 'var(--hh-fg-muted)' }}
-                >
-                  <FileDiff className="mb-2 h-6 w-6 opacity-40" />
-                  <div>暂无本会话文件变更 Diff</div>
-                  <p className="mt-1 text-[11.5px] opacity-80">
-                    Agent 修改文件后，点击「审查」即可在此查看完整变更。
-                  </p>
-                </div>
-              )}
-            </>
-          )}
+                          })}
+                        </div>
+                      )}
+                    </div>
+
+                    {activeTurn && activeTurnLabel ? (
+                      <span
+                        className="inline-flex min-w-0 items-center gap-1 rounded-lg px-2 py-1 text-[11.5px] font-medium"
+                        style={{
+                          backgroundColor: 'var(--hh-well)',
+                          border: '1px solid var(--hh-border)',
+                          color: 'var(--hh-fg)'
+                        }}
+                        title={`第 ${activeTurn.turnIndex} 轮：${activeTurn.prompt}`}
+                      >
+                        <span className="truncate">{activeTurnLabel}</span>
+                        <button
+                          type="button"
+                          title="显示全部轮次变更"
+                          onClick={() => setSelectedReviewTurnId('all')}
+                          className="ml-0.5 rounded p-0.5 opacity-60 transition hover:opacity-100"
+                        >
+                          <X className="h-3 w-3" />
+                        </button>
+                      </span>
+                    ) : (
+                      <span className="text-[11px]" style={{ color: 'var(--hh-fg-muted)' }}>
+                        全部 ({dedupedFiles.length} 个文件)
+                      </span>
+                    )}
+                  </div>
+                )}
+
+                {dedupedFiles.length > 0 ? (
+                  <div className="min-h-0 flex-1 space-y-2.5 overflow-y-auto pr-0.5">
+                    {dedupedFiles.map((file, idx) => {
+                      const fileKey = file.filePath || file.relPath || `file-${idx}`;
+                      const isCollapsed = collapsedDiffKeys.has(fileKey);
+                      const { baseName, dirPath } = splitDisplayPath(file.relPath || file.filePath);
+                      return (
+                        <div
+                          key={fileKey}
+                          data-hh-file-path={file.filePath}
+                          className="overflow-hidden rounded-xl"
+                          style={{
+                            border: '1px solid var(--hh-border)',
+                            backgroundColor: 'var(--hh-card)'
+                          }}
+                        >
+                          <div
+                            className="flex items-center justify-between gap-2 px-3 py-2 text-[12px]"
+                            style={{
+                              borderBottom: isCollapsed ? undefined : '1px solid var(--hh-border)',
+                              backgroundColor: 'var(--hh-card)'
+                            }}
+                          >
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setCollapsedDiffKeys((prev) => {
+                                  const next = new Set(prev);
+                                  if (next.has(fileKey)) next.delete(fileKey);
+                                  else next.add(fileKey);
+                                  return next;
+                                })
+                              }
+                              className="flex min-w-0 flex-1 items-center gap-1.5 text-left"
+                              title={file.filePath || file.relPath}
+                            >
+                              <FileTypeIcon filePath={file.filePath || file.relPath} />
+                              <span className="shrink-0 font-medium" style={{ color: 'var(--hh-fg)' }}>
+                                {baseName}
+                              </span>
+                              {dirPath && (
+                                <span
+                                  className="min-w-0 truncate text-[11px]"
+                                  style={{ color: 'var(--hh-fg-muted)' }}
+                                >
+                                  {dirPath}
+                                </span>
+                              )}
+                            </button>
+                            <div className="flex shrink-0 items-center gap-1.5">
+                              <span className="tabular-nums hh-code-font text-[11.5px]">
+                                <span style={{ color: 'var(--hh-green)' }}>+{file.additions}</span>{' '}
+                                <span style={{ color: 'var(--hh-red)' }}>-{file.deletions}</span>
+                              </span>
+                              <button
+                                type="button"
+                                title="在内置阅读器中打开全文"
+                                onClick={() => {
+                                  setPreviewFullHeight(true);
+                                  openOrFocusKind('files');
+                                  void openFilePreview(file.filePath || file.relPath);
+                                }}
+                                className="rounded p-1 transition hover:bg-black/5 dark:hover:bg-white/10"
+                                style={{ color: 'var(--hh-fg-muted)' }}
+                              >
+                                <Eye className="h-3.5 w-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                title={isCollapsed ? '展开 Diff' : '折叠 Diff'}
+                                onClick={() =>
+                                  setCollapsedDiffKeys((prev) => {
+                                    const next = new Set(prev);
+                                    if (next.has(fileKey)) next.delete(fileKey);
+                                    else next.add(fileKey);
+                                    return next;
+                                  })
+                                }
+                                className="rounded p-0.5 transition hover:bg-black/5 dark:hover:bg-white/10"
+                                style={{ color: 'var(--hh-fg-muted)' }}
+                              >
+                                <ChevronDown
+                                  className={`h-3.5 w-3.5 transition-transform duration-150 ${
+                                    isCollapsed ? '-rotate-90' : ''
+                                  }`}
+                                />
+                              </button>
+                            </div>
+                          </div>
+                          {!isCollapsed && (
+                            <DiffView
+                              diff={file.diff}
+                              filePath={file.relPath || file.filePath}
+                              maxHeightClass="max-h-none"
+                              compact
+                              onCommentHunk={
+                                onSendBrowserRef
+                                  ? ({ filePath: fp, header, patch, comment }) => {
+                                      const snippet = patch.split('\n').slice(0, 24).join('\n');
+                                      onSendBrowserRef(
+                                        `[Diff 审查批注] ${fp || file.relPath} (${header})\n修改要求：${comment}\n\`\`\`diff\n${snippet}\n\`\`\``
+                                      );
+                                    }
+                                  : undefined
+                              }
+                            />
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <div
+                    className="flex flex-1 flex-col items-center justify-center rounded-2xl p-6 text-center text-xs"
+                    style={{ color: 'var(--hh-fg-muted)' }}
+                  >
+                    <FileDiff className="mb-2 h-6 w-6 opacity-40" />
+                    <div>暂无本会话文件变更 Diff</div>
+                    <p className="mt-1 text-[11.5px] opacity-80">
+                      Agent 修改文件后，点击「审查」即可在此查看完整变更。
+                    </p>
+                  </div>
+                )}
+              </div>
+            );
+          })()}
         </div>
       )}
 
@@ -1796,7 +2078,7 @@ export const RightDrawer: React.FC<{
             />
           </div>
 
-          {workspaceFiles.length === 0 ? (
+          {workspaceFiles.length === 0 && !previewPath ? (
             <div
               className="flex flex-1 flex-col items-center justify-center text-center text-[12px]"
               style={{ color: 'var(--hh-fg-muted)' }}
@@ -1807,23 +2089,66 @@ export const RightDrawer: React.FC<{
             </div>
           ) : (
             <>
-              <div className="max-h-60 space-y-0.5 overflow-y-auto pr-0.5">
-                {renderTreeNodes(fileTree)}
-              </div>
+              {workspaceFiles.length > 0 && !(previewPath && previewFullHeight) && (
+                <div className="max-h-60 space-y-0.5 overflow-y-auto pr-0.5">
+                  {renderTreeNodes(fileTree)}
+                </div>
+              )}
 
-              {previewPath && (
+              {previewPath && (() => {
+                const { baseName, ext } = splitDisplayPath(previewPath);
+                const isMarkdownFile = ext === 'md' || ext === 'markdown' || ext === 'mdx';
+                return (
                 <div
-                  className="mt-2.5 flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl"
+                  className={`${previewFullHeight ? 'mt-0' : 'mt-2.5'} flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl`}
                   style={{ backgroundColor: 'var(--hh-well)', border: '1px solid var(--hh-border)' }}
                 >
                   <div
                     className="flex items-center justify-between gap-1.5 px-3 py-1.5 text-[11px]"
                     style={{ borderBottom: '1px solid var(--hh-border)', color: 'var(--hh-fg-muted)' }}
                   >
-                    <span className="hh-code-font min-w-0 flex-1 truncate" title={previewPath}>
-                      {previewPath}
-                    </span>
+                    <div className="flex min-w-0 flex-1 items-center gap-1.5">
+                      {workspaceFiles.length > 0 && previewFullHeight && (
+                        <button
+                          type="button"
+                          title="返回文件列表"
+                          onClick={() => setPreviewFullHeight(false)}
+                          className="rounded p-0.5 hover:bg-black/5 dark:hover:bg-white/5"
+                        >
+                          <ArrowLeft className="h-3.5 w-3.5" />
+                        </button>
+                      )}
+                      <FileTypeIcon filePath={previewPath} />
+                      <span
+                        className="min-w-0 flex-1 truncate font-medium"
+                        style={{ color: 'var(--hh-fg)' }}
+                        title={previewPath}
+                      >
+                        {baseName}
+                      </span>
+                    </div>
                     <div className="flex shrink-0 items-center gap-1">
+                      {isMarkdownFile && (
+                        <button
+                          type="button"
+                          title={previewMode === 'rendered' ? '查看源码' : '切换到 Markdown 预览'}
+                          onClick={() => setPreviewMode((m) => (m === 'rendered' ? 'source' : 'rendered'))}
+                          className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[10.5px] font-medium transition hover:bg-black/5 dark:hover:bg-white/5"
+                          style={{ color: 'var(--hh-fg-secondary)' }}
+                        >
+                          {previewMode === 'rendered' ? (
+                            <>
+                              <Code2 className="h-3 w-3" />
+                              源码
+                            </>
+                          ) : (
+                            <>
+                              <Eye className="h-3 w-3" />
+                              预览
+                            </>
+                          )}
+                        </button>
+                      )}
                       <button
                         type="button"
                         title="在资源管理器中定位"
@@ -1850,17 +2175,30 @@ export const RightDrawer: React.FC<{
                       </button>
                     </div>
                   </div>
-                  <div className="min-h-0 flex-1 overflow-auto p-2.5">
+                  <div className="min-h-0 flex-1 overflow-auto p-3.5">
                     {previewError ? (
                       <div style={{ color: 'var(--hh-red)' }}>{previewError}</div>
+                    ) : previewContent === null ? (
+                      <div className="text-[12px]" style={{ color: 'var(--hh-fg-muted)' }}>
+                        读取中…
+                      </div>
+                    ) : isMarkdownFile && previewMode === 'rendered' ? (
+                      <div className="text-[13px]" style={{ color: 'var(--hh-fg)' }}>
+                        <MarkdownRenderer
+                          content={previewContent}
+                          onOpenFile={(rel) => void openFilePreview(rel)}
+                          onOpenLink={(url) => void window.halfHarness.openExternalUrl(url)}
+                        />
+                      </div>
                     ) : (
                       <pre className="hh-code-font whitespace-pre text-[11.5px] leading-5" style={{ color: 'var(--hh-fg-secondary)' }}>
-                        {previewContent ?? '读取中…'}
+                        {previewContent}
                       </pre>
                     )}
                   </div>
                 </div>
-              )}
+                );
+              })()}
             </>
           )}
         </div>

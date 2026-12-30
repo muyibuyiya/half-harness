@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { preprocessMarkdown } from '../src/components/MarkdownRenderer';
+import { isLikelyFilePath, preprocessMarkdown } from '../src/components/MarkdownRenderer';
+import { splitDisplayPath } from '../src/components/FileTypeIcon';
 
 describe('preprocessMarkdown', () => {
   it('does not corrupt closing ** followed by CJK opening parenthesis', () => {
@@ -31,5 +32,34 @@ describe('preprocessMarkdown', () => {
     );
     const fenced = '```md\n    **改法**（\n**时间：**2026\n```';
     expect(preprocessMarkdown(fenced)).toBe(fenced);
+  });
+});
+
+describe('file link detection and display splitting', () => {
+  it('recognizes Windows absolute paths, spaced paths, and relative paths', () => {
+    expect(isLikelyFilePath('D:\\HH\\pascal-relay\\README.md')).toBe(true);
+    expect(isLikelyFilePath('D:\\AGY\\Half Harness\\HANDOVER.md')).toBe(true);
+    expect(isLikelyFilePath('valorant-dump/Vfx.cs')).toBe(true);
+    expect(isLikelyFilePath('src/components/TopTitleBar.tsx')).toBe(true);
+    expect(isLikelyFilePath('%TEMP%')).toBe(false);
+    expect(isLikelyFilePath('https://example.com/readme.md')).toBe(false);
+  });
+
+  it('splits basename, directory path, and extension cleanly', () => {
+    expect(splitDisplayPath('D:\\HH\\pascal-relay\\README.md')).toEqual({
+      baseName: 'README.md',
+      dirPath: 'D:\\HH\\pascal-relay',
+      ext: 'md'
+    });
+    expect(splitDisplayPath('src/components/RightDrawer.tsx')).toEqual({
+      baseName: 'RightDrawer.tsx',
+      dirPath: 'src/components',
+      ext: 'tsx'
+    });
+    expect(splitDisplayPath('HANDOVER.md')).toEqual({
+      baseName: 'HANDOVER.md',
+      dirPath: '',
+      ext: 'md'
+    });
   });
 });

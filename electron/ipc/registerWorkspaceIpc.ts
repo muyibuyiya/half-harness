@@ -482,8 +482,16 @@ export function registerWorkspaceIpc(deps: WorkspaceIpcDeps): void {
     getBrowserController().capturePageDataUrl()
   );
 
+  const getEffectiveWorkspaceDir = (): string => {
+    const wsDir = getConfig().workspaceDir;
+    if (wsDir) return wsDir;
+    const data = getWorkspaceStore().getData();
+    const conv = data.conversations.find((c) => c.id === data.activeConversationId);
+    return conv?.scratchDir ?? '';
+  };
+
   // --- Workspace Files & Git IPC ---
-  ipcMain.handle('workspace:listFiles', () => listWorkspaceFiles(getConfig().workspaceDir));
+  ipcMain.handle('workspace:listFiles', () => listWorkspaceFiles(getEffectiveWorkspaceDir()));
 
   ipcMain.handle('workspace:openInIde', async (_event, targetPath: string, line?: number) =>
     openInExternalIde(targetPath, line)
@@ -494,12 +502,19 @@ export function registerWorkspaceIpc(deps: WorkspaceIpcDeps): void {
   );
 
   ipcMain.handle('workspace:readFile', (_event, relPath: string) => {
-    const wsDir = getConfig().workspaceDir;
-    if (!wsDir) return { ok: false, error: '当前未关联工作区项目' };
-    const full = resolveWorkspacePath(wsDir, relPath);
+    const wsDir = getEffectiveWorkspaceDir();
+    const trimmed = String(relPath || '').trim();
+    if (!trimmed) return { ok: false, error: '文件路径为空' };
+    const full = path.isAbsolute(trimmed)
+      ? path.normalize(trimmed)
+      : wsDir
+        ? resolveWorkspacePath(wsDir, trimmed)
+        : '';
+    if (!full) return { ok: false, error: '当前未关联工作区项目' };
     if (!existsSync(full)) return { ok: false, error: '文件不存在' };
     try {
       const st = statSync(full);
+      if (st.isDirectory()) return { ok: false, error: '无法预览文件夹' };
       if (st.size > 300_000) return { ok: false, error: '文件超过 300KB，暂不内联预览' };
       return { ok: true, content: readFileSync(full, 'utf8'), fullPath: full };
     } catch (err) {

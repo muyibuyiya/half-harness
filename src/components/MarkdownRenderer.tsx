@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
-import { Check, Copy, FileCode2 } from 'lucide-react';
+import { Check, Copy } from 'lucide-react';
+import { FileTypeIcon, splitDisplayPath } from './FileTypeIcon';
 
 const ReactMarkdown = React.lazy(async () => {
   const [{ default: Markdown }, { default: gfm }] = await Promise.all([
@@ -128,14 +129,24 @@ export function preprocessMarkdown(markdown: string): string {
   return processed.join('\n');
 }
 
-const FILE_EXT_RE =
-  /^[A-Za-z0-9_./\\-]+\.(ts|tsx|js|jsx|mjs|cjs|json|css|html|md|py|gd|tscn|tres|cmd|ps1|yml|yaml|toml|sh|rs|go|vue|svelte)$/;
+export const FILE_EXT_RE =
+  /^(?:[A-Za-z]:[\\/]|[\\/.])?(?:[^<>:"|?*\r\n]+[\\/])*[^<>:"|?*\r\n/\\]+\.(ts|tsx|js|jsx|mjs|cjs|json|jsonc|css|scss|less|html|htm|md|markdown|mdx|txt|log|py|cs|cpp|c|h|hpp|java|kt|go|rs|rb|php|sh|bash|zsh|ps1|cmd|bat|yml|yaml|toml|ini|cfg|conf|xml|sql|vue|svelte|astro|gd|tscn|tres|csv|tsv|pdf|docx|xlsx|png|jpg|jpeg|webp|gif|svg)$/i;
+
+export function isLikelyFilePath(raw: string, allowBareFilename = true): boolean {
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.length > 260) return false;
+  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(trimmed)) return false;
+  if (/\s{2,}/.test(trimmed)) return false;
+  if (!allowBareFilename && !/[\\/]/.test(trimmed)) return false;
+  return FILE_EXT_RE.test(trimmed);
+}
 
 export const MarkdownRenderer: React.FC<{
   content: string;
   onOpenLink?: (url: string) => void;
   onOpenFile?: (relPath: string) => void;
-}> = React.memo(({ content, onOpenLink, onOpenFile }) => {
+  allowBareFilenames?: boolean;
+}> = React.memo(({ content, onOpenLink, onOpenFile, allowBareFilenames = true }) => {
   const normalized = useMemo(() => preprocessMarkdown(content), [content]);
 
   return (
@@ -154,17 +165,34 @@ export const MarkdownRenderer: React.FC<{
                   decodedFilePath = href.replace(/^file:\/\/\/?/i, '').replace(/#.*$/, '');
                 }
               }
+              if (decodedFilePath) {
+                return (
+                  <a
+                    {...props}
+                    href={href}
+                    title={decodedFilePath}
+                    data-hh-file-path={decodedFilePath}
+                    onClick={(e) => {
+                      if (onOpenFile) {
+                        e.preventDefault();
+                        onOpenFile(decodedFilePath);
+                      }
+                    }}
+                    className="inline-flex cursor-pointer items-center gap-1 align-baseline font-normal no-underline hover:underline"
+                    style={{ color: 'var(--hh-accent)' }}
+                  >
+                    <FileTypeIcon filePath={decodedFilePath} />
+                    <span>{children}</span>
+                  </a>
+                );
+              }
               return (
                 <a
                   {...props}
                   href={href}
                   data-hh-link-url={href && /^https?:\/\//i.test(href) ? href : undefined}
-                  data-hh-file-path={decodedFilePath}
                   onClick={(e) => {
-                    if (decodedFilePath && onOpenFile) {
-                      e.preventDefault();
-                      onOpenFile(decodedFilePath);
-                    } else if (href && /^https?:\/\//i.test(href) && onOpenLink) {
+                    if (href && /^https?:\/\//i.test(href) && onOpenLink) {
                       e.preventDefault();
                       onOpenLink(href);
                     }
@@ -177,36 +205,32 @@ export const MarkdownRenderer: React.FC<{
             code({ className, children, ...props }) {
               const raw = String(children ?? '');
               const trimmed = raw.trim();
-              if (FILE_EXT_RE.test(trimmed)) {
+              if (isLikelyFilePath(trimmed, allowBareFilenames)) {
+                const { baseName } = splitDisplayPath(trimmed);
                 if (onOpenFile) {
                   return (
                     <button
                       type="button"
                       data-hh-file-path={trimmed}
                       onClick={() => onOpenFile(trimmed)}
-                      title={`在右侧预览 ${trimmed}`}
-                      className="hh-code-font inline-flex cursor-pointer items-center gap-1 rounded-md px-1.5 py-0.5 align-baseline text-[12.5px] font-medium transition hover:opacity-80"
-                      style={{
-                        backgroundColor: 'var(--hh-muted)',
-                        color: 'var(--hh-fg)'
-                      }}
+                      title={trimmed}
+                      className="inline-flex cursor-pointer items-center gap-1 align-baseline text-[inherit] font-normal hover:underline"
+                      style={{ color: 'var(--hh-accent)' }}
                     >
-                      <FileCode2 className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--hh-accent)' }} />
-                      {trimmed}
+                      <FileTypeIcon filePath={trimmed} />
+                      <span>{baseName}</span>
                     </button>
                   );
                 }
                 return (
                   <span
                     data-hh-file-path={trimmed}
-                    className="hh-code-font inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 align-baseline text-[12.5px] font-medium"
-                    style={{
-                      backgroundColor: 'var(--hh-muted)',
-                      color: 'var(--hh-fg)'
-                    }}
+                    title={trimmed}
+                    className="inline-flex items-center gap-1 align-baseline text-[inherit] font-normal"
+                    style={{ color: 'var(--hh-accent)' }}
                   >
-                    <FileCode2 className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--hh-accent)' }} />
-                    {trimmed}
+                    <FileTypeIcon filePath={trimmed} />
+                    <span>{baseName}</span>
                   </span>
                 );
               }
@@ -253,4 +277,6 @@ export const MarkdownRenderer: React.FC<{
       </React.Suspense>
     </div>
   );
-}, (prev, next) => prev.content === next.content);
+}, (prev, next) =>
+  prev.content === next.content && prev.allowBareFilenames === next.allowBareFilenames
+);

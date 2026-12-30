@@ -313,7 +313,7 @@ export const ChatPane: React.FC<{
   onResumePausedInbox: (paneId: string) => void;
   onRequestRevert: (paneId: string, message: ChatMessage) => void;
   onQuoteToComposer: (paneId: string, snippet: string) => void;
-  onReviewFile: (file?: FileChangeItem) => void;
+  onReviewFile: (file?: FileChangeItem, turnId?: string) => void;
   onUndo: () => void;
   onOpenApiSettings: () => void;
   onAddProject: () => void;
@@ -1083,6 +1083,7 @@ export const ChatPane: React.FC<{
                       content={msg.content}
                       onOpenLink={onOpenLink}
                       onOpenFile={onOpenWorkspaceFile}
+                      allowBareFilenames={Boolean(boundProjectId || workspaceFiles.length > 0)}
                     />
                   )}
 
@@ -1170,7 +1171,7 @@ export const ChatPane: React.FC<{
                   {(msg.changedFiles?.length ?? 0) > 0 && (
                     <ChangedFilesCard
                       files={msg.changedFiles!}
-                      onReview={onReviewFile}
+                      onReview={(file) => onReviewFile(file, msg.id)}
                       onUndo={onUndo}
                     />
                   )}

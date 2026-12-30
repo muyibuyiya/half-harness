@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ChatPane } from './components/ChatPane';
 import { CommandPalette } from './components/CommandPalette';
 import { CreateProjectModal } from './components/CreateProjectModal';
@@ -18,7 +18,7 @@ import { EMPTY_COMPOSER_DRAFT, type ComposerDraft } from './components/FloatingC
 import { ImageLightboxModal } from './components/ImageLightboxModal';
 import { OnboardingModal } from './components/OnboardingModal';
 import { RevertDialog } from './components/RevertDialog';
-import { RightDrawer, type RightDrawerTab, type TerminalChunk } from './components/RightDrawer';
+import { RightDrawer, type RightDrawerTab, type SessionReviewTurn, type TerminalChunk } from './components/RightDrawer';
 import type { SettingsTab } from './components/SettingsModal';
 import { Sidebar } from './components/Sidebar';
 import { TopTitleBar, type CenterViewMode } from './components/TopTitleBar';
@@ -116,6 +116,8 @@ export const App: React.FC = () => {
   }, []);
   const [rightTab, setRightTab] = useState<RightDrawerTab>('review');
   const [focusedFile, setFocusedFile] = useState<FileChangeItem | null>(null);
+  const [focusedTurnId, setFocusedTurnId] = useState<string | null>(null);
+  const [reviewFocusNonce, setReviewFocusNonce] = useState(0);
 
   const [workspaceFiles, setWorkspaceFiles] = useState<string[]>([]);
   const [projectContext, setProjectContext] = useState<ProjectContextSnapshot>({
@@ -1692,8 +1694,32 @@ export const App: React.FC = () => {
     );
   };
 
-  const handleReviewFile = (file?: FileChangeItem) => {
-    if (file) setFocusedFile(file);
+  const sessionReviewTurns = useMemo<SessionReviewTurn[]>(() => {
+    const turns: SessionReviewTurn[] = [];
+    for (const pane of panes) {
+      let userTurnIndex = 0;
+      let lastUserPrompt = '';
+      for (const msg of pane.messages) {
+        if (msg.role === 'user') {
+          userTurnIndex += 1;
+          lastUserPrompt = (msg.content || '').trim().replace(/\s+/g, ' ');
+        } else if (msg.role === 'assistant' && msg.changedFiles && msg.changedFiles.length > 0) {
+          turns.push({
+            turnId: msg.id,
+            turnIndex: Math.max(1, userTurnIndex),
+            prompt: lastUserPrompt || `第 ${Math.max(1, userTurnIndex)} 轮`,
+            files: msg.changedFiles
+          });
+        }
+      }
+    }
+    return turns;
+  }, [panes]);
+
+  const handleReviewFile = (file?: FileChangeItem, turnId?: string) => {
+    setFocusedFile(file ?? null);
+    setFocusedTurnId(turnId ?? null);
+    setReviewFocusNonce((n) => n + 1);
     setRightTab('review');
     setRightDrawerOpen(true);
   };
@@ -2518,6 +2544,9 @@ export const App: React.FC = () => {
               activeTab={rightTab}
               onTabChange={setRightTab}
               focusedFile={focusedFile}
+              focusedTurnId={focusedTurnId}
+              reviewFocusNonce={reviewFocusNonce}
+              sessionReviewTurns={sessionReviewTurns}
               externalPreviewFile={drawerPreviewFile}
               artifacts={artifacts}
               workspaceFiles={workspaceFiles}

@@ -1538,16 +1538,20 @@ export class AgentRunner {
           const isSubagentExec = tc.name === 'delegate_subagent' && tc.args.mode === 'execute';
           const risk = isSubagentExec ? 'write' : (def?.risk ?? 'exec');
 
-          // Strategy A: Lazily create a dated project folder inside defaultProjectsDir on first relative write
+          // Strategy A: Lazily allocate a dated per-conversation scratch folder on first
+          // relative write or shell command so unassigned chats stay isolated under YYYY-MM-DD/<slug>.
           let effectiveWorkspaceDir = pinnedWorkspaceDir;
+          const needsLazyScratch =
+            ((tc.name === 'write_file' || tc.name === 'edit_file') &&
+              typeof tc.args.path === 'string' &&
+              tc.args.path.trim() &&
+              !path.isAbsolute(tc.args.path.trim())) ||
+            tc.name === 'run_command';
           if (
             ctx.executionMode !== 'plan' &&
             ctx.approvalMode !== 'read-only' &&
             !effectiveWorkspaceDir &&
-            (tc.name === 'write_file' || tc.name === 'edit_file') &&
-            typeof tc.args.path === 'string' &&
-            tc.args.path.trim() &&
-            !path.isAbsolute(tc.args.path.trim()) &&
+            needsLazyScratch &&
             this.onAutoBindProjectForWrite
           ) {
             const bound = this.onAutoBindProjectForWrite(ctx.conversationId ?? null);

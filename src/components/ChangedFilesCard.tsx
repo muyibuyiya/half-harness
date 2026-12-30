@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
-import { ChevronRight, ExternalLink, FileCode2, FileDiff, FolderSearch, RotateCcw } from 'lucide-react';
+import { ChevronRight, ExternalLink, FileDiff, FolderSearch, RotateCcw } from 'lucide-react';
 import type { FileChangeItem } from '../types';
+import { FileTypeIcon, splitDisplayPath } from './FileTypeIcon';
 
 /**
  * Antigravity / DSH turn-footer summary card: "已更改 N 个文件 +X -Y > [审查]"
@@ -87,9 +88,13 @@ export const ChangedFilesCard: React.FC<{
             borderTop: 0
           }}
         >
-          {files.map((f) => (
+          {files.map((f) => {
+            const { baseName, dirPath } = splitDisplayPath(f.relPath || f.filePath);
+            return (
             <div
               key={f.filePath}
+              data-hh-file-path={f.filePath}
+              title={f.filePath}
               className="group flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-[12px] transition"
               onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = 'var(--hh-muted)')}
               onMouseLeave={(e) => (e.currentTarget.style.backgroundColor = 'transparent')}
@@ -97,12 +102,17 @@ export const ChangedFilesCard: React.FC<{
               <button
                 type="button"
                 onClick={() => onReview(f)}
-                className="flex min-w-0 flex-1 items-center gap-1.5 text-left"
+                className="flex min-w-0 flex-1 items-center gap-2 text-left"
               >
-                <FileCode2 className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--hh-accent)' }} />
-                <span className="hh-code-font truncate" style={{ color: 'var(--hh-fg)' }}>
-                  {f.relPath}
+                <FileTypeIcon filePath={f.filePath || f.relPath} />
+                <span className="shrink-0 font-medium" style={{ color: 'var(--hh-fg)' }}>
+                  {baseName}
                 </span>
+                {dirPath && (
+                  <span className="min-w-0 truncate text-[11.5px]" style={{ color: 'var(--hh-fg-muted)' }}>
+                    {dirPath}
+                  </span>
+                )}
               </button>
 
               <div className="flex shrink-0 items-center gap-1.5">
@@ -130,7 +140,8 @@ export const ChangedFilesCard: React.FC<{
                 </span>
               </div>
             </div>
-          ))}
+            );
+          })}
         </div>
       )}
     </div>

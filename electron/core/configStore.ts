@@ -71,7 +71,7 @@ export function defaultConfig(): HarnessConfig {
     },
     mcpServers: [],
     preventSleep: false,
-    minimizeToTray: false,
+    minimizeToTray: true,
     stepDetailLevel: 'concise',
     language: 'system',
     fontFamily: 'misans',

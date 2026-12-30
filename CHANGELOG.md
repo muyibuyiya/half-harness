@@ -2,6 +2,34 @@
 
 [README](./README.md) · [路线图 / Roadmap](./ROADMAP.md) · [Downloads / 下载](https://github.com/muyibuyiya/half-harness/releases)
 
+## [1.4.0-beta.3](https://github.com/muyibuyiya/half-harness/releases/tag/v1.4.0-beta.3)
+
+### 中文
+- **正文蓝色文件链接与内置 Markdown 阅读器**：对话中的文件路径（完整支持 Windows 盘符绝对路径、含空格路径与常见扩展名）升级为带文件类型微标的蓝色可点击链接，正文精简显示文件名、悬停看完整路径，左键打开右侧预览、右键呼出文件菜单；预览 `.md` / `.markdown` / `.mdx` 文件时默认渲染为排版精美的内置 Markdown 阅读器，支持顶栏一键切换「预览 / 源码」与全高阅读。
+- **AGY 风格「审查」视图与现代行号 Diff**：自动从历史消息聚合每轮文件变更，零散会话与非 Git 项目也能直接打开「审查」查看完整红绿 Diff；顶部精简为单行「按轮次」下拉筛选 + 激活轮次标签（无横向滚动条），点击具体文件精准聚焦当前轮次；`DiffView` 补齐左侧行号、默认开启自动换行并去除冗余头部与嵌套框；末尾「已更改 N 个文件」展开框拆分为文件类型微标 + 主色文件名 + 浅灰目录路径并支持右键菜单。
+- **零散会话按日期嵌套工作目录**：未关联项目的零散会话首次写文件或执行命令时，按 `defaultScratchDir/YYYY-MM-DD/<会话标题或编号>` 惰性分配专属目录并持久化绑定，纯聊天不留空壳，同一天多会话归档清晰且互不干扰。
+- **系统托盘默认开启与右侧栏缝隙拖拽**：新配置默认开启「保留在系统托盘中」（关闭窗口自动驻留后台托盘，避免误关中断运行中的任务）；右侧栏拖拽热区完整覆盖会话区与右侧栏之间的整条 `8px` 缝隙（含向右外扩模式），鼠标移入缝隙即可直接调整宽度。
+
+### English
+- **AGY-style inline blue file links & built-in Markdown reader**: file paths in chat (now supporting Windows drive-letter absolute paths, paths with spaces, and broader extensions) render as crisp blue clickable links with file-type micro-icons and clean basenames (full path on hover, right-click file menu); previewing `.md` / `.markdown` / `.mdx` files in the right drawer now renders a full-height Markdown reader with a one-click Preview / Source toggle.
+- **AGY-style Review tab & wrapped line-numbered DiffView**: persisted per-turn `changedFiles` are aggregated across history so unassigned and non-Git conversations can open Review diffs immediately; top bar simplified to a single-line "By Turn" dropdown + dismissible turn chip (no horizontal scrollbar) with newest-first ordering and focused single-file expansion; compact `DiffView` adds left line numbers, soft line wrapping, and removes redundant Git headers; the footer `ChangedFilesCard` now displays file-type icons, primary basenames, muted directory paths, and right-click menu support.
+- **Dated nested scratch folders for unassigned chats**: unassigned conversations lazily allocate and persist a dedicated `<defaultScratchDir>/<YYYY-MM-DD>/<slug>` folder on first relative write or shell command, keeping same-day sessions organized without leaving empty folders for plain chats.
+- **Default minimize-to-tray & gap-spanning drawer resize**: `minimizeToTray` now defaults to enabled for fresh configs so closing the window keeps active tasks alive in the tray; the right-drawer resize handle now spans the entire 8px gap between the chat sheet and drawer (including outward-expand mode).
+
+## [1.3.5](https://github.com/muyibuyiya/half-harness/releases/tag/v1.3.5)
+
+### 中文
+- **正文蓝色文件链接与内置 Markdown 阅读器**：对话中的文件路径（支持 Windows 盘符绝对路径、含空格路径与常见扩展名）升级为带文件类型微标的蓝色可点击链接（显示精简文件名、悬停看完整路径、支持右键文件菜单）；右侧栏预览 `.md` / `.markdown` / `.mdx` 文件时默认启用内置 Markdown 阅读器并支持「预览 / 源码」一键切换。
+- **AGY 风格「审查」视图与现代行号 Diff**：自动从会话历史聚合每轮文件变更，零散会话与非 Git 仓库均可直接查看按轮次红绿 Diff；顶部精简为单行「按轮次」下拉筛选 + 激活轮次标签，点击文件精准聚焦；`DiffView` 支持左侧行号与自动换行；末尾「已更改 N 个文件」展开框改为文件类型微标 + 主色文件名 + 浅灰目录路径分层显示。
+- **零散会话按日期嵌套工作目录**：未关联项目的零散会话首次写文件或执行命令时，按 `defaultScratchDir/YYYY-MM-DD/<会话标题或编号>` 惰性分配专属目录并持久化绑定，纯聊天不产生空文件夹。
+- **系统托盘默认开启与右侧栏缝隙拖拽**：新配置默认开启「保留在系统托盘中」；右侧栏拖拽热区完整覆盖会话区与右侧栏之间的整条 `8px` 缝隙（含向右外扩模式），调整比例更顺手。
+
+### English
+- **AGY-style inline blue file links & built-in Markdown reader**: file paths in messages (including Windows absolute paths and paths with spaces) render as blue clickable links with file-type micro-icons and basenames (full path on hover + right-click file menu); previewing `.md` / `.markdown` / `.mdx` files in the right drawer now opens a built-in Markdown reader with a Preview / Source toggle.
+- **AGY-style Review tab & wrapped line-numbered DiffView**: aggregates persisted per-turn `changedFiles` so unassigned and non-Git chats can inspect full red/green diffs immediately via a single-line "By Turn" dropdown + active turn chip; `DiffView` adds line numbers and soft wrapping; `ChangedFilesCard` splits basename and directory path cleanly with file-type icons and context menu support.
+- **Dated nested scratch folders for unassigned chats**: lazily allocates and persists `<defaultScratchDir>/<YYYY-MM-DD>/<slug>` on first write or shell command without leaving empty folders for plain chats.
+- **Default minimize-to-tray & gap-spanning drawer resize**: enables `minimizeToTray` by default for new configs and extends the right-drawer resize handle across the full 8px gap between chat and drawer (including outward-expand mode).
+
 ## [1.4.0-beta.2](https://github.com/muyibuyiya/half-harness/releases/tag/v1.4.0-beta.2)
 
 ### 中文
