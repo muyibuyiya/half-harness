@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import ReactMarkdown from 'react-markdown';
-import remarkGfm from 'remark-gfm';
+import { FileExtBadge, parseAttachedFilesBlock, splitDisplayPath } from './FileTypeIcon';
+import { MarkdownRenderer } from './MarkdownRenderer';
 import {
   AlertTriangle,
   ArrowUp,
@@ -112,6 +112,8 @@ export const EnsembleSpaceView: React.FC<{
   onToast
 }) => {
   const [input, setInput] = useState('');
+  const [attachedFiles, setAttachedFiles] = useState<Array<{ id: string; name: string; filePath: string }>>([]);
+  const [dragActive, setDragActive] = useState(false);
   const [sending, setSending] = useState(false);
   const [mcpLoading, setMcpLoading] = useState(false);
   const [mcpSnippetTab, setMcpSnippetTab] = useState<'json' | 'cli'>('json');
@@ -242,9 +244,45 @@ export const EnsembleSpaceView: React.FC<{
     textareaRef.current?.focus();
   };
 
+  const addFilePaths = (paths: string[]) => {
+    const clean = paths.map((p) => p.trim()).filter(Boolean);
+    if (clean.length === 0) return;
+    setAttachedFiles((prev) => {
+      const next = [...prev];
+      for (const fp of clean) {
+        if (next.some((item) => item.filePath === fp)) continue;
+        const { baseName } = splitDisplayPath(fp);
+        next.push({ id: `sfile-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`, name: baseName, filePath: fp });
+      }
+      return next;
+    });
+    textareaRef.current?.focus();
+  };
+
+  const handleSpaceFiles = (fileList: FileList | File[]): boolean => {
+    const paths: string[] = [];
+    for (const f of Array.from(fileList)) {
+      const diskPath =
+        window.halfHarness.getPathForFile?.(f) ||
+        (f as File & { path?: string }).path ||
+        f.name;
+      if (diskPath) paths.push(diskPath);
+    }
+    if (paths.length > 0) {
+      addFilePaths(paths);
+      return true;
+    }
+    return false;
+  };
+
   const handleSend = async (overrideText?: string) => {
-    const text = (overrideText ?? input).trim();
-    if (!text || sending) return;
+    const raw = (overrideText ?? input).trim();
+    const docs = overrideText ? [] : attachedFiles;
+    if ((!raw && docs.length === 0) || sending) return;
+    const text =
+      docs.length > 0
+        ? `[附带文件]\n${docs.map((f) => `- ${f.filePath}`).join('\n')}${raw ? `\n\n${raw}` : ''}`
+        : raw;
     setSending(true);
     try {
       const next = await window.halfHarness.spacePostUserMessage({
@@ -255,6 +293,7 @@ export const EnsembleSpaceView: React.FC<{
       onSnapshotChange(next);
       if (!overrideText) {
         setInput('');
+        setAttachedFiles([]);
         setReplyTarget(null);
         setMentionQuery(null);
       }
@@ -719,9 +758,42 @@ export const EnsembleSpaceView: React.FC<{
                         </div>
                       )}
 
-                      <div className="hh-markdown prose prose-sm max-w-none break-words">
-                        <ReactMarkdown remarkPlugins={[remarkGfm]}>{msg.text}</ReactMarkdown>
-                      </div>
+                      {(() => {
+                        const { attachedPaths, body } = parseAttachedFilesBlock(msg.text);
+                        return (
+                          <div className="break-words text-[13.5px]">
+                            {attachedPaths.length > 0 && (
+                              <div className={`${body ? 'mb-2' : ''} flex flex-wrap gap-1.5`}>
+                                {attachedPaths.map((fp) => {
+                                  const { baseName } = splitDisplayPath(fp);
+                                  return (
+                                    <span
+                                      key={fp}
+                                      title={fp}
+                                      data-hh-file-path={fp}
+                                      className="inline-flex max-w-[200px] items-center gap-1.5 rounded-xl px-2.5 py-1 text-[12px]"
+                                      style={{
+                                        backgroundColor: 'var(--hh-well)',
+                                        border: '1px solid var(--hh-border)',
+                                        color: 'var(--hh-fg)'
+                                      }}
+                                    >
+                                      <FileExtBadge filePath={fp} />
+                                      <span className="truncate font-medium">{baseName}</span>
+                                    </span>
+                                  );
+                                })}
+                              </div>
+                            )}
+                            {body && (
+                              <MarkdownRenderer
+                                content={body}
+                                onOpenLink={(url) => void window.halfHarness.openExternalUrl(url)}
+                              />
+                            )}
+                          </div>
+                        );
+                      })()}
 
                       {msg.deliverable && (
                         <div
@@ -1100,15 +1172,83 @@ export const EnsembleSpaceView: React.FC<{
           </div>
 
           <div
-            className="flex items-end gap-2 rounded-2xl px-3 py-2"
-            style={{ backgroundColor: 'var(--hh-well)', border: '1px solid var(--hh-border)' }}
+            onDragOver={(e) => {
+              e.preventDefault();
+              setDragActive(true);
+            }}
+            onDragLeave={() => setDragActive(false)}
+            onDrop={(e) => {
+              e.preventDefault();
+              setDragActive(false);
+              if (e.dataTransfer?.files?.length) {
+                handleSpaceFiles(e.dataTransfer.files);
+              }
+            }}
+            className="flex flex-col gap-1.5 rounded-2xl px-3 py-2 transition"
+            style={{
+              backgroundColor: 'var(--hh-well)',
+              border: `1px solid ${dragActive ? 'var(--hh-accent)' : 'var(--hh-border)'}`
+            }}
           >
+            {attachedFiles.length > 0 && (
+              <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                {attachedFiles.map((f) => (
+                  <div
+                    key={f.id}
+                    title={f.filePath}
+                    data-hh-file-path={f.filePath}
+                    className="group relative inline-flex max-w-[180px] items-center gap-2 rounded-xl px-2.5 py-1.5 text-[12px]"
+                    style={{
+                      backgroundColor: 'var(--hh-card)',
+                      border: '1px solid var(--hh-border)',
+                      color: 'var(--hh-fg)'
+                    }}
+                  >
+                    <FileExtBadge filePath={f.filePath} />
+                    <span className="truncate font-medium">{f.name}</span>
+                    <button
+                      type="button"
+                      title="移除附件"
+                      onClick={() => setAttachedFiles((prev) => prev.filter((x) => x.id !== f.id))}
+                      className="absolute -right-1.5 -top-1.5 flex h-4 w-4 items-center justify-center rounded-full shadow-xs transition hover:scale-105"
+                      style={{
+                        backgroundColor: 'var(--hh-card)',
+                        border: '1px solid var(--hh-border-strong)',
+                        color: 'var(--hh-fg-muted)'
+                      }}
+                    >
+                      <X className="h-2.5 w-2.5" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+            <div className="flex items-end gap-2">
             <textarea
               ref={textareaRef}
               rows={2}
               value={input}
               onChange={(e) => handleInputChange(e.target.value)}
+              onPaste={(e) => {
+                const dtFiles = e.clipboardData?.files;
+                if (dtFiles && dtFiles.length > 0) {
+                  e.preventDefault();
+                  handleSpaceFiles(dtFiles);
+                  return;
+                }
+                const plainText = e.clipboardData?.getData('text/plain');
+                if (!plainText && window.halfHarness.readClipboardFilePaths) {
+                  void window.halfHarness.readClipboardFilePaths().then((paths) => {
+                    if (paths.length > 0) addFilePaths(paths);
+                  });
+                }
+              }}
               onKeyDown={(e) => {
+                if (e.key === 'Backspace' && !input && attachedFiles.length > 0 && !e.nativeEvent.isComposing) {
+                  e.preventDefault();
+                  setAttachedFiles((prev) => prev.slice(0, -1));
+                  return;
+                }
                 if (mentionQuery !== null && mentionCandidates.length > 0) {
                   if (e.key === 'ArrowDown') {
                     e.preventDefault();
@@ -1151,7 +1291,7 @@ export const EnsembleSpaceView: React.FC<{
             />
             <button
               type="button"
-              disabled={!input.trim() || sending}
+              disabled={(!input.trim() && attachedFiles.length === 0) || sending}
               onClick={() => void handleSend()}
               className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full transition disabled:opacity-40"
               style={{ backgroundColor: 'var(--hh-accent)', color: 'var(--hh-accent-fg)' }}
@@ -1159,6 +1299,7 @@ export const EnsembleSpaceView: React.FC<{
             >
               {sending ? <Loader2 className="h-4 w-4 animate-spin" /> : <ArrowUp className="h-4 w-4" />}
             </button>
+            </div>
           </div>
         </div>
       </div>

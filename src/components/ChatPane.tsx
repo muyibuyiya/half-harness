@@ -1390,6 +1390,7 @@ export const ChatPane: React.FC<{
             onSelectProject={onSelectProject}
             onOpenCreateProject={onOpenCreateProject}
             onPreviewImages={onPreviewImages}
+          onOpenFile={onOpenWorkspaceFile}
             onIgnoreDenyRule={onIgnoreDenyRule}
             onUpdatePane={(patch) => onUpdatePane(pane.id, patch)}
             onToggleOrchestrator={() => onToggleOrchestrator(pane.id)}

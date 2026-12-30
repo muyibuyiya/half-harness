@@ -8,6 +8,7 @@ import type {
   VoiceLocalStatus
 } from '../../types';
 import { startVoiceRecording, type VoiceRecorderHandle } from '../../utils/voiceRecorder';
+import { PopoverMenu } from '../PopoverMenu';
 import { SETTINGS_INPUT_STYLE, ToggleSwitch } from './shared';
 
 const DEFAULT_VOICE: VoiceConfig = {
@@ -160,21 +161,24 @@ export const VoiceSettingsTab: React.FC<{
                 </div>
               </div>
               <div className="flex items-center gap-2">
-                <select
+                <PopoverMenu
                   value={voice.deviceId}
-                  onChange={(e) => patchVoice({ deviceId: e.target.value })}
-                  className="rounded-xl px-3 py-1.5 text-[12.5px] outline-none"
-                  style={SETTINGS_INPUT_STYLE}
-                >
-                  <option value="">系统默认设置</option>
-                  {devices
-                    .filter((d) => d.deviceId && d.deviceId !== 'default')
-                    .map((d, idx) => (
-                      <option key={d.deviceId} value={d.deviceId}>
-                        {d.label || `麦克风 ${idx + 1}`}
-                      </option>
-                    ))}
-                </select>
+                  direction="down"
+                  align="right"
+                  widthClass="w-72"
+                  maxLabelWidthClass="max-w-[240px]"
+                  triggerClassName="rounded-xl px-3 py-1.5 text-[12.5px]"
+                  options={[
+                    { value: '', label: '系统默认设置' },
+                    ...devices
+                      .filter((d) => d.deviceId && d.deviceId !== 'default')
+                      .map((d, idx) => ({
+                        value: d.deviceId,
+                        label: d.label || `麦克风 ${idx + 1}`
+                      }))
+                  ]}
+                  onChange={(val) => patchVoice({ deviceId: val })}
+                />
                 <button
                   type="button"
                   onClick={() => void toggleMicTest()}
@@ -228,17 +232,20 @@ export const VoiceSettingsTab: React.FC<{
                 中英混说推荐「自动检测」或「中文」
               </div>
             </div>
-            <select
+            <PopoverMenu
               value={voice.language}
-              onChange={(e) => patchVoice({ language: e.target.value as VoiceConfig['language'] })}
-              className="rounded-xl px-3 py-1.5 text-[12.5px] outline-none"
-              style={SETTINGS_INPUT_STYLE}
-            >
-              <option value="auto">自动检测</option>
-              <option value="zh">中文（简体/混合）</option>
-              <option value="en">English</option>
-              <option value="ja">日本語</option>
-            </select>
+              direction="down"
+              align="right"
+              widthClass="w-48"
+              triggerClassName="rounded-xl px-3 py-1.5 text-[12.5px]"
+              options={[
+                { value: 'auto', label: '自动检测' },
+                { value: 'zh', label: '中文（简体/混合）' },
+                { value: 'en', label: 'English' },
+                { value: 'ja', label: '日本語' }
+              ]}
+              onChange={(val) => patchVoice({ language: val as VoiceConfig['language'] })}
+            />
           </div>
         </div>
       </div>
