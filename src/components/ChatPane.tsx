@@ -44,6 +44,7 @@ import type {
 } from '../types';
 import { BrandLogo } from './BrandLogo';
 import { ChangedFilesCard } from './ChangedFilesCard';
+import { FileExtBadge, parseAttachedFilesBlock, splitDisplayPath } from './FileTypeIcon';
 import { useContextMenu } from './ContextMenu';
 import { PromptQueue } from './PromptQueue';
 import type {QueuedPrompt, QueueAction} from '../types';
@@ -864,9 +865,39 @@ export const ChatPane: React.FC<{
                           ))}
                         </div>
                       )}
-                      {msg.content && (
-                        <CollapsibleUserText content={msg.content} locale={locale} />
-                      )}
+                      {msg.content && (() => {
+                        const { attachedPaths, body } = parseAttachedFilesBlock(msg.content);
+                        return (
+                          <>
+                            {attachedPaths.length > 0 && (
+                              <div className={`${body ? 'mb-2' : ''} flex flex-wrap gap-1.5`}>
+                                {attachedPaths.map((fp) => {
+                                  const { baseName } = splitDisplayPath(fp);
+                                  return (
+                                    <button
+                                      key={fp}
+                                      type="button"
+                                      title={fp}
+                                      data-hh-file-path={fp}
+                                      onClick={() => onOpenWorkspaceFile?.(fp)}
+                                      className="inline-flex max-w-[200px] cursor-pointer items-center gap-1.5 rounded-xl px-2.5 py-1 text-[12px] transition hover:opacity-90"
+                                      style={{
+                                        backgroundColor: 'var(--hh-card)',
+                                        border: '1px solid var(--hh-border)',
+                                        color: 'var(--hh-fg)'
+                                      }}
+                                    >
+                                      <FileExtBadge filePath={fp} />
+                                      <span className="truncate font-medium">{baseName}</span>
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            )}
+                            {body && <CollapsibleUserText content={body} locale={locale} />}
+                          </>
+                        );
+                      })()}
                     </div>
 
                     {/* Hover Revert & Copy controls (also available immediately while generating) */}

@@ -106,6 +106,7 @@ export const EMPTY_COMPOSER_DRAFT: ComposerDraft = {
 };
 
 import {allowedModel} from '../../shared/team';
+import { FileExtBadge, splitDisplayPath } from './FileTypeIcon';
 import { DescribeImages, usePrediction } from './ComposerAssist';
 import { paneHistory } from '../utils/promptQueue';
 
@@ -378,26 +379,21 @@ export const FloatingComposer: React.FC<{
   const insertFilePathRefs = (paths: string[]) => {
     const cleanPaths = paths.map((p) => p.trim()).filter(Boolean);
     if (cleanPaths.length === 0) return;
-    const formatted = cleanPaths
-      .map((p) => (/\s/.test(p) ? `@"${p}"` : `@${p}`))
-      .join(' ');
-    const el = textareaRef.current;
-    if (el && typeof el.selectionStart === 'number' && typeof el.selectionEnd === 'number') {
-      const start = el.selectionStart;
-      const end = el.selectionEnd;
-      setText((prev) => {
-        const before = prev.slice(0, start);
-        const after = prev.slice(end);
-        const lead = before && !/\s$/.test(before) ? ' ' : '';
-        const trail = after && !/^\s/.test(after) ? ' ' : ' ';
-        return `${before}${lead}${formatted}${trail}${after}`;
-      });
-      requestAnimationFrame(() => {
-        el.focus();
-      });
-    } else {
-      setText((prev) => `${prev ? `${prev.trimEnd()} ` : ''}${formatted} `);
-    }
+    setAttachedFiles((prev) => {
+      const next = [...prev];
+      for (const fullPath of cleanPaths) {
+        if (next.some((item) => item.filePath === fullPath)) continue;
+        const { baseName } = splitDisplayPath(fullPath);
+        next.push({
+          id: `file-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          name: baseName,
+          filePath: fullPath,
+          content: ''
+        });
+      }
+      return next;
+    });
+    textareaRef.current?.focus();
   };
 
   const handleIncomingFiles = (fileList: FileList | File[]): boolean => {
@@ -590,10 +586,18 @@ export const FloatingComposer: React.FC<{
 
     let finalVal = rawVal;
     if (attachedDocs.length > 0) {
-      const blocks = attachedDocs
-        .map((f) => `--- Attached File: ${f.name} ---\n\`\`\`\n${f.content}\n\`\`\``)
-        .join('\n\n');
-      finalVal = finalVal ? `${finalVal}\n\n${blocks}` : blocks;
+      const pathDocs = attachedDocs.filter((f) => Boolean(f.filePath));
+      const inlineDocs = attachedDocs.filter((f) => !f.filePath);
+      if (inlineDocs.length > 0) {
+        const blocks = inlineDocs
+          .map((f) => `--- Attached File: ${f.name} ---\n\`\`\`\n${f.content}\n\`\`\``)
+          .join('\n\n');
+        finalVal = finalVal ? `${finalVal}\n\n${blocks}` : blocks;
+      }
+      if (pathDocs.length > 0) {
+        const header = `[附带文件]\n${pathDocs.map((f) => `- ${f.filePath}`).join('\n')}`;
+        finalVal = finalVal ? `${header}\n\n${finalVal}` : header;
+      }
     }
 
     if (!override) {
@@ -1078,26 +1082,33 @@ export const FloatingComposer: React.FC<{
                 </div>
               ))}
               {attachedFiles.map((f) => (
-                <span
+                <div
                   key={f.id}
-                  className="inline-flex max-w-[200px] items-center gap-1.5 rounded-full px-2.5 py-1 text-[11.5px]"
+                  title={f.filePath || f.name}
+                  data-hh-file-path={f.filePath}
+                  className="group relative inline-flex max-w-[180px] items-center gap-2 rounded-xl px-2.5 py-1.5 text-[12px] transition"
                   style={{
                     backgroundColor: 'var(--hh-well)',
-                    border: '1px solid var(--hh-border-strong)',
+                    border: '1px solid var(--hh-border)',
                     color: 'var(--hh-fg)'
                   }}
                 >
-                  <FileCode2 className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--hh-accent)' }} />
-                  <span className="hh-code-font truncate">{f.name}</span>
+                  <FileExtBadge filePath={f.filePath || f.name} />
+                  <span className="truncate font-medium">{f.name}</span>
                   <button
                     type="button"
                     title="移除附件"
                     onClick={() => setAttachedFiles((prev) => prev.filter((x) => x.id !== f.id))}
-                    className="opacity-60 hover:opacity-100"
+                    className="absolute -right-1.5 -top-1.5 flex h-4 w-4 items-center justify-center rounded-full shadow-xs transition hover:scale-105"
+                    style={{
+                      backgroundColor: 'var(--hh-card)',
+                      border: '1px solid var(--hh-border-strong)',
+                      color: 'var(--hh-fg-muted)'
+                    }}
                   >
-                    <X className="h-3 w-3" />
+                    <X className="h-2.5 w-2.5" />
                   </button>
-                </span>
+                </div>
               ))}
             </div>
           )}
