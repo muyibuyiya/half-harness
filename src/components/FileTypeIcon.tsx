@@ -67,3 +67,45 @@ export const FileTypeIcon: React.FC<{
 
   return <FileCode2 className={`h-3.5 w-3.5 shrink-0 ${className}`} style={{ color: badgeColor }} />;
 };
+
+export const FileExtBadge: React.FC<{
+  filePath: string;
+  className?: string;
+}> = ({ filePath, className = '' }) => {
+  const { ext } = splitDisplayPath(filePath);
+  const label = (ext || 'file').slice(0, 4).toUpperCase();
+  const bg =
+    ext === 'md' || ext === 'markdown' || ext === 'mdx' || ext === 'ts' || ext === 'tsx'
+      ? '#2563eb'
+      : ext === 'js' || ext === 'jsx' || ext === 'mjs' || ext === 'cjs' || ext === 'json'
+        ? '#d97706'
+        : ext === 'pdf'
+          ? '#dc2626'
+          : ext === 'csv' || ext === 'tsv' || ext === 'xlsx' || ext === 'xls'
+            ? '#16a34a'
+            : ext === 'py' || ext === 'cs' || ext === 'rs' || ext === 'go'
+              ? '#0284c7'
+              : '#64748b';
+
+  return (
+    <span
+      className={`inline-flex h-[18px] min-w-[26px] shrink-0 items-center justify-center rounded-[5px] px-1 text-[9.5px] font-bold leading-none tracking-wide text-white select-none ${className}`}
+      style={{ backgroundColor: bg }}
+    >
+      {label}
+    </span>
+  );
+};
+
+export function parseAttachedFilesBlock(content: string): {
+  attachedPaths: string[];
+  body: string;
+} {
+  const m = /^\[附带文件\]\r?\n((?:- [^\r\n]+\r?\n?)+)(?:\r?\n)?([\s\S]*)$/.exec(content);
+  if (!m) return { attachedPaths: [], body: content };
+  const attachedPaths = m[1]
+    .split(/\r?\n/)
+    .map((line) => line.replace(/^- /, '').trim())
+    .filter(Boolean);
+  return { attachedPaths, body: (m[2] ?? '').trimStart() };
+}

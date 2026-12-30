@@ -34,6 +34,8 @@ export interface TextFileAttachment {
   id: string;
   name: string;
   content: string;
+  /** Optional local disk path for dragged/pasted file chips */
+  filePath?: string;
 }
 
 export type McpTransport = 'http' | 'stdio';
