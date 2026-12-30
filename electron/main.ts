@@ -696,7 +696,7 @@ app.whenReady().then(async () => {
   const remoteMode = process.env.HH_REMOTE_BETA_PANEL;
   const packagedFlags = app.isPackaged && process.platform === 'win32'
     ? JSON.parse(readFileSync(path.join(app.getAppPath(), 'package.json'), 'utf8')) : {};
-  const packagedBeta = packagedFlags.hhRemoteBeta === true;
+  const packagedBeta = packagedFlags.hhRemoteBeta === true || /-beta\./i.test(APP_VERSION);
   registerComputerIpc({
     enabled: process.platform === 'win32',
     window: () => mainWindow, config: () => currentConfig, store: () => workspaceStore.getData(), assistant
