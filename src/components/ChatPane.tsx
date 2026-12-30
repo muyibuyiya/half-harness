@@ -1053,6 +1053,9 @@ export const ChatPane: React.FC<{
                     durationMs={msg.usage?.durationMs}
                     defaultExpanded={config.stepDetailLevel === 'detailed'}
                     onPreviewImages={onPreviewImages}
+                    onOpenLink={onOpenLink}
+                    onOpenFile={onOpenWorkspaceFile}
+                    allowBareFilenames={Boolean(boundProjectId || workspaceFiles.length > 0)}
                     onInspectTool={
                       onInspectTrace
                         ? (toolCallId) => onInspectTrace(pane.id, msg.id, toolCallId)
