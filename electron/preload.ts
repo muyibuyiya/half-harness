@@ -51,7 +51,7 @@ export interface HalfHarnessApi {
   toggleMaximizeWindow: () => Promise<{ maximized: boolean }>;
   closeWindow: () => Promise<{ ok: boolean }>;
   isWindowMaximized: () => Promise<boolean>;
-  adjustRightDrawer: (action: 'open' | 'close', drawerWidth: number, reduced?: boolean, rail?: boolean) => Promise<{ adjusted: boolean; addedCss?: number; expandedBy?: number; targetWidth?: number; reveal?: number }>;
+  adjustRightDrawer: (action: 'open' | 'close', drawerWidth: number, reduced?: boolean, rail?: boolean, retainCss?: number) => Promise<{ adjusted: boolean; addedCss?: number; expandedBy?: number; targetWidth?: number; reveal?: number }>;
   onDrawerWidthCommitted: (handler: (viewport: number) => void) => () => void;
   drawerReady: (id: number) => void;
   onWindowMaximizedChange: (handler: (maximized: boolean) => void) => () => void;
@@ -273,7 +273,7 @@ export interface HalfHarnessApi {
     description: string;
     body: string;
   }) => Promise<{ filePath: string; snapshot: SkillsSnapshot }>;
-  pickAttachments: () => Promise<{ images: ImageAttachment[]; files: TextFileAttachment[] }>;
+  pickAttachments: () => Promise<{ images: ImageAttachment[]; files: TextFileAttachment[]; notices?: string[] }>;
   listAutomations: () => Promise<AutomationTask[]>;
   saveAutomation: (task: AutomationTask) => Promise<AutomationTask[]>;
   deleteAutomation: (id: string) => Promise<AutomationTask[]>;
@@ -328,8 +328,8 @@ const api: HalfHarnessApi = {
   toggleMaximizeWindow: () => ipcRenderer.invoke('window:toggleMaximize'),
   closeWindow: () => ipcRenderer.invoke('window:close'),
   isWindowMaximized: () => ipcRenderer.invoke('window:isMaximized'),
-  adjustRightDrawer: (action, drawerWidth, reduced, rail) =>
-    ipcRenderer.invoke('window:adjustRightDrawer', action, drawerWidth, reduced, rail),
+  adjustRightDrawer: (action, drawerWidth, reduced, rail, retainCss) =>
+    ipcRenderer.invoke('window:adjustRightDrawer', action, drawerWidth, reduced, rail, retainCss),
   onDrawerWidthCommitted: (handler) => {
     const listener = (_event: Electron.IpcRendererEvent, viewport: number) => handler(viewport);
     ipcRenderer.on('window:drawerWidthCommitted', listener);

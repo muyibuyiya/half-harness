@@ -74,6 +74,12 @@ export async function runAnthropicTurn(opts: {
     if (m.role === 'user') {
       if (m.images && m.images.length > 0) {
         const blocks: Array<Record<string, unknown>> = m.images.map((img) => {
+          if (img.mimeType.startsWith('video/')) {
+            return {
+              type: 'text',
+              text: `[附带视频文件: ${img.name}${img.filePath ? ` (${img.filePath})` : ''} — 当前 Anthropic 协议不支持原生视频直传，请结合路径或本地工具处理]`
+            };
+          }
           const { mimeType, base64 } = splitDataUrl(img.dataUrl, img.mimeType);
           return {
             type: 'image',

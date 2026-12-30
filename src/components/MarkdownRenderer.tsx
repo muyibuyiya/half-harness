@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Check, Copy } from 'lucide-react';
+import { Check, ChevronDown, ChevronRight, Copy } from 'lucide-react';
 import { FileTypeIcon, splitDisplayPath } from './FileTypeIcon';
 
 const ReactMarkdown = React.lazy(async () => {
@@ -11,8 +11,10 @@ const ReactMarkdown = React.lazy(async () => {
 });
 
 const CodeBlock: React.FC<{ language?: string; code: string }> = ({ language, code }) => {
+  const [collapsed, setCollapsed] = useState(false);
   const [full, expand] = useState(false);
-  const long = code.length > 3200 || code.split('\n', 25).length >= 25;
+  const lineCount = useMemo(() => (code ? code.split('\n').length : 0), [code]);
+  const long = code.length > 3200 || lineCount >= 25;
   const [copied, setCopied] = useState(false);
 
   const handleCopy = () => {
@@ -30,29 +32,63 @@ const CodeBlock: React.FC<{ language?: string; code: string }> = ({ language, co
       }}
     >
       <div
-        className="flex items-center justify-between px-3 py-1.5 text-[11px]"
+        className="flex items-center justify-between gap-2 px-3 py-1.5 text-[11px]"
         style={{
           color: 'var(--hh-fg-muted)',
-          borderBottom: '1px solid var(--hh-border)'
+          borderBottom: collapsed ? 'none' : '1px solid var(--hh-border)'
         }}
       >
-        <span className="hh-code-font">{language || '代码块'}</span>
-        {long && <button type="button" aria-expanded={full} onClick={() => expand(!full)} className="hover:underline">
-          {full ? '收起代码' : '展开全部代码'}
-        </button>}
-        <button
-          type="button"
-          onClick={handleCopy}
-          className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 transition hover:opacity-80"
-          style={{ color: 'var(--hh-fg-muted)' }}
-        >
-          {copied ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
-          <span>{copied ? '已复制' : '复制'}</span>
-        </button>
+        <div className="flex items-center gap-2 min-w-0">
+          <button
+            type="button"
+            aria-expanded={!collapsed}
+            onClick={() => setCollapsed((v) => !v)}
+            className="inline-flex items-center gap-1 rounded-md px-1 py-0.5 transition hover:opacity-80"
+            style={{ color: 'var(--hh-fg-muted)' }}
+            title={collapsed ? '展开代码块' : '折叠代码块'}
+          >
+            {collapsed ? <ChevronRight className="h-3 w-3" /> : <ChevronDown className="h-3 w-3" />}
+            <span className="hh-code-font">{language || '代码块'}</span>
+          </button>
+          {lineCount > 1 && (
+            <span className="opacity-65">{lineCount} 行</span>
+          )}
+        </div>
+        <div className="flex items-center gap-2 shrink-0">
+          {!collapsed && long && (
+            <button
+              type="button"
+              aria-expanded={full}
+              onClick={() => expand(!full)}
+              className="hover:underline"
+            >
+              {full ? '收起高度' : '展开全部'}
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => setCollapsed((v) => !v)}
+            className="rounded-md px-1.5 py-0.5 transition hover:opacity-80"
+            style={{ color: 'var(--hh-fg-muted)' }}
+          >
+            {collapsed ? '展开' : '折叠'}
+          </button>
+          <button
+            type="button"
+            onClick={handleCopy}
+            className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 transition hover:opacity-80"
+            style={{ color: 'var(--hh-fg-muted)' }}
+          >
+            {copied ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
+            <span>{copied ? '已复制' : '复制'}</span>
+          </button>
+        </div>
       </div>
-      <pre className={'hh-code-font m-0 overflow-auto p-3 text-[12.5px] leading-[1.6] ' + (long && !full ? 'max-h-80' : '')}>
-        <code>{code}</code>
-      </pre>
+      {!collapsed && (
+        <pre className={'hh-code-font m-0 overflow-auto p-3 text-[12.5px] leading-[1.6] ' + (long && !full ? 'max-h-80' : '')}>
+          <code>{code}</code>
+        </pre>
+      )}
     </div>
   );
 };

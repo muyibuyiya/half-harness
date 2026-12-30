@@ -129,6 +129,7 @@ export const FloatingComposer: React.FC<{
   onOpenCreateProject?: () => void;
   onPreviewImages: (images: ImageAttachment[], index: number) => void;
   onOpenFile?: (relPath: string) => void;
+  onToast?: (msg: string) => void;
   onIgnoreDenyRule?: (rule: string, requestId: string) => void;
   onUpdatePane: (patch: Partial<PaneState>) => void;
   onToggleOrchestrator?: () => void;
@@ -159,6 +160,7 @@ export const FloatingComposer: React.FC<{
   onOpenCreateProject,
   onPreviewImages,
   onOpenFile,
+  onToast,
   onIgnoreDenyRule,
   onUpdatePane,
   onToggleOrchestrator,
@@ -366,14 +368,31 @@ export const FloatingComposer: React.FC<{
     );
   }, [projects, projectSearch]);
 
+  const MAX_ATTACHMENTS = 10;
+
   const handlePickFilesOrImages = async () => {
     setContextMenuOpen(false);
     const res = await window.halfHarness.pickAttachments();
+    if (res.notices && res.notices.length > 0) {
+      onToast?.(res.notices[0]);
+    }
     if (res.images.length > 0) {
-      setImages((prev) => [...prev, ...res.images].slice(0, 6));
+      setImages((prev) => {
+        const merged = [...prev, ...res.images];
+        if (merged.length > MAX_ATTACHMENTS) {
+          onToast?.(`单次最多附带 ${MAX_ATTACHMENTS} 个图片/视频，已自动保留前 ${MAX_ATTACHMENTS} 个`);
+        }
+        return merged.slice(0, MAX_ATTACHMENTS);
+      });
     }
     if (res.files.length > 0) {
-      setAttachedFiles((prev) => [...prev, ...res.files].slice(0, 6));
+      setAttachedFiles((prev) => {
+        const merged = [...prev, ...res.files];
+        if (merged.length > MAX_ATTACHMENTS) {
+          onToast?.(`单次最多附带 ${MAX_ATTACHMENTS} 个文件，已自动保留前 ${MAX_ATTACHMENTS} 个`);
+        }
+        return merged.slice(0, MAX_ATTACHMENTS);
+      });
     }
     textareaRef.current?.focus();
   };
@@ -383,8 +402,13 @@ export const FloatingComposer: React.FC<{
     if (cleanPaths.length === 0) return;
     setAttachedFiles((prev) => {
       const next = [...prev];
+      let truncated = false;
       for (const fullPath of cleanPaths) {
         if (next.some((item) => item.filePath === fullPath)) continue;
+        if (next.length >= MAX_ATTACHMENTS) {
+          truncated = true;
+          break;
+        }
         const { baseName } = splitDisplayPath(fullPath);
         next.push({
           id: `file-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
@@ -392,6 +416,9 @@ export const FloatingComposer: React.FC<{
           filePath: fullPath,
           content: ''
         });
+      }
+      if (truncated) {
+        onToast?.(`单次最多附带 ${MAX_ATTACHMENTS} 个文件，已自动保留前 ${MAX_ATTACHMENTS} 个`);
       }
       return next;
     });
@@ -401,48 +428,72 @@ export const FloatingComposer: React.FC<{
   const handleIncomingFiles = (fileList: FileList | File[]): boolean => {
     const files = Array.from(fileList);
     if (files.length === 0) return false;
-    const imgFiles: File[] = [];
+    const mediaFiles: Array<{ file: File; diskPath?: string }> = [];
     const filePaths: string[] = [];
+    const MAX_INLINE_IMAGE_BYTES = 8 * 1024 * 1024;
+    const MAX_INLINE_VIDEO_BYTES = 20 * 1024 * 1024;
     for (const f of files) {
-      if (f.type.startsWith('image/')) {
-        imgFiles.push(f);
+      const diskPath =
+        window.halfHarness.getPathForFile?.(f) ||
+        (f as File & { path?: string }).path ||
+        undefined;
+      if (f.type.startsWith('image/') && f.size <= MAX_INLINE_IMAGE_BYTES) {
+        mediaFiles.push({ file: f, diskPath });
+      } else if (f.type.startsWith('video/') && f.size <= MAX_INLINE_VIDEO_BYTES) {
+        mediaFiles.push({ file: f, diskPath });
       } else {
-        const diskPath =
-          window.halfHarness.getPathForFile?.(f) ||
-          (f as File & { path?: string }).path ||
-          f.name;
-        if (diskPath) filePaths.push(diskPath);
+        if (f.type.startsWith('image/') && f.size > MAX_INLINE_IMAGE_BYTES) {
+          onToast?.(`${f.name} 超过 8 MB 直传上限，已改为路径芯片附带`);
+        } else if (f.type.startsWith('video/') && f.size > MAX_INLINE_VIDEO_BYTES) {
+          onToast?.(`${f.name} 超过 20 MB 视频直传上限，已改为路径芯片附带`);
+        }
+        const refPath = diskPath || f.name;
+        if (refPath) filePaths.push(refPath);
       }
     }
-    if (imgFiles.length > 0) appendImageFiles(imgFiles);
+    if (mediaFiles.length > 0) appendMediaFiles(mediaFiles);
     if (filePaths.length > 0) insertFilePathRefs(filePaths);
-    return imgFiles.length > 0 || filePaths.length > 0;
+    return mediaFiles.length > 0 || filePaths.length > 0;
   };
 
-  const appendImageFiles = (files: FileList | File[]) => {
-    const arr = Array.from(files).filter((f) => f.type.startsWith('image/'));
-    if (arr.length === 0) return;
-    for (const file of arr.slice(0, 6)) {
-      if (file.size > 8 * 1024 * 1024) continue;
+  const appendMediaFiles = (items: Array<{ file: File; diskPath?: string }>) => {
+    if (items.length > MAX_ATTACHMENTS) {
+      onToast?.(`单次最多附带 ${MAX_ATTACHMENTS} 个图片/视频，已自动保留前 ${MAX_ATTACHMENTS} 个`);
+    }
+    for (const { file, diskPath } of items.slice(0, MAX_ATTACHMENTS)) {
+      const isVideo = file.type.startsWith('video/');
+      const maxBytes = isVideo ? 20 * 1024 * 1024 : 8 * 1024 * 1024;
+      if (file.size > maxBytes) continue;
       const reader = new FileReader();
       reader.onload = () => {
         const dataUrl = typeof reader.result === 'string' ? reader.result : '';
         if (!dataUrl) return;
         setImages((prev) => {
-          if (prev.length >= 6) return prev;
+          if (prev.length >= MAX_ATTACHMENTS) return prev;
           return [
             ...prev,
             {
-              id: `img-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-              name: file.name || 'clipboard-image.png',
-              mimeType: file.type || 'image/png',
-              dataUrl
+              id: `${isVideo ? 'vid' : 'img'}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+              name: file.name || (isVideo ? 'video.mp4' : 'clipboard-image.png'),
+              mimeType: file.type || (isVideo ? 'video/mp4' : 'image/png'),
+              dataUrl,
+              ...(diskPath ? { filePath: diskPath } : {})
             }
           ];
         });
       };
       reader.readAsDataURL(file);
     }
+  };
+
+  const appendImageFiles = (files: FileList | File[]) => {
+    const arr = Array.from(files)
+      .filter((f) => f.type.startsWith('image/'))
+      .map((file) => ({
+        file,
+        diskPath: window.halfHarness.getPathForFile?.(file) || (file as File & { path?: string }).path || undefined
+      }));
+    if (arr.length > 0) appendMediaFiles(arr);
   };
 
   const consumedExternalNoncesRef = useRef<Set<number>>(new Set());
@@ -1033,10 +1084,60 @@ export const FloatingComposer: React.FC<{
         <div className="hh-composer-inner rounded-[22px] px-3.5 pb-2 pt-3">
           {(images.length > 0 || attachedFiles.length > 0) && (
             <div className="mb-2 flex flex-wrap items-center gap-2">
-              {images.map((img, imgIdx) => (
+              {images.map((img, imgIdx) => {
+                const isVideo = img.mimeType.startsWith('video/');
+                if (isVideo) {
+                  return (
+                    <div
+                      key={img.id}
+                      title={img.filePath ? `${img.filePath}（原生视频直传）` : `${img.name}（原生视频直传）`}
+                      className="group relative inline-flex max-w-[200px] items-center gap-2 rounded-xl px-2.5 py-1.5 text-[12px]"
+                      style={{
+                        backgroundColor: 'var(--hh-well)',
+                        border: '1px solid var(--hh-border-strong)',
+                        color: 'var(--hh-fg)'
+                      }}
+                    >
+                      <div className="relative h-8 w-11 shrink-0 overflow-hidden rounded-md bg-black/80">
+                        <video
+                          src={img.dataUrl}
+                          muted
+                          playsInline
+                          preload="metadata"
+                          className="h-full w-full object-cover"
+                        />
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <div className="truncate font-medium">{img.name}</div>
+                        <div className="text-[10px]" style={{ color: 'var(--hh-fg-muted)' }}>
+                          视频直传
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        title="移除视频"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setImages((prev) => prev.filter((x) => x.id !== img.id));
+                        }}
+                        className="absolute -right-1.5 -top-1.5 flex h-4 w-4 items-center justify-center rounded-full shadow-xs transition hover:scale-105"
+                        style={{
+                          backgroundColor: 'var(--hh-card)',
+                          border: '1px solid var(--hh-border-strong)',
+                          color: 'var(--hh-fg-muted)'
+                        }}
+                      >
+                        <X className="h-2.5 w-2.5" />
+                      </button>
+                    </div>
+                  );
+                }
+                const onlyImgs = images.filter((m) => !m.mimeType.startsWith('video/'));
+                const onlyIdx = Math.max(0, onlyImgs.findIndex((m) => m.id === img.id));
+                return (
                 <div
                   key={img.id}
-                  onClick={() => onPreviewImages(images, imgIdx)}
+                  onClick={() => onPreviewImages(onlyImgs, onlyIdx)}
                   onContextMenu={(e) => {
                     e.stopPropagation();
                     openContextMenu(e, [
@@ -1057,7 +1158,7 @@ export const FloatingComposer: React.FC<{
                         label: '查看大图',
                         icon: <ZoomIn className="h-3.5 w-3.5" />,
                         dividerBefore: true,
-                        onClick: () => onPreviewImages(images, imgIdx)
+                        onClick: () => onPreviewImages(onlyImgs, onlyIdx)
                       },
                       {
                         id: 'remove-img',
@@ -1088,7 +1189,8 @@ export const FloatingComposer: React.FC<{
                     <X className="h-2.5 w-2.5" />
                   </button>
                 </div>
-              ))}
+                );
+              })}
               {attachedFiles.map((f) => (
                 <div
                   key={f.id}

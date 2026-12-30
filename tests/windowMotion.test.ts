@@ -152,4 +152,21 @@ describe('Windows drawer and interactive resize', () => {
     await toggle(false, true);
     expect(bounds.width).toBe(1152);
   });
+  it('retains slim rail width on close, re-expands cleanly, and collapses to baseline on dismiss', async () => {
+    const { motion, bounds } = setup();
+    const area = { x: 0, y: 0, width: 1920, height: 1080 };
+    await motion.adjust(true, 448, area, true, 1, 128, 0);
+    expect(bounds.width).toBe(1548);
+    // Collapse while retaining 56px slim rail (48px rail + 8px gap)
+    await motion.adjust(false, 448, area, true, 1, 84, 56);
+    expect(bounds.width).toBe(1156);
+    // Re-expand from slim rail by remaining 392px (448 - 56)
+    await motion.adjust(true, 392, area, true, 1, 84, 0);
+    expect(bounds.width).toBe(1548);
+    // Collapse to rail again, then dismiss rail completely (retainCss = 0)
+    await motion.adjust(false, 448, area, true, 1, 84, 56);
+    expect(bounds.width).toBe(1156);
+    await motion.adjust(false, 0, area, true, 1, 128, 0);
+    expect(bounds.width).toBe(1100);
+  });
 });

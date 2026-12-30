@@ -184,6 +184,8 @@ export const App: React.FC = () => {
   const [navIndex, setNavIndex] = useState(-1);
   const [runningConvIds, setRunningConvIds] = useState<Set<string>>(() => new Set());
   const [approvalConvIds, setApprovalConvIds] = useState<Set<string>>(() => new Set());
+  const [unreadCompletedConvIds, setUnreadCompletedConvIds] = useState<Set<string>>(() => new Set());
+  const prevRunningConvIdsRef = useRef<Set<string>>(new Set());
 
   const panesRef = useRef<PaneState[]>([]);
   panesRef.current = panes;
@@ -370,6 +372,30 @@ export const App: React.FC = () => {
     for (const [cid, list] of livePanesByConvRef.current.entries()) {
       if (list.some((p) => p.running)) running.add(cid);
       if (list.some((p) => Boolean(p.pendingApproval || p.questions?.length))) awaitingApproval.add(cid);
+    }
+    const prevRunning = prevRunningConvIdsRef.current;
+    const newlyFinished: string[] = [];
+    for (const cid of prevRunning) {
+      if (!running.has(cid) && cid !== activeConvIdRef.current) {
+        newlyFinished.push(cid);
+      }
+    }
+    prevRunningConvIdsRef.current = running;
+    if (newlyFinished.length > 0 || running.size > 0) {
+      setUnreadCompletedConvIds((prev) => {
+        let changed = false;
+        const next = new Set(prev);
+        for (const cid of newlyFinished) {
+          if (!next.has(cid)) {
+            next.add(cid);
+            changed = true;
+          }
+        }
+        for (const cid of running) {
+          if (next.delete(cid)) changed = true;
+        }
+        return changed ? next : prev;
+      });
     }
     setRunningConvIds(running);
     setApprovalConvIds(awaitingApproval);
@@ -749,6 +775,12 @@ export const App: React.FC = () => {
     cfg: HarnessConfig,
     opts?: { skipNavPush?: boolean }
   ) => {
+    setUnreadCompletedConvIds((prev) => {
+      if (!prev.has(conv.id)) return prev;
+      const next = new Set(prev);
+      next.delete(conv.id);
+      return next;
+    });
     // Save current view's live panes (including any running background agents) WITHOUT aborting them!
     if (activeConvIdRef.current === null && panesRef.current.length > 0) {
       draftPanesRef.current = panesRef.current;
@@ -1981,6 +2013,7 @@ export const App: React.FC = () => {
             activeConversationId={activeConvId}
             runningConversationIds={runningConvIds}
             approvalConversationIds={approvalConvIds}
+            unreadCompletedConversationIds={unreadCompletedConvIds}
             automationsActiveCount={automations.filter((t) => t.status === 'active').length}
             isAutomationsOpen={centerView === 'automations'}
             pluginsInstalledCount={pluginsInstalledCount}
@@ -2162,6 +2195,7 @@ export const App: React.FC = () => {
                 onDismissUnboundBanner={() => void updatePartialConfig({ hideUnboundProjectBanner: true })}
                 onInspectTrace={handleInspectTrace}
                 onOpenWorkspaceFile={handleOpenWorkspaceFile}
+                onToast={showToast}
               />
             )}
 
@@ -2400,6 +2434,7 @@ export const App: React.FC = () => {
                     onDismissUnboundBanner={() => void updatePartialConfig({ hideUnboundProjectBanner: true })}
                     onInspectTrace={handleInspectTrace}
                     onOpenWorkspaceFile={handleOpenWorkspaceFile}
+                    onToast={showToast}
                   />
                 ))}
                 </div>

@@ -121,6 +121,7 @@ export const Sidebar: React.FC<{
   activeConversationId: string | null;
   runningConversationIds: Set<string>;
   approvalConversationIds?: Set<string>;
+  unreadCompletedConversationIds?: Set<string>;
   automationsActiveCount: number;
   isAutomationsOpen: boolean;
   pluginsInstalledCount: number;
@@ -153,6 +154,7 @@ export const Sidebar: React.FC<{
   activeConversationId,
   runningConversationIds,
   approvalConversationIds,
+  unreadCompletedConversationIds,
   automationsActiveCount,
   isAutomationsOpen,
   pluginsInstalledCount,
@@ -289,6 +291,7 @@ export const Sidebar: React.FC<{
     const isActive = !isAutomationsOpen && !isPluginsOpen && activeConversationId === conv.id;
     const isRunning = runningConversationIds.has(conv.id);
     const isAwaitingApproval = Boolean(approvalConversationIds?.has(conv.id));
+    const isUnreadCompleted = Boolean(unreadCompletedConversationIds?.has(conv.id));
     const isRenaming = renamingId === conv.id;
 
     const convMenuItems = [
@@ -383,7 +386,7 @@ export const Sidebar: React.FC<{
             <div className="flex shrink-0 items-center gap-1">
               {isAwaitingApproval ? (
                 <span
-                  title="有待处理的请求"
+                  title="等待你确认（审批或提问）"
                   className="h-2 w-2 animate-pulse rounded-full"
                   style={{ backgroundColor: 'var(--hh-amber)' }}
                 />
@@ -392,6 +395,12 @@ export const Sidebar: React.FC<{
                   title="后台运行中"
                   className="h-2 w-2 animate-pulse rounded-full"
                   style={{ backgroundColor: 'var(--hh-accent)' }}
+                />
+              ) : isUnreadCompleted ? (
+                <span
+                  title="后台已完成，点击查看"
+                  className="h-2 w-2 rounded-full"
+                  style={{ backgroundColor: '#10b981' }}
                 />
               ) : (
                 <span
