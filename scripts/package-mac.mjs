@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { cpSync, existsSync, readdirSync, rmSync } from 'node:fs';
+import { existsSync, readdirSync, rmSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
@@ -71,7 +71,7 @@ if (wantInstall && builtApp) {
   const targetApp = '/Applications/Half Harness.app';
   console.log(`Installing to ${targetApp}...`);
   rmSync(targetApp, { recursive: true, force: true });
-  cpSync(builtApp, targetApp, { recursive: true });
+  run('ditto', [builtApp, targetApp]);
   console.log('Installed! You can launch Half Harness directly from Applications or Spotlight.');
 } else if (builtApp) {
   console.log('Tip: Run `npm run package:mac -- --install` to copy directly into /Applications.');
