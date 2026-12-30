@@ -1,6 +1,7 @@
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import os from 'node:os';
+import { resolveWindowsPowerShell } from './platform';
 
 export interface TerminalEvents {
   onData: (data: string, stream: 'stdout' | 'stderr' | 'system') => void;
@@ -99,7 +100,7 @@ export class TerminalManager {
       try {
         const shellExe =
           process.platform === 'win32'
-            ? 'powershell.exe'
+            ? resolveWindowsPowerShell()
             : process.env.SHELL || '/bin/bash';
         const shellArgs =
           process.platform === 'win32'
@@ -142,7 +143,7 @@ export class TerminalManager {
     // Fallback: pipe PowerShell / sh
     this.mode = 'pipe';
     const shellExe =
-      process.platform === 'win32' ? 'powershell.exe' : process.env.SHELL || '/bin/bash';
+      process.platform === 'win32' ? resolveWindowsPowerShell() : process.env.SHELL || '/bin/bash';
     const args =
       process.platform === 'win32'
         ? ['-NoLogo', '-NoExit', '-ExecutionPolicy', 'Bypass', '-Command', '-']

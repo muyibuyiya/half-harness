@@ -375,6 +375,52 @@ export const FloatingComposer: React.FC<{
     textareaRef.current?.focus();
   };
 
+  const insertFilePathRefs = (paths: string[]) => {
+    const cleanPaths = paths.map((p) => p.trim()).filter(Boolean);
+    if (cleanPaths.length === 0) return;
+    const formatted = cleanPaths
+      .map((p) => (/\s/.test(p) ? `@"${p}"` : `@${p}`))
+      .join(' ');
+    const el = textareaRef.current;
+    if (el && typeof el.selectionStart === 'number' && typeof el.selectionEnd === 'number') {
+      const start = el.selectionStart;
+      const end = el.selectionEnd;
+      setText((prev) => {
+        const before = prev.slice(0, start);
+        const after = prev.slice(end);
+        const lead = before && !/\s$/.test(before) ? ' ' : '';
+        const trail = after && !/^\s/.test(after) ? ' ' : ' ';
+        return `${before}${lead}${formatted}${trail}${after}`;
+      });
+      requestAnimationFrame(() => {
+        el.focus();
+      });
+    } else {
+      setText((prev) => `${prev ? `${prev.trimEnd()} ` : ''}${formatted} `);
+    }
+  };
+
+  const handleIncomingFiles = (fileList: FileList | File[]): boolean => {
+    const files = Array.from(fileList);
+    if (files.length === 0) return false;
+    const imgFiles: File[] = [];
+    const filePaths: string[] = [];
+    for (const f of files) {
+      if (f.type.startsWith('image/')) {
+        imgFiles.push(f);
+      } else {
+        const diskPath =
+          window.halfHarness.getPathForFile?.(f) ||
+          (f as File & { path?: string }).path ||
+          f.name;
+        if (diskPath) filePaths.push(diskPath);
+      }
+    }
+    if (imgFiles.length > 0) appendImageFiles(imgFiles);
+    if (filePaths.length > 0) insertFilePathRefs(filePaths);
+    return imgFiles.length > 0 || filePaths.length > 0;
+  };
+
   const appendImageFiles = (files: FileList | File[]) => {
     const arr = Array.from(files).filter((f) => f.type.startsWith('image/'));
     if (arr.length === 0) return;
@@ -818,7 +864,7 @@ export const FloatingComposer: React.FC<{
           e.preventDefault();
           setDragActive(false);
           if (e.dataTransfer?.files?.length) {
-            appendImageFiles(e.dataTransfer.files);
+            handleIncomingFiles(e.dataTransfer.files);
           }
         }}
         data-drag-active={dragActive ? 'true' : undefined}
@@ -1088,18 +1134,34 @@ export const FloatingComposer: React.FC<{
               setText(e.target.value);
             }}
             onPaste={(e) => {
+              const dtFiles = e.clipboardData?.files;
+              if (dtFiles && dtFiles.length > 0) {
+                e.preventDefault();
+                handleIncomingFiles(dtFiles);
+                return;
+              }
               const items = e.clipboardData?.items;
-              if (!items) return;
-              const imgFiles: File[] = [];
-              for (const item of Array.from(items)) {
-                if (item.type.startsWith('image/')) {
-                  const f = item.getAsFile();
-                  if (f) imgFiles.push(f);
+              if (items && items.length > 0) {
+                const pastedFiles: File[] = [];
+                for (const item of Array.from(items)) {
+                  if (item.kind === 'file') {
+                    const f = item.getAsFile();
+                    if (f) pastedFiles.push(f);
+                  }
+                }
+                if (pastedFiles.length > 0) {
+                  e.preventDefault();
+                  handleIncomingFiles(pastedFiles);
+                  return;
                 }
               }
-              if (imgFiles.length > 0) {
-                e.preventDefault();
-                appendImageFiles(imgFiles);
+              // Windows Explorer Ctrl+C on files often puts CF_HDROP/FileNameW on the native
+              // clipboard without populating clipboardData.files or text/plain.
+              const plainText = e.clipboardData?.getData('text/plain');
+              if (!plainText && window.halfHarness.readClipboardFilePaths) {
+                void window.halfHarness.readClipboardFilePaths().then((paths) => {
+                  if (paths.length > 0) insertFilePathRefs(paths);
+                });
               }
             }}
             onContextMenu={(e) =>
@@ -1148,7 +1210,16 @@ export const FloatingComposer: React.FC<{
                           }
                         }
                       } catch {
-                        // fall back to readText below
+                        // fall back to file paths or readText below
+                      }
+                      try {
+                        const filePaths = await window.halfHarness.readClipboardFilePaths?.();
+                        if (filePaths && filePaths.length > 0) {
+                          insertFilePathRefs(filePaths);
+                          return;
+                        }
+                      } catch {
+                        // ignore
                       }
                       try {
                         const clip = await navigator.clipboard.readText();

@@ -178,7 +178,7 @@ export const StorageSettingsTab: React.FC<{
 
       {/* Quick Maintenance Actions */}
       <div
-        className="divide-y rounded-2xl"
+        className="divide-y divide-[var(--hh-border)] rounded-2xl"
         style={{
           backgroundColor: 'var(--hh-card)',
           border: '1px solid var(--hh-border)',
@@ -306,7 +306,7 @@ export const StorageSettingsTab: React.FC<{
         </div>
 
         <div
-          className="divide-y rounded-2xl"
+          className="divide-y divide-[var(--hh-border)] rounded-2xl"
           style={{
             backgroundColor: 'var(--hh-card)',
             border: '1px solid var(--hh-border)',
@@ -405,7 +405,7 @@ export const StorageSettingsTab: React.FC<{
           本地数据与默认目录
         </h3>
         <div
-          className="divide-y rounded-2xl"
+          className="divide-y divide-[var(--hh-border)] rounded-2xl"
           style={{
             backgroundColor: 'var(--hh-card)',
             border: '1px solid var(--hh-border)',

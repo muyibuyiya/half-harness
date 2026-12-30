@@ -14,7 +14,7 @@ import { saveProjectMemory } from './projectContext';
 import { readSkillContent } from './skills';
 import type { SnapshotStore } from './snapshots';
 import { toolRegistry } from './toolRegistry';
-import { terminateChildProcess } from './platform';
+import { resolveWindowsPowerShell, terminateChildProcess } from './platform';
 import type { PlanStepItem, ToolDefinition } from './types';
 import { runFetchUrl, runWebSearch } from './webTools';
 
@@ -1690,8 +1690,20 @@ function startShell(
     delete env.ELECTRON_RUN_AS_NODE;
 
     const isWin = process.platform === 'win32';
+    const safeCwd = (() => {
+      if (cwd && existsSync(cwd)) return cwd;
+      if (cwd) {
+        try {
+          mkdirSync(cwd, { recursive: true });
+          return cwd;
+        } catch {
+          // fall back to homedir if target cwd cannot be created
+        }
+      }
+      return os.homedir();
+    })();
     const child = spawn(
-      isWin ? 'powershell.exe' : '/bin/sh',
+      isWin ? resolveWindowsPowerShell() : '/bin/sh',
       isWin
         ? [
             '-NoProfile',
@@ -1701,7 +1713,7 @@ function startShell(
             `[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; $OutputEncoding = [System.Text.Encoding]::UTF8; ${command}\nif (-not $?) { if ($LASTEXITCODE) { exit $LASTEXITCODE }; exit 1 }`
           ]
         : ['-c', command],
-      { cwd, env, windowsHide: true, detached: !isWin }
+      { cwd: safeCwd, env, windowsHide: true, detached: !isWin }
     );
 
     let combined = '';

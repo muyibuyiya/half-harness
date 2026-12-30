@@ -1,5 +1,5 @@
 import {scheduler} from './scheduler';
-import { terminateChildProcess } from './platform';
+import { resolveWindowsPowerShell, terminateChildProcess } from './platform';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import os from 'node:os';
@@ -66,7 +66,7 @@ export class BackgroundProcessManager {
       child =
         process.platform === 'win32'
           ? spawn(
-              'powershell.exe',
+              resolveWindowsPowerShell(),
               ['-NoLogo', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', opts.command],
               {
                 cwd,

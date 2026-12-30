@@ -1373,7 +1373,7 @@ export const TrajectoryView: React.FC<{
 
                     {/* Event Ledger Rows */}
                     {!isTurnCollapsed && (
-                      <div className="divide-y" style={{ borderColor: 'var(--hh-divider)' }}>
+                      <div className="divide-y divide-[var(--hh-divider)]">
                         {turn.records.map((rec) => {
                           if (rec.parentStepKey && collapsedCalls.has(rec.parentStepKey)) {
                             return null;
