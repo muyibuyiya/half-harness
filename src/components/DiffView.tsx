@@ -88,22 +88,93 @@ function buildSplitRows(diff: string): SplitRow[] {
   return rows;
 }
 
+interface UnifiedRow {
+  lineIndex: number;
+  kind: 'hunk' | 'add' | 'del' | 'ctx';
+  lineNum?: number;
+  text: string;
+}
+
+function buildUnifiedRows(diff: string): UnifiedRow[] {
+  const raw = diff.split('\n');
+  const rows: UnifiedRow[] = [];
+  let oldLine = 0;
+  let newLine = 0;
+
+  for (let i = 0; i < raw.length; i++) {
+    const line = raw[i];
+    if (
+      line.startsWith('+++') ||
+      line.startsWith('---') ||
+      line.startsWith('diff ') ||
+      line.startsWith('index ') ||
+      line === '\\ No newline at end of file'
+    ) {
+      continue;
+    }
+    if (line.startsWith('@@')) {
+      const m = /@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(line);
+      if (m) {
+        oldLine = Number(m[1]);
+        newLine = Number(m[2]);
+      }
+      rows.push({ lineIndex: i, kind: 'hunk', text: line });
+      continue;
+    }
+    if (line.startsWith('+')) {
+      rows.push({
+        lineIndex: i,
+        kind: 'add',
+        lineNum: newLine > 0 ? newLine++ : undefined,
+        text: line.slice(1)
+      });
+      continue;
+    }
+    if (line.startsWith('-')) {
+      rows.push({
+        lineIndex: i,
+        kind: 'del',
+        lineNum: oldLine > 0 ? oldLine++ : undefined,
+        text: line.slice(1)
+      });
+      continue;
+    }
+    const content = line.startsWith(' ') ? line.slice(1) : line;
+    if (oldLine > 0) oldLine++;
+    const num = newLine > 0 ? newLine++ : undefined;
+    rows.push({ lineIndex: i, kind: 'ctx', lineNum: num, text: content });
+  }
+  return rows;
+}
+
 export const DiffView: React.FC<{
   diff: string;
   filePath?: string;
   maxHeightClass?: string;
   defaultMode?: 'unified' | 'split';
+  compact?: boolean;
   onCommentHunk?: (payload: {
     filePath?: string;
     header: string;
     patch: string;
     comment: string;
   }) => void;
-}> = ({ diff, filePath, maxHeightClass = 'max-h-72', defaultMode = 'unified', onCommentHunk }) => {
+}> = ({
+  diff,
+  filePath,
+  maxHeightClass = 'max-h-72',
+  defaultMode = 'unified',
+  compact = false,
+  onCommentHunk
+}) => {
   const [mode, setMode] = useState<'unified' | 'split'>(defaultMode);
   const [commentingLine, setCommentingLine] = useState<number | null>(null);
   const [commentDraft, setCommentDraft] = useState('');
-  const lines = useMemo(() => diff.split('\n'), [diff]);
+  const unifiedRows = useMemo(() => buildUnifiedRows(diff), [diff]);
+  const hunkCount = useMemo(
+    () => unifiedRows.filter((r) => r.kind === 'hunk').length,
+    [unifiedRows]
+  );
   const hunksByHeaderLine = useMemo(() => {
     const map = new Map<number, ReturnType<typeof parseDiffHunks>[number]>();
     for (const h of parseDiffHunks(diff)) map.set(h.headerLineIndex, h);
@@ -113,140 +184,175 @@ export const DiffView: React.FC<{
 
   return (
     <div
-      className="overflow-hidden rounded-xl"
-      style={{
-        backgroundColor: 'var(--hh-well)',
-        border: '1px solid var(--hh-border)'
-      }}
+      className={compact ? 'overflow-hidden' : 'overflow-hidden rounded-xl'}
+      style={
+        compact
+          ? { backgroundColor: 'var(--hh-card)' }
+          : {
+              backgroundColor: 'var(--hh-well)',
+              border: '1px solid var(--hh-border)'
+            }
+      }
     >
-      {/* Compact Unified / Split Mode Switch */}
-      <div
-        className="flex items-center justify-between px-2.5 py-1 text-[10.5px]"
-        style={{
-          borderBottom: '1px solid var(--hh-divider)',
-          color: 'var(--hh-fg-subtle)'
-        }}
-      >
-        <span>Diff 对比视图</span>
-        <div className="flex items-center gap-1">
-          <button
-            type="button"
-            onClick={() => setMode('unified')}
-            className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 font-medium transition"
-            style={{
-              backgroundColor: mode === 'unified' ? 'var(--hh-accent-soft)' : 'transparent',
-              color: mode === 'unified' ? 'var(--hh-accent)' : 'var(--hh-fg-muted)'
-            }}
-          >
-            <Rows2 className="h-3 w-3" />
-            合并
-          </button>
-          <button
-            type="button"
-            onClick={() => setMode('split')}
-            className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 font-medium transition"
-            style={{
-              backgroundColor: mode === 'split' ? 'var(--hh-accent-soft)' : 'transparent',
-              color: mode === 'split' ? 'var(--hh-accent)' : 'var(--hh-fg-muted)'
-            }}
-          >
-            <Columns2 className="h-3 w-3" />
-            并排
-          </button>
+      {/* Compact Unified / Split Mode Switch (hidden in compact AGY-style card mode) */}
+      {!compact && (
+        <div
+          className="flex items-center justify-between px-2.5 py-1 text-[10.5px]"
+          style={{
+            borderBottom: '1px solid var(--hh-divider)',
+            color: 'var(--hh-fg-subtle)'
+          }}
+        >
+          <span>Diff 对比视图</span>
+          <div className="flex items-center gap-1">
+            <button
+              type="button"
+              onClick={() => setMode('unified')}
+              className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 font-medium transition"
+              style={{
+                backgroundColor: mode === 'unified' ? 'var(--hh-accent-soft)' : 'transparent',
+                color: mode === 'unified' ? 'var(--hh-accent)' : 'var(--hh-fg-muted)'
+              }}
+            >
+              <Rows2 className="h-3 w-3" />
+              合并
+            </button>
+            <button
+              type="button"
+              onClick={() => setMode('split')}
+              className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 font-medium transition"
+              style={{
+                backgroundColor: mode === 'split' ? 'var(--hh-accent-soft)' : 'transparent',
+                color: mode === 'split' ? 'var(--hh-accent)' : 'var(--hh-fg-muted)'
+              }}
+            >
+              <Columns2 className="h-3 w-3" />
+              并排
+            </button>
+          </div>
         </div>
-      </div>
+      )}
 
       {mode === 'unified' ? (
-        <div className={`hh-code-font overflow-auto text-[12px] leading-[1.65] ${maxHeightClass}`}>
-          {lines.map((line, i) => {
-            let bg = 'transparent';
-            let color = 'var(--hh-fg-secondary)';
-            let weight = 400;
-            if (line.startsWith('+++') || line.startsWith('---')) {
-              bg = 'var(--hh-muted)';
-              color = 'var(--hh-fg-muted)';
-              weight = 500;
-            } else if (line.startsWith('@@')) {
-              bg = 'var(--hh-accent-soft)';
-              color = 'var(--hh-accent)';
-            } else if (line.startsWith('+')) {
-              bg = 'var(--hh-green-bg)';
-              color = 'var(--hh-green)';
-            } else if (line.startsWith('-')) {
-              bg = 'var(--hh-red-bg)';
-              color = 'var(--hh-red)';
-            }
-            const hunk = hunksByHeaderLine.get(i);
-            return (
-              <React.Fragment key={i}>
-                <div
-                  className="flex items-center justify-between gap-2 whitespace-pre px-3"
-                  style={{ backgroundColor: bg, color, fontWeight: weight }}
-                >
-                  <span className="min-w-0 flex-1 overflow-x-auto">{line || ' '}</span>
-                  {hunk && onCommentHunk && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setCommentingLine(commentingLine === i ? null : i);
-                        setCommentDraft('');
-                      }}
-                      className="inline-flex shrink-0 items-center gap-1 rounded-md px-1.5 py-0.5 text-[10.5px] font-medium transition hover:opacity-90"
-                      style={{
-                        backgroundColor: 'var(--hh-card)',
-                        color: 'var(--hh-accent)',
-                        border: '1px solid var(--hh-border)'
-                      }}
-                    >
-                      <MessageSquarePlus className="h-3 w-3" />
-                      批注给 Agent
-                    </button>
-                  )}
-                </div>
-                {hunk && onCommentHunk && commentingLine === i && (
-                  <form
-                    className="flex items-center gap-1.5 px-3 py-1.5"
-                    style={{
-                      backgroundColor: 'var(--hh-card)',
-                      borderTop: '1px solid var(--hh-divider)',
-                      borderBottom: '1px solid var(--hh-divider)'
-                    }}
-                    onSubmit={(e) => {
-                      e.preventDefault();
-                      const text = commentDraft.trim();
-                      if (!text) return;
-                      onCommentHunk({
-                        filePath,
-                        header: hunk.header,
-                        patch: hunk.patch,
-                        comment: text
-                      });
-                      setCommentingLine(null);
-                      setCommentDraft('');
-                    }}
-                  >
-                    <input
-                      autoFocus
-                      value={commentDraft}
-                      onChange={(e) => setCommentDraft(e.target.value)}
-                      placeholder="输入针对此代码块的修改意见，回车发送到对话输入框…"
-                      className="flex-1 rounded-lg px-2.5 py-1 font-sans text-[12px] outline-none"
+        <div className={`hh-code-font overflow-y-auto overflow-x-hidden py-1 text-[12px] leading-[1.6] ${maxHeightClass}`}>
+          {unifiedRows.map((row, idx) => {
+            const hunk = hunksByHeaderLine.get(row.lineIndex);
+            if (row.kind === 'hunk') {
+              // In compact mode, hide the initial @@ header if there's only one hunk and no comment is open
+              const hideBanner = compact && hunkCount <= 1 && commentingLine !== row.lineIndex;
+              if (hideBanner && !onCommentHunk) return null;
+              return (
+                <React.Fragment key={row.lineIndex}>
+                  {!hideBanner ? (
+                    <div
+                      className="flex items-center justify-between gap-2 px-2.5 py-0.5 text-[11px]"
                       style={{
                         backgroundColor: 'var(--hh-well)',
-                        border: '1px solid var(--hh-border)',
-                        color: 'var(--hh-fg)'
+                        color: 'var(--hh-fg-muted)',
+                        borderTop: idx > 0 ? '1px solid var(--hh-divider)' : undefined,
+                        borderBottom: '1px solid var(--hh-divider)'
                       }}
-                    />
-                    <button
-                      type="submit"
-                      className="hh-btn-primary inline-flex items-center gap-1 px-2.5 py-1 font-sans text-[11.5px]"
                     >
-                      <Send className="h-3 w-3" />
-                      发送
-                    </button>
-                  </form>
-                )}
-              </React.Fragment>
+                      <span className="truncate">{row.text}</span>
+                      {hunk && onCommentHunk && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setCommentingLine(commentingLine === row.lineIndex ? null : row.lineIndex);
+                            setCommentDraft('');
+                          }}
+                          className="inline-flex shrink-0 items-center gap-1 rounded-md px-1.5 py-0.5 font-sans text-[10.5px] font-medium transition hover:opacity-90"
+                          style={{
+                            backgroundColor: 'var(--hh-card)',
+                            color: 'var(--hh-accent)',
+                            border: '1px solid var(--hh-border)'
+                          }}
+                        >
+                          <MessageSquarePlus className="h-3 w-3" />
+                          批注
+                        </button>
+                      )}
+                    </div>
+                  ) : null}
+                  {hunk && onCommentHunk && commentingLine === row.lineIndex && (
+                    <form
+                      className="flex items-center gap-1.5 px-3 py-1.5"
+                      style={{
+                        backgroundColor: 'var(--hh-card)',
+                        borderTop: '1px solid var(--hh-divider)',
+                        borderBottom: '1px solid var(--hh-divider)'
+                      }}
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        const text = commentDraft.trim();
+                        if (!text) return;
+                        onCommentHunk({
+                          filePath,
+                          header: hunk.header,
+                          patch: hunk.patch,
+                          comment: text
+                        });
+                        setCommentingLine(null);
+                        setCommentDraft('');
+                      }}
+                    >
+                      <input
+                        autoFocus
+                        value={commentDraft}
+                        onChange={(e) => setCommentDraft(e.target.value)}
+                        placeholder="输入针对此代码块的修改意见，回车发送到对话输入框…"
+                        className="flex-1 rounded-lg px-2.5 py-1 font-sans text-[12px] outline-none"
+                        style={{
+                          backgroundColor: 'var(--hh-well)',
+                          border: '1px solid var(--hh-border)',
+                          color: 'var(--hh-fg)'
+                        }}
+                      />
+                      <button
+                        type="submit"
+                        className="hh-btn-primary inline-flex items-center gap-1 px-2.5 py-1 font-sans text-[11.5px]"
+                      >
+                        <Send className="h-3 w-3" />
+                        发送
+                      </button>
+                    </form>
+                  )}
+                </React.Fragment>
+              );
+            }
+
+            const bg =
+              row.kind === 'add'
+                ? 'var(--hh-green-bg)'
+                : row.kind === 'del'
+                  ? 'var(--hh-red-bg)'
+                  : 'transparent';
+            const gutterColor =
+              row.kind === 'add'
+                ? 'var(--hh-green)'
+                : row.kind === 'del'
+                  ? 'var(--hh-red)'
+                  : 'var(--hh-fg-subtle)';
+
+            return (
+              <div
+                key={row.lineIndex}
+                className="flex items-start px-2"
+                style={{ backgroundColor: bg }}
+              >
+                <span
+                  className="tabular-nums w-8 shrink-0 select-none pr-2 text-right text-[11px] opacity-75"
+                  style={{ color: gutterColor }}
+                >
+                  {row.lineNum ?? ''}
+                </span>
+                <span
+                  className="min-w-0 flex-1 whitespace-pre-wrap break-words"
+                  style={{ color: 'var(--hh-fg)' }}
+                >
+                  {row.text || ' '}
+                </span>
+              </div>
             );
           })}
         </div>

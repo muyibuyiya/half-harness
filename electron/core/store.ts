@@ -360,7 +360,9 @@ export class WorkspaceStore {
   ): WorkspaceStoreData {
     const idx = this.data.conversations.findIndex((c) => c.id === conv.id);
     const previous = this.data.conversations[idx];
-    const merged = previous ? { ...previous, ...conv } : conv;
+    const merged: ConversationRecord = previous
+      ? { ...previous, ...conv, scratchDir: conv.scratchDir ?? previous.scratchDir }
+      : conv;
     const { activeConversationId, activeProjectId, conversations } = this.data;
     const project = this.data.projects.find(p => p.id === merged.projectId);
     const updatedAt = project?.updatedAt;
@@ -470,6 +472,16 @@ export class WorkspaceStore {
       this.data.activeConversationId = this.data.conversations[0]?.id ?? null;
     }
     this.persistIndex();
+    return this.data;
+  }
+
+  setConversationScratchDir(conversationId: string, scratchDir: string): WorkspaceStoreData {
+    const conv = this.data.conversations.find((c) => c.id === conversationId);
+    if (conv) {
+      conv.scratchDir = scratchDir;
+      conv.updatedAt = Date.now();
+      this.persistConversationFile(conv);
+    }
     return this.data;
   }
 

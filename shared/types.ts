@@ -720,6 +720,8 @@ export interface ConversationRecord {
   muteEnsembleSuggestions?: boolean;
   id: string;
   projectId: string | null;
+  /** Lazily allocated dated scratch folder for unassigned chats (<scratchRoot>/<YYYY-MM-DD>/<slug>) */
+  scratchDir?: string;
   title: string;
   pinned?: boolean;
   archived?: boolean;

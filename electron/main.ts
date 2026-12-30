@@ -40,6 +40,7 @@ import { ledger } from './core/runtimeLedger';
 import { closeAction, exitAction } from './core/runtimeLifecycle';
 import { scheduler } from './core/scheduler';
 import { SessionManager } from './core/sessionManager';
+import { allocateDatedScratchDir } from './core/scratchDir';
 import { registerPluginSkillsProvider } from './core/skills';
 import { SnapshotStore } from './core/snapshots';
 import { WorkspaceStore } from './core/store';
@@ -418,24 +419,37 @@ const sessionManager = new SessionManager(
     return {
       projectId: proj?.id ?? null,
       projectName: proj?.name ?? '未关联项目',
-      workspaceDir: proj?.path ?? (conv ? '' : currentConfig.workspaceDir),
+      workspaceDir: proj?.path ?? conv?.scratchDir ?? (conv ? '' : currentConfig.workspaceDir),
       conversationId: conv?.id ?? conversationId ?? data?.activeConversationId ?? null,
       approvalModeOverride: proj?.approvalModeOverride,
       extraDirectories: proj?.extraDirectories
     };
   },
   (conversationId) => {
-    // Allocate a per-conversation data-only scratch directory on demand without
-    // registering a fake dated project in the sidebar projects list.
+    // Allocate a per-conversation dated scratch directory (<scratchRoot>/<YYYY-MM-DD>/<slug>)
+    // on demand without registering a fake project in the sidebar projects list.
+    const data = workspaceStore?.getData();
+    const conv = conversationId
+      ? data?.conversations.find((c) => c.id === conversationId)
+      : data?.conversations.find((c) => c.id === data.activeConversationId);
+    if (conv?.scratchDir) {
+      try {
+        mkdirSync(conv.scratchDir, { recursive: true });
+        return { workspaceDir: conv.scratchDir };
+      } catch {
+        // fall through to reallocate if old path is inaccessible
+      }
+    }
     const scratchRoot = currentConfig.defaultScratchDir || path.join(os.homedir(), '.halfharness', 'scratch');
-    const safeId = (conversationId || `session-${Date.now()}`).replace(/[^A-Za-z0-9._-]/g, '_');
-    const scratchDir = path.join(scratchRoot, safeId);
     try {
-      mkdirSync(scratchDir, { recursive: true });
+      const scratchDir = allocateDatedScratchDir(scratchRoot, conv?.title);
+      if (conv?.id) {
+        workspaceStore.setConversationScratchDir(conv.id, scratchDir);
+      }
+      return { workspaceDir: scratchDir };
     } catch {
       return null;
     }
-    return { workspaceDir: scratchDir };
   }
 );
 

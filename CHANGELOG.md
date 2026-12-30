@@ -2,6 +2,48 @@
 
 [README](./README.md) · [路线图 / Roadmap](./ROADMAP.md) · [Downloads / 下载](https://github.com/muyibuyiya/half-harness/releases)
 
+## [1.4.0-beta.3](https://github.com/muyibuyiya/half-harness/releases/tag/v1.4.0-beta.3)
+
+### 中文
+- **正文蓝色文件链接与内置 Markdown 阅读器**：对话中的文件路径（完整支持 Windows 盘符绝对路径、含空格路径与常见扩展名）升级为带文件类型微标的蓝色可点击链接，正文精简显示文件名、悬停看完整路径，左键打开右侧预览、右键呼出文件菜单；预览 `.md` / `.markdown` / `.mdx` 文件时默认渲染为排版精美的内置 Markdown 阅读器，支持顶栏一键切换「预览 / 源码」与全高阅读。
+- **AGY 风格「审查」视图与现代行号 Diff**：自动从历史消息聚合每轮文件变更，零散会话与非 Git 项目也能直接打开「审查」查看完整红绿 Diff；顶部精简为单行「按轮次」下拉筛选 + 激活轮次标签（无横向滚动条），点击具体文件精准聚焦当前轮次；`DiffView` 补齐左侧行号、默认开启自动换行并去除冗余头部与嵌套框；末尾「已更改 N 个文件」展开框拆分为文件类型微标 + 主色文件名 + 浅灰目录路径并支持右键菜单。
+- **零散会话按日期嵌套工作目录**：未关联项目的零散会话首次写文件或执行命令时，按 `defaultScratchDir/YYYY-MM-DD/<会话标题或编号>` 惰性分配专属目录并持久化绑定，纯聊天不留空壳，同一天多会话归档清晰且互不干扰。
+- **系统托盘默认开启与右侧栏缝隙拖拽**：新配置默认开启「保留在系统托盘中」（关闭窗口自动驻留后台托盘，避免误关中断运行中的任务）；右侧栏拖拽热区完整覆盖会话区与右侧栏之间的整条 `8px` 缝隙（含向右外扩模式），鼠标移入缝隙即可直接调整宽度。
+
+### English
+- **AGY-style inline blue file links & built-in Markdown reader**: file paths in chat (now supporting Windows drive-letter absolute paths, paths with spaces, and broader extensions) render as crisp blue clickable links with file-type micro-icons and clean basenames (full path on hover, right-click file menu); previewing `.md` / `.markdown` / `.mdx` files in the right drawer now renders a full-height Markdown reader with a one-click Preview / Source toggle.
+- **AGY-style Review tab & wrapped line-numbered DiffView**: persisted per-turn `changedFiles` are aggregated across history so unassigned and non-Git conversations can open Review diffs immediately; top bar simplified to a single-line "By Turn" dropdown + dismissible turn chip (no horizontal scrollbar) with newest-first ordering and focused single-file expansion; compact `DiffView` adds left line numbers, soft line wrapping, and removes redundant Git headers; the footer `ChangedFilesCard` now displays file-type icons, primary basenames, muted directory paths, and right-click menu support.
+- **Dated nested scratch folders for unassigned chats**: unassigned conversations lazily allocate and persist a dedicated `<defaultScratchDir>/<YYYY-MM-DD>/<slug>` folder on first relative write or shell command, keeping same-day sessions organized without leaving empty folders for plain chats.
+- **Default minimize-to-tray & gap-spanning drawer resize**: `minimizeToTray` now defaults to enabled for fresh configs so closing the window keeps active tasks alive in the tray; the right-drawer resize handle now spans the entire 8px gap between the chat sheet and drawer (including outward-expand mode).
+
+## [1.3.5](https://github.com/muyibuyiya/half-harness/releases/tag/v1.3.5)
+
+### 中文
+- **正文蓝色文件链接与内置 Markdown 阅读器**：对话中的文件路径（支持 Windows 盘符绝对路径、含空格路径与常见扩展名）升级为带文件类型微标的蓝色可点击链接（显示精简文件名、悬停看完整路径、支持右键文件菜单）；右侧栏预览 `.md` / `.markdown` / `.mdx` 文件时默认启用内置 Markdown 阅读器并支持「预览 / 源码」一键切换。
+- **AGY 风格「审查」视图与现代行号 Diff**：自动从会话历史聚合每轮文件变更，零散会话与非 Git 仓库均可直接查看按轮次红绿 Diff；顶部精简为单行「按轮次」下拉筛选 + 激活轮次标签，点击文件精准聚焦；`DiffView` 支持左侧行号与自动换行；末尾「已更改 N 个文件」展开框改为文件类型微标 + 主色文件名 + 浅灰目录路径分层显示。
+- **零散会话按日期嵌套工作目录**：未关联项目的零散会话首次写文件或执行命令时，按 `defaultScratchDir/YYYY-MM-DD/<会话标题或编号>` 惰性分配专属目录并持久化绑定，纯聊天不产生空文件夹。
+- **系统托盘默认开启与右侧栏缝隙拖拽**：新配置默认开启「保留在系统托盘中」；右侧栏拖拽热区完整覆盖会话区与右侧栏之间的整条 `8px` 缝隙（含向右外扩模式），调整比例更顺手。
+
+### English
+- **AGY-style inline blue file links & built-in Markdown reader**: file paths in messages (including Windows absolute paths and paths with spaces) render as blue clickable links with file-type micro-icons and basenames (full path on hover + right-click file menu); previewing `.md` / `.markdown` / `.mdx` files in the right drawer now opens a built-in Markdown reader with a Preview / Source toggle.
+- **AGY-style Review tab & wrapped line-numbered DiffView**: aggregates persisted per-turn `changedFiles` so unassigned and non-Git chats can inspect full red/green diffs immediately via a single-line "By Turn" dropdown + active turn chip; `DiffView` adds line numbers and soft wrapping; `ChangedFilesCard` splits basename and directory path cleanly with file-type icons and context menu support.
+- **Dated nested scratch folders for unassigned chats**: lazily allocates and persists `<defaultScratchDir>/<YYYY-MM-DD>/<slug>` on first write or shell command without leaving empty folders for plain chats.
+- **Default minimize-to-tray & gap-spanning drawer resize**: enables `minimizeToTray` by default for new configs and extends the right-drawer resize handle across the full 8px gap between chat and drawer (including outward-expand mode).
+
+## [1.4.0-beta.2](https://github.com/muyibuyiya/half-harness/releases/tag/v1.4.0-beta.2)
+
+### 中文
+- **桌面运行时升级至 Electron 44.13.3**：彻底解决 Windows 无边框窗口高速拖动边缘露黑与合成延迟问题，并采用新版原生右侧栏外扩/收起窗口动效（`WindowMotion` + 剩余空间自适应判断，空间不足、最大化或全屏时原地回退向内展开，同时保留液态玻璃与毛玻璃效果）。
+- **可折叠分步问答浮窗**：消除顶部任务栏与底部输入框的重复问卷展示，问答统一收归底部悬浮卡片；默认采用分步聚焦模式（支持页签切换、已答进度勾号、一键切「全部展开」与一键「收起为单行胶囊」），翻阅会话上下文与文档零遮挡且完整保留草稿。
+- **Codex 风格文件与网页右键菜单**：右键消息中的文件引用/本地文件链接支持「打开文件 / 用系统默认程序打开 / 在外部编辑器中打开 / 复制路径 / 复制文件内容 / 在资源管理器中打开」；右键网页链接支持「在内置浏览器中打开 / 在外部浏览器中打开 / 复制链接」；右键菜单在浅色与玻璃主题下升级为高不透明实色底，杜绝底下正文透字。
+- **体验与界面细节修复**：语音识别自动跟随界面语言输出简体/繁体/英/日；顶部功能栏改为纯 CSS 弹性布局相对对话区居中且标题动态防撞；超长对话历史消息启用 `content-visibility: auto` 提升缩放流畅度；Token 用量改为自适应 `tok / K / M / B` 单位（悬停看精确值）；左侧时间轴节点悬停提示精准跟随鼠标位置。
+
+### English
+- **Desktop runtime upgraded to Electron 44.13.3**: eliminates the Windows frameless-window rapid border-drag black-edge/compositor lag and introduces the new native outward right-drawer window motion (`WindowMotion` with remaining-space policy, automatic in-place inward fallback when space is tight, maximized, or fullscreen, while preserving Liquid Glass & Frosted themes).
+- **Collapsible step-by-step floating Q&A card**: removes the duplicate questionnaire from the top task panel so questions appear exclusively in a single bottom floating card; defaults to focused step-by-step view with answered checkmarks, a one-click "Show all / Step view" switch, and a "Collapse" button that shrinks it into a compact single-line pill while preserving drafts so users can freely scroll the conversation or inspect docs.
+- **Codex-style file & web link context menus**: right-clicking a file pill or local file link now offers Open File, Open with System Default App, Open in External Editor, Copy Path, Copy File Contents, and Reveal in Explorer; right-clicking any web URL lets you choose between Open in Built-in Browser, Open in External Browser, or Copy Link; upgraded context menus to a crisp high-opacity surface in light/glass themes to prevent underlying text bleed-through.
+- **UX & polish fixes**: voice transcription follows the UI language (Simplified/Traditional Chinese, English, Japanese); titlebar segmented switch centers over the chat area via pure CSS flex without colliding with titles; long-chat history messages use `content-visibility: auto` for smooth resizing; token counters format adaptively (`tok / K / M / B`) with exact hover tooltips; left minimap hover previews align to the hovered turn dot.
+
 ## [1.3.4](https://github.com/muyibuyiya/half-harness/releases/tag/v1.3.4)
 
 ### 中文
@@ -15,6 +57,13 @@
 - **Collapsible step-by-step floating Q&A card**: removes the duplicate top questionnaire in favor of a single bottom collapsible stepper card (with one-click collapse to a compact pill, draft preservation, and "Show all" toggle) so users can inspect conversation history without obstruction.
 - **Codex-style file & web link context menus**: adds file actions (Open, System Default App, External Editor, Copy Path, Copy File Contents, Reveal in Explorer) and web link actions (Open in Built-in Browser, Open in External Browser, Copy Link), paired with a crisp high-opacity menu surface in light/glass themes.
 - **Titlebar, long-chat & token formatting polish**: pure-CSS chat-centered titlebar pill with non-colliding titles, `content-visibility: auto` for smoother resizing in long sessions, adaptive `tok / K / M / B` token formatting with exact hover tooltips, and cursor-aligned left minimap previews.
+
+## [1.4.0-beta.1](https://github.com/muyibuyiya/half-harness/releases/tag/v1.4.0-beta.1)
+
+- **协奏空间（Ensemble Space）**：直接在协奏顶部新增「并排分屏 / 聚焦单窗 / 协奏空间」三态切换，并在协奏启动弹窗提供一键进入入口。支持在统一群聊中通过 `@成员` 或 `@all` 唤醒内置 API 模型、本机官方订阅 CLI（Claude Code / Codex / Gemini CLI）以及通过本地 MCP Server 接入的外部 IDE Agent（Antigravity / Cursor / Claude Desktop 等，无需反代订阅），并内置输入 `@` 键盘补全、消息引用回复、实时运行状态卡片与一键停止、连续接力熔断器、自动 Git 文件交付卡流转（支持一键指派评审与验收）以及持久化本地 MCP 配置。
+- **内置语音输入（设置 → 偏好设置 → 语音）**：新增语音总开关、本机麦克风设备选择与实时电平测试，支持「本机免费离线（`whisper.cpp` 按需下载量化模型，零 API 费用、断网可用）」「云端 Whisper 兼容转写 API」与「自动回退（云端优先、失败自动切离线）」三种模式，单窗与协奏空间输入框均支持一键录音听写并实时展示声波与计时。
+- **Ensemble Space & Voice Input (Beta)**: added in-place Ensemble Space group collaboration mode (with `@` autocomplete, quote replies, live running cards, relay hop circuit breaker, auto Git deliverable cards, and a local authenticated Space MCP Server for connecting external subscription agents without reverse-proxying) alongside built-in Voice Input (Settings → Voice toggle, microphone picker & level meter, on-demand free local `whisper.cpp` offline engine, cloud Whisper-compatible API, and automatic fallback).
+
 ## [1.3.3](https://github.com/muyibuyiya/half-harness/releases/tag/v1.3.3)
 
 - **远程控制（邀请制）正式上线**：Windows 正式版现已内置远程控制能力（设置 → 运行环境），持有效邀请码即可随时通过手机浏览器安全查看与接管本机任务。
