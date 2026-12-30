@@ -35,6 +35,12 @@ function mimeToExt(mime: string): string {
   if (m.includes('webp')) return 'webp';
   if (m.includes('gif')) return 'gif';
   if (m.includes('bmp')) return 'bmp';
+  if (m === 'video/mp4') return 'mp4';
+  if (m === 'video/webm') return 'webm';
+  if (m === 'video/quicktime') return 'mov';
+  if (m === 'video/x-m4v') return 'm4v';
+  if (m === 'video/mpeg') return 'mpeg';
+  if (m === 'video/3gpp') return '3gp';
   return 'png';
 }
 
@@ -44,6 +50,12 @@ function extToMime(ext: string): string {
   if (e === 'webp') return 'image/webp';
   if (e === 'gif') return 'image/gif';
   if (e === 'bmp') return 'image/bmp';
+  if (e === 'mp4') return 'video/mp4';
+  if (e === 'webm') return 'video/webm';
+  if (e === 'mov') return 'video/quicktime';
+  if (e === 'm4v') return 'video/x-m4v';
+  if (e === 'mpeg' || e === 'mpg') return 'video/mpeg';
+  if (e === '3gp') return 'video/3gpp';
   return 'image/png';
 }
 
@@ -106,10 +118,11 @@ export class WorkspaceStore {
         id: img.id,
         name: img.name,
         mimeType: mime,
-        attachmentRef: fileName
+        attachmentRef: fileName,
+        ...(img.filePath ? { filePath: img.filePath } : {})
       };
     } catch {
-      return { id: img.id, name: img.name, mimeType: img.mimeType, dataUrl };
+      return { id: img.id, name: img.name, mimeType: img.mimeType, dataUrl, ...(img.filePath ? { filePath: img.filePath } : {}) };
     }
   }
 
@@ -119,7 +132,8 @@ export class WorkspaceStore {
         id: raw.id,
         name: raw.name,
         mimeType: raw.mimeType || 'image/png',
-        dataUrl: raw.dataUrl
+        dataUrl: raw.dataUrl,
+        ...(raw.filePath ? { filePath: raw.filePath } : {})
       };
     }
     if (raw.attachmentRef) {
@@ -132,7 +146,8 @@ export class WorkspaceStore {
             id: raw.id,
             name: raw.name,
             mimeType: mime,
-            dataUrl: `data:${mime};base64,${buf.toString('base64')}`
+            dataUrl: `data:${mime};base64,${buf.toString('base64')}`,
+            ...(raw.filePath ? { filePath: raw.filePath } : {})
           };
         } catch {
           // fall through to empty placeholder

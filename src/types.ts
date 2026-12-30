@@ -87,7 +87,7 @@ export interface HalfHarnessApi {
   zoomWindow: (action: 'in' | 'out' | 'reset') => Promise<{ zoomLevel: number }>;
   closeWindow: () => Promise<{ ok: boolean }>;
   isWindowMaximized: () => Promise<boolean>;
-  adjustRightDrawer: (action: 'open' | 'close', drawerWidth: number, reduced?: boolean, rail?: boolean) => Promise<{ adjusted: boolean; addedCss?: number; expandedBy?: number; targetWidth?: number; reveal?: number }>;
+  adjustRightDrawer: (action: 'open' | 'close', drawerWidth: number, reduced?: boolean, rail?: boolean, retainCss?: number) => Promise<{ adjusted: boolean; addedCss?: number; expandedBy?: number; targetWidth?: number; reveal?: number }>;
   onDrawerWidthCommitted: (handler: (viewport: number) => void) => () => void;
   drawerReady: (id: number) => void;
   onWindowMaximizedChange: (handler: (maximized: boolean) => void) => () => void;
@@ -309,7 +309,7 @@ export interface HalfHarnessApi {
     description: string;
     body: string;
   }) => Promise<{ filePath: string; snapshot: SkillsSnapshot }>;
-  pickAttachments: () => Promise<{ images: ImageAttachment[]; files: TextFileAttachment[] }>;
+  pickAttachments: () => Promise<{ images: ImageAttachment[]; files: TextFileAttachment[]; notices?: string[] }>;
   listAutomations: () => Promise<AutomationTask[]>;
   saveAutomation: (task: AutomationTask) => Promise<AutomationTask[]>;
   deleteAutomation: (id: string) => Promise<AutomationTask[]>;

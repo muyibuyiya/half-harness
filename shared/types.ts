@@ -511,6 +511,7 @@ export interface ImageAttachment {
   name: string;
   mimeType: string;
   dataUrl: string;
+  filePath?: string;
 }
 
 export interface TurnUsage {

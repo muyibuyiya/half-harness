@@ -128,13 +128,14 @@ export function registerWorkspaceIpc(deps: WorkspaceIpcDeps): void {
 
   ipcMain.handle('window:isMaximized', () => getMainWindow()?.isMaximized() ?? false);
 
-  ipcMain.handle('window:adjustRightDrawer', (event, action: 'open' | 'close', width: number, reduced: boolean, rail: boolean) => {
+  ipcMain.handle('window:adjustRightDrawer', (event, action: 'open' | 'close', width: number, reduced: boolean, rail: boolean, retainCss?: number) => {
     const win = getMainWindow();
     if (!win || win.isDestroyed() || event.sender !== win.webContents ||
         !['open', 'close'].includes(action) || !Number.isFinite(width)) return { adjusted: false };
     const display = screen.getDisplayMatching(win.getBounds());
     return windowMotion(win).adjust(action === 'open', width, display.workArea, reduced,
-      process.platform === 'win32' ? display.scaleFactor : 1, rail ? 84 : 128);
+      process.platform === 'win32' ? display.scaleFactor : 1, rail ? 84 : 128,
+      typeof retainCss === 'number' && Number.isFinite(retainCss) ? Math.max(0, retainCss) : 0);
   });
   ipcMain.on('window:drawerReady', (event, id: number) => {
     const win = getMainWindow();
@@ -645,15 +646,16 @@ export function registerWorkspaceIpc(deps: WorkspaceIpcDeps): void {
 
   ipcMain.handle('dialog:pickAttachments', async () => {
     const win = getMainWindow();
-    if (!win) return { images: [], files: [] };
+    if (!win) return { images: [], files: [], notices: [] };
     const res = await dialog.showOpenDialog(win, {
       properties: ['openFile', 'multiSelections'],
       defaultPath: getConfig().workspaceDir || undefined
     });
-    if (res.canceled || res.filePaths.length === 0) return { images: [], files: [] };
+    if (res.canceled || res.filePaths.length === 0) return { images: [], files: [], notices: [] };
 
-    const images: Array<{ id: string; name: string; mimeType: string; dataUrl: string }> = [];
-    const files: Array<{ id: string; name: string; content: string }> = [];
+    const images: Array<{ id: string; name: string; mimeType: string; dataUrl: string; filePath?: string }> = [];
+    const files: Array<{ id: string; name: string; content: string; filePath?: string }> = [];
+    const notices: string[] = [];
     const imgExts: Record<string, string> = {
       '.png': 'image/png',
       '.jpg': 'image/jpeg',
@@ -661,20 +663,51 @@ export function registerWorkspaceIpc(deps: WorkspaceIpcDeps): void {
       '.webp': 'image/webp',
       '.gif': 'image/gif'
     };
+    const videoExts: Record<string, string> = {
+      '.mp4': 'video/mp4',
+      '.webm': 'video/webm',
+      '.mov': 'video/quicktime',
+      '.m4v': 'video/x-m4v',
+      '.mpeg': 'video/mpeg',
+      '.mpg': 'video/mpeg',
+      '.3gp': 'video/3gpp'
+    };
+    const MAX_INLINE_IMAGE_BYTES = 8 * 1024 * 1024;
+    const MAX_INLINE_VIDEO_BYTES = 20 * 1024 * 1024;
+    const MAX_PICK = 10;
+    if (res.filePaths.length > MAX_PICK) {
+      notices.push(`单次最多选择 ${MAX_PICK} 个附件，已截取前 ${MAX_PICK} 个`);
+    }
 
-    for (const fp of res.filePaths.slice(0, 8)) {
+    for (const fp of res.filePaths.slice(0, MAX_PICK)) {
       try {
         const st = statSync(fp);
         const ext = path.extname(fp).toLowerCase();
         const name = path.basename(fp);
-        if (imgExts[ext]) {
-          if (st.size > 8 * 1024 * 1024) continue;
+        if (st.isDirectory()) {
+          files.push({
+            id: `file-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+            name,
+            filePath: fp,
+            content: ''
+          });
+        } else if (imgExts[ext] && st.size <= MAX_INLINE_IMAGE_BYTES) {
           const b64 = readFileSync(fp).toString('base64');
           images.push({
             id: `img-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
             name,
             mimeType: imgExts[ext],
-            dataUrl: `data:${imgExts[ext]};base64,${b64}`
+            dataUrl: `data:${imgExts[ext]};base64,${b64}`,
+            filePath: fp
+          });
+        } else if (videoExts[ext] && st.size <= MAX_INLINE_VIDEO_BYTES) {
+          const b64 = readFileSync(fp).toString('base64');
+          images.push({
+            id: `vid-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+            name,
+            mimeType: videoExts[ext],
+            dataUrl: `data:${videoExts[ext]};base64,${b64}`,
+            filePath: fp
           });
         } else if (isSupportedDocumentPath(fp)) {
           const doc = await extractDocumentText(fp, { maxChars: 24_000 });
@@ -682,24 +715,53 @@ export function registerWorkspaceIpc(deps: WorkspaceIpcDeps): void {
             files.push({
               id: `doc-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
               name: `${name} (${doc.summary})`,
+              filePath: fp,
               content: doc.content
+            });
+          } else {
+            files.push({
+              id: `file-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+              name,
+              filePath: fp,
+              content: ''
+            });
+          }
+        } else if (st.size <= 256_000) {
+          const text = readFileSync(fp, 'utf8');
+          if (!text.includes('\u0000')) {
+            files.push({
+              id: `file-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+              name,
+              filePath: fp,
+              content: text.slice(0, 24_000)
+            });
+          } else {
+            files.push({
+              id: `file-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+              name,
+              filePath: fp,
+              content: ''
             });
           }
         } else {
-          if (st.size > 256_000) continue;
-          const text = readFileSync(fp, 'utf8');
-          if (text.includes('\u0000')) continue;
+          if (imgExts[ext]) {
+            notices.push(`${name} 超过 8 MB 直传上限，已改为路径芯片附带`);
+          } else if (videoExts[ext]) {
+            notices.push(`${name} 超过 20 MB 视频直传上限，已改为路径芯片附带`);
+          }
+          // Unified fallback: large text, videos > 20 MB, audio, archives, binaries attach as path chips
           files.push({
             id: `file-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
             name,
-            content: text.slice(0, 24_000)
+            filePath: fp,
+            content: ''
           });
         }
       } catch {
         // ignore unreadable file
       }
     }
-    return { images, files };
+    return { images, files, notices };
   });
 
   ipcMain.handle(

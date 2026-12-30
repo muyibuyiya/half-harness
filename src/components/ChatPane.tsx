@@ -23,6 +23,7 @@ import {
   Quote,
   RotateCcw,
   RotateCw,
+  Search,
   Send,
   ThumbsDown,
   ThumbsUp,
@@ -326,6 +327,7 @@ export const ChatPane: React.FC<{
   onDismissUnboundBanner?: () => void;
   onInspectTrace?: (paneId: string, messageId: string, toolCallId?: string) => void;
   onOpenWorkspaceFile?: (relPath: string) => void;
+  onToast?: (msg: string) => void;
 }> = ({
   pane,
   peers,
@@ -378,7 +380,8 @@ export const ChatPane: React.FC<{
   onOpenLinkInBuiltinBrowser,
   onDismissUnboundBanner,
   onInspectTrace,
-  onOpenWorkspaceFile
+  onOpenWorkspaceFile,
+  onToast
 }) => {
   const { t,locale } = useI18n();
   const { openContextMenu } = useContextMenu();
@@ -392,6 +395,61 @@ export const ChatPane: React.FC<{
   const scrollRafRef = useRef<number | null>(null);
   const [activeTurnId, setActiveTurnId] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [searchMatchIdx, setSearchMatchIdx] = useState(0);
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
+
+  const searchMatchIds = React.useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return [] as string[];
+    const ids: string[] = [];
+    for (const m of pane.messages) {
+      if (m.role !== 'user' && m.role !== 'assistant') continue;
+      const haystack = [
+        m.content || '',
+        m.reasoning || '',
+        ...(m.toolCalls ?? []).map((tc) => `${tc.name} ${tc.result || ''}`)
+      ]
+        .join('\n')
+        .toLowerCase();
+      if (haystack.includes(q)) ids.push(m.id);
+    }
+    return ids;
+  }, [pane.messages, searchQuery]);
+
+  const activeSearchMatchId =
+    searchOpen && searchMatchIds.length > 0
+      ? searchMatchIds[((searchMatchIdx % searchMatchIds.length) + searchMatchIds.length) % searchMatchIds.length]
+      : null;
+
+  useEffect(() => {
+    setSearchMatchIdx(0);
+  }, [searchQuery, conversationId]);
+
+  useEffect(() => {
+    if (!activeSearchMatchId) return;
+    const el = document.getElementById(`msg-${pane.id}-${activeSearchMatchId}`);
+    el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  }, [activeSearchMatchId, pane.id]);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'f') {
+        const paneEl = document.getElementById(`chat-pane-${pane.id}`);
+        const focusedInside = paneEl?.contains(document.activeElement);
+        if (isSplitMode && !fullWidthFocus && !focusedInside && pane.role !== 'orchestrator') return;
+        e.preventDefault();
+        setSearchOpen(true);
+        requestAnimationFrame(() => {
+          searchInputRef.current?.focus();
+          searchInputRef.current?.select();
+        });
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [pane.id, pane.role, isSplitMode, fullWidthFocus]);
 
   const syncActiveTurnFromScroll = () => {
     const container = scrollContainerRef.current;
@@ -504,6 +562,74 @@ export const ChatPane: React.FC<{
         isSplitMode ? 'hh-sheet-surface min-w-[290px] rounded-[14px]' : 'min-w-0'
       }`}
     >
+      {searchOpen && (
+        <div
+          className="hh-popover-surface absolute right-5 top-3 z-30 flex items-center gap-1.5 rounded-xl px-2.5 py-1.5 text-[12px] shadow-md"
+          style={{ minWidth: 260, maxWidth: 360 }}
+        >
+          <Search className="h-3.5 w-3.5 shrink-0 opacity-60" />
+          <input
+            ref={searchInputRef}
+            type="text"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Escape') {
+                e.preventDefault();
+                setSearchOpen(false);
+              } else if (e.key === 'Enter' && searchMatchIds.length > 0) {
+                e.preventDefault();
+                setSearchMatchIdx((i) =>
+                  e.shiftKey
+                    ? (i - 1 + searchMatchIds.length) % searchMatchIds.length
+                    : (i + 1) % searchMatchIds.length
+                );
+              }
+            }}
+            placeholder="在当前会话中搜索..."
+            className="min-w-0 flex-1 bg-transparent text-[12.5px] outline-none"
+            style={{ color: 'var(--hh-fg)' }}
+          />
+          {searchQuery.trim() && (
+            <span className="hh-code-font shrink-0 text-[11px]" style={{ color: 'var(--hh-fg-muted)' }}>
+              {searchMatchIds.length > 0
+                ? `${((searchMatchIdx % searchMatchIds.length) + searchMatchIds.length) % searchMatchIds.length + 1}/${searchMatchIds.length}`
+                : '0/0'}
+            </span>
+          )}
+          <button
+            type="button"
+            title="上一条 (Shift+Enter)"
+            disabled={searchMatchIds.length === 0}
+            onClick={() =>
+              setSearchMatchIdx((i) => (i - 1 + searchMatchIds.length) % searchMatchIds.length)
+            }
+            className="rounded-md p-1 transition hover:opacity-80 disabled:opacity-35"
+            style={{ color: 'var(--hh-fg-muted)' }}
+          >
+            <ChevronUp className="h-3.5 w-3.5" />
+          </button>
+          <button
+            type="button"
+            title="下一条 (Enter)"
+            disabled={searchMatchIds.length === 0}
+            onClick={() => setSearchMatchIdx((i) => (i + 1) % searchMatchIds.length)}
+            className="rounded-md p-1 transition hover:opacity-80 disabled:opacity-35"
+            style={{ color: 'var(--hh-fg-muted)' }}
+          >
+            <ChevronDown className="h-3.5 w-3.5" />
+          </button>
+          <button
+            type="button"
+            title="关闭搜索 (Esc)"
+            onClick={() => setSearchOpen(false)}
+            className="rounded-md p-1 transition hover:opacity-80"
+            style={{ color: 'var(--hh-fg-muted)' }}
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      )}
       {/* Ultra-minimal Split Pane Sub-header (clean Orchestrator badge; set-orchestrator only on hover) */}
       {(isSplitMode || pane.temporary) && (
         <div
@@ -803,13 +929,14 @@ export const ChatPane: React.FC<{
                     }
                   >
                     <div
-                      className="max-w-[85%] rounded-[20px] px-4 py-2.5 text-[14px] leading-6"
+                      className="max-w-[85%] rounded-[20px] px-4 py-2.5 text-[14px] leading-6 transition-shadow"
                       style={{
                         backgroundColor: msg.fromPaneHandle
                           ? 'var(--hh-accent-soft)'
                           : 'var(--hh-user-bubble)',
                         color: 'var(--hh-fg)',
-                        border: '1px solid var(--hh-border)'
+                        border: '1px solid var(--hh-border)',
+                        boxShadow: activeSearchMatchId === msg.id ? '0 0 0 2px var(--hh-accent)' : undefined
                       }}
                     >
                       {msg.instructionFor && <div className="mb-1 text-xs text-[var(--hh-accent)]">
@@ -828,13 +955,42 @@ export const ChatPane: React.FC<{
                       )}
                       {msg.images && msg.images.length > 0 && (
                         <div className="mb-2 flex flex-wrap gap-2">
-                          {msg.images.map((img, imgIdx) => (
+                          {msg.images.map((img, imgIdx) => {
+                            if (img.mimeType.startsWith('video/')) {
+                              return (
+                                <div
+                                  key={img.id}
+                                  className="overflow-hidden rounded-xl bg-black/90"
+                                  style={{ border: '1px solid var(--hh-border)' }}
+                                >
+                                  <video
+                                    src={img.dataUrl}
+                                    controls
+                                    playsInline
+                                    preload="metadata"
+                                    className="max-h-56 max-w-[300px] block"
+                                  />
+                                  <div
+                                    className="truncate px-2 py-1 text-[11px]"
+                                    style={{
+                                      backgroundColor: 'var(--hh-card)',
+                                      color: 'var(--hh-fg-secondary)'
+                                    }}
+                                  >
+                                    {img.name}
+                                  </div>
+                                </div>
+                              );
+                            }
+                            const onlyImgs = msg.images!.filter((m) => !m.mimeType.startsWith('video/'));
+                            const onlyIdx = Math.max(0, onlyImgs.findIndex((m) => m.id === img.id));
+                            return (
                             <img
                               key={img.id}
                               src={img.dataUrl}
                               alt={img.name}
                               title="点击查看大图 · 右键复制或保存"
-                              onClick={() => onPreviewImages(msg.images!, imgIdx)}
+                              onClick={() => onPreviewImages(onlyImgs, onlyIdx)}
                               onContextMenu={(e) => {
                                 e.stopPropagation();
                                 openContextMenu(e, [
@@ -855,14 +1011,15 @@ export const ChatPane: React.FC<{
                                     label: '查看大图',
                                     icon: <ZoomIn className="h-3.5 w-3.5" />,
                                     dividerBefore: true,
-                                    onClick: () => onPreviewImages(msg.images!, imgIdx)
+                                    onClick: () => onPreviewImages(onlyImgs, onlyIdx)
                                   }
                                 ]);
                               }}
                               className="max-h-44 max-w-[220px] cursor-zoom-in rounded-xl object-cover transition hover:opacity-90"
                               style={{ border: '1px solid var(--hh-border)' }}
                             />
-                          ))}
+                            );
+                          })}
                         </div>
                       )}
                       {msg.content && (() => {
@@ -939,12 +1096,15 @@ export const ChatPane: React.FC<{
                 <div
                   key={msg.id}
                   id={`msg-${pane.id}-${msg.id}`}
-                  className="group"
-                  style={
-                    isStreamingThis
-                      ? undefined
-                      : { contentVisibility: 'auto', containIntrinsicSize: 'auto 180px' }
-                  }
+                  className="group rounded-2xl transition-shadow"
+                  style={{
+                    ...(isStreamingThis
+                      ? {}
+                      : { contentVisibility: 'auto', containIntrinsicSize: 'auto 180px' }),
+                    ...(activeSearchMatchId === msg.id
+                      ? { boxShadow: '0 0 0 2px var(--hh-accent)', padding: '6px 8px', margin: '-6px -8px' }
+                      : {})
+                  }}
                   onContextMenu={(e) => {
                     const targetEl = e.target as HTMLElement | null;
                     const fileEl = targetEl?.closest<HTMLElement>('[data-hh-file-path]');
@@ -1390,7 +1550,8 @@ export const ChatPane: React.FC<{
             onSelectProject={onSelectProject}
             onOpenCreateProject={onOpenCreateProject}
             onPreviewImages={onPreviewImages}
-          onOpenFile={onOpenWorkspaceFile}
+            onOpenFile={onOpenWorkspaceFile}
+            onToast={onToast}
             onIgnoreDenyRule={onIgnoreDenyRule}
             onUpdatePane={(patch) => onUpdatePane(pane.id, patch)}
             onToggleOrchestrator={() => onToggleOrchestrator(pane.id)}

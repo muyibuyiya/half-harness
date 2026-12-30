@@ -23,6 +23,7 @@ export class WindowMotion {
   private scale = 1;
   private rightDrag = false;
   private addedCss = 0;
+  private retainedDip = 0;
 
   constructor(private win: BrowserWindow, private windows = process.platform === 'win32') {
     const cancel = () => {
@@ -128,7 +129,7 @@ export class WindowMotion {
 
   adjust(
     open: boolean, width: number, area: Rectangle, reduced: boolean,
-    scale = 1, minDelta = 128
+    scale = 1, minDelta = 128, retainCss = 0
   ): Result | Promise<Result> {
     const win = this.win;
     this.rightDrag = false;
@@ -136,18 +137,25 @@ export class WindowMotion {
     this.interrupt();
     this.scale = scale;
     if (win.isMaximized() || win.isFullScreen() || win.isMinimized()) {
-      if (!open) this.saved = undefined;
+      if (!open) {
+        this.saved = undefined;
+        this.retainedDip = 0;
+      }
       return { adjusted: false };
     }
     const before = win.getBounds();
     const animate = this.windows && !reduced;
     if (open) {
       const zoom = win.webContents.getZoomFactor();
-      if (!this.saved) {
+      if (!this.saved || this.retainedDip > 0) {
         const { next, expandedBy } = computeOutwardExpandBounds(before, area, width, zoom, minDelta);
         if (!expandedBy) return { adjusted: false };
-        this.saved = { before, expanded: next };
+        const baseBefore = this.retainedDip > 0
+          ? { ...before, width: Math.max(win.getMinimumSize()[0], before.width - this.retainedDip) }
+          : before;
+        this.saved = { before: baseBefore, expanded: next };
         this.addedCss = expandedBy / zoom;
+        this.retainedDip = 0;
       }
       const saved = this.saved;
       const remaining = saved.expanded.width - before.width;
@@ -162,29 +170,42 @@ export class WindowMotion {
           const actual = win.getBounds();
           if (Math.abs(actual.width - saved.expanded.width) > 1 || Math.abs(actual.x - before.x) > 1) {
             this.saved = undefined;
+            this.retainedDip = 0;
             this.apply(before);
             return { adjusted: false };
           }
           saved.expanded = actual;
           this.addedCss += this.target() - targetWidth - remaining / zoom;
           targetWidth = this.target();
-        } catch (error) { this.saved = undefined; throw error; }
+        } catch (error) { this.saved = undefined; this.retainedDip = 0; throw error; }
       }
       return { adjusted: true, targetWidth, addedCss: this.addedCss, reveal: this.pendingReveal,
         expandedBy: saved.expanded.width - saved.before.width };
     }
     if (!this.saved) return { adjusted: false };
-    const restored = reversing ? { ...before, width: this.saved.before.width }
+    const zoom = win.webContents.getZoomFactor();
+    const baseRestored = reversing ? { ...before, width: this.saved.before.width }
       : computeOutwardCollapseBounds(before, this.saved, win.getMinimumSize()[0]);
+    const requestedRetainDip = retainCss > 0 ? Math.round(retainCss * zoom) : 0;
+    const retainDip = Math.min(requestedRetainDip, Math.max(0, before.width - baseRestored.width));
+    const restored = retainDip > 0 ? { ...baseRestored, width: baseRestored.width + retainDip } : baseRestored;
     // A reversal must return to the latest monitor, position and manual size.
-    if (!reversing) this.saved = { before: restored, expanded: before };
+    if (!reversing) this.saved = { before: baseRestored, expanded: before };
     return new Promise<Result>((resolve) => {
       this.finishClose = resolve;
       const finish = () => {
         this.finishClose = undefined;
         try {
           this.apply(restored);
-          this.saved = undefined;
+          if (retainDip > 0) {
+            this.saved = { before: baseRestored, expanded: restored };
+            this.retainedDip = retainDip;
+            this.addedCss = retainDip / zoom;
+          } else {
+            this.saved = undefined;
+            this.retainedDip = 0;
+            this.addedCss = 0;
+          }
           resolve({ adjusted: true, targetWidth: this.target() });
         } catch { resolve({ adjusted: false }); }
       };

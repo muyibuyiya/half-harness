@@ -329,7 +329,9 @@ export const RightDrawer: React.FC<{
     prevContentTabCountRef.current = activeContentTabs.length;
   }, [activeContentTabs.length]);
 
-  const SLIM_RAIL_WIDTH = 44;
+  const SLIM_RAIL_WIDTH = 48;
+  const SLIM_RAIL_TOTAL = SLIM_RAIL_WIDTH + 8;
+  const railNativeHeldRef = useRef(false);
   const [winMaximized, setWinMaximized] = useState(false);
 
   useEffect(() => {
@@ -386,9 +388,12 @@ export const RightDrawer: React.FC<{
       return;
     }
     const bridge = window.halfHarness;
-    const rail = showSlimRail ? SLIM_RAIL_WIDTH : 0;
-    const delta = desired + 8 - rail;
-    if (isOpen && !nativeRequested.current) anchor.current = window.innerWidth + 8 - rail;
+    const railTotal = isOpen && showSlimRail ? SLIM_RAIL_TOTAL : 0;
+    const willShowSlimRail = !isOpen && hasActiveContent && !railDismissed;
+    const retainCss = willShowSlimRail ? SLIM_RAIL_TOTAL : 0;
+    const delta = desired + 8 - railTotal;
+    if (isOpen && !nativeRequested.current) anchor.current = window.innerWidth + 8 - railTotal;
+    if (isOpen) railNativeHeldRef.current = false;
     nativeRequested.current = true;
     // A reversal must keep the original center width, even at a partial viewport.
     if (!moving.current) onOutwardLockChange?.(true, window.innerWidth - inset);
@@ -405,14 +410,15 @@ export const RightDrawer: React.FC<{
       setVisualOpen(isOpen);
     }, 1000);
     const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    void bridge.adjustRightDrawer(isOpen ? 'open' : 'close', delta, reduced, !!rail)
+    void bridge.adjustRightDrawer(isOpen ? 'open' : 'close', delta, reduced, railTotal > 0 || willShowSlimRail, retainCss)
       .catch(() => ({ adjusted: false, addedCss: undefined, targetWidth: undefined, reveal: undefined }))
       .then(({ adjusted, addedCss, targetWidth, reveal }) => {
         if (stale) return;
         window.clearTimeout(timeout);
         nativeRequested.current = adjusted && isOpen;
+        railNativeHeldRef.current = adjusted && !isOpen && retainCss > 0;
         if (isOpen && adjusted && targetWidth !== undefined && addedCss !== undefined) {
-          anchor.current ??= Math.round(targetWidth - addedCss) + 8 - rail;
+          anchor.current ??= Math.round(targetWidth - addedCss) + 8 - railTotal;
           setWidth(Math.max(120, Math.round(targetWidth) - anchor.current));
         } else {
           anchor.current = null;
@@ -899,7 +905,54 @@ export const RightDrawer: React.FC<{
   const drawerPixelWidth = isMaximized
     ? Math.max(width, typeof window !== 'undefined' ? window.innerWidth - 32 : 1100)
     : width;
-  const reviewCount = (gitStatus.isRepo ? gitStatus.files.length : 0) + artifacts.length;
+  const sessionReviewFileCount = useMemo(() => {
+    const seen = new Set<string>();
+    for (const turn of sessionReviewTurns) {
+      for (const f of turn.files) {
+        if (f.filePath) seen.add(f.filePath);
+      }
+    }
+    return seen.size;
+  }, [sessionReviewTurns]);
+  const reviewCount =
+    (gitStatus.isRepo ? gitStatus.files.length : 0) +
+    Math.max(artifacts.length, sessionReviewFileCount);
+
+  const tabKindShortLabel = (kind: DynamicTabKind): string => {
+    const zh = locale.startsWith('zh');
+    switch (kind) {
+      case 'browser': return zh ? '网页' : 'Web';
+      case 'review': return zh ? '审查' : 'Diff';
+      case 'files': return zh ? '文件' : 'Files';
+      case 'terminal': return zh ? '终端' : 'Term';
+      case 'plugins': return zh ? '插件' : 'Ext';
+      case 'collab': return zh ? '协作' : 'Bus';
+      case 'undo': return zh ? '撤销' : 'Undo';
+      case 'mcp': return 'MCP';
+      default: return zh ? '面板' : 'Tab';
+    }
+  };
+
+  const handleDismissSlimRail = () => {
+    setHoveredRailItem(null);
+    if (!railNativeHeldRef.current) {
+      setRailDismissed(true);
+      return;
+    }
+    railNativeHeldRef.current = false;
+    const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (!moving.current) onOutwardLockChange?.(true, window.innerWidth - SLIM_RAIL_TOTAL);
+    moving.current = true;
+    void window.halfHarness
+      .adjustRightDrawer('close', 0, reduced, false, 0)
+      .catch(() => ({ adjusted: false }))
+      .finally(() => {
+        setRailDismissed(true);
+        setNativeLayout(false);
+        moving.current = false;
+        onOutwardLockChange?.(false);
+      });
+  };
 
   const getRailSummary = (tab: DynamicDrawerTab): { title: string; subtitle?: string; badge?: string } => {
     if (tab.kind === 'browser') {
@@ -1033,7 +1086,7 @@ export const RightDrawer: React.FC<{
       {/* Collapsed Slim Rail Dock (visible only when collapsed AND drawer has active content) */}
       {showSlimRail && (
         <div
-          className="hh-sheet-surface flex h-full w-[44px] shrink-0 flex-col items-center gap-1.5 rounded-[14px] py-2"
+          className="hh-sheet-surface flex h-full w-[48px] shrink-0 flex-col items-center gap-1.5 rounded-[14px] py-2"
           onMouseLeave={() => setHoveredRailItem(null)}
         >
           <button
@@ -1057,13 +1110,14 @@ export const RightDrawer: React.FC<{
             <ChevronLeft className="h-4 w-4" />
           </button>
 
-          <div className="h-px w-5 shrink-0" style={{ backgroundColor: 'var(--hh-divider)' }} />
+          <div className="h-px w-6 shrink-0" style={{ backgroundColor: 'var(--hh-divider)' }} />
 
           <div className="flex min-h-0 flex-1 flex-col items-center gap-1.5 overflow-y-auto py-0.5">
             {activeContentTabs.slice(0, 6).map((tab) => {
               const Icon = tabKindIcon(tab.kind);
               const isAct = tab.id === activeTabId;
               const summary = getRailSummary(tab);
+              const shortLabel = tabKindShortLabel(tab.kind);
               const showPulse =
                 tab.kind === 'terminal' && (terminalStatus.running || runningBgCount > 0);
               const badgeNum =
@@ -1091,7 +1145,7 @@ export const RightDrawer: React.FC<{
                     });
                   }}
                   onMouseLeave={() => setHoveredRailItem(null)}
-                  className="relative flex h-8 w-8 shrink-0 items-center justify-center rounded-xl transition"
+                  className="relative flex w-[40px] shrink-0 flex-col items-center justify-center gap-0.5 rounded-xl py-1.5 transition"
                   style={{
                     backgroundColor: isAct ? 'var(--hh-accent-soft)' : 'transparent',
                     color: isAct ? 'var(--hh-accent)' : 'var(--hh-fg-secondary)'
@@ -1102,12 +1156,15 @@ export const RightDrawer: React.FC<{
                   ) : (
                     <Icon className="h-4 w-4" />
                   )}
+                  <span className="max-w-[36px] truncate text-[9.5px] font-medium leading-none">
+                    {shortLabel}
+                  </span>
                   {showPulse && (
                     <span className="absolute right-1 top-1 h-1.5 w-1.5 rounded-full bg-emerald-500" />
                   )}
                   {badgeNum !== null && (
                     <span
-                      className="hh-code-font absolute -right-0.5 -top-0.5 flex h-3.5 min-w-[14px] items-center justify-center rounded-full px-0.5 text-[9px] font-semibold"
+                      className="hh-code-font absolute right-0.5 top-0.5 flex h-3.5 min-w-[14px] items-center justify-center rounded-full px-0.5 text-[9px] font-semibold"
                       style={{
                         backgroundColor: 'var(--hh-accent)',
                         color: 'var(--hh-accent-fg)'
@@ -1138,10 +1195,13 @@ export const RightDrawer: React.FC<{
                   });
                 }}
                 onMouseLeave={() => setHoveredRailItem(null)}
-                className="relative flex h-8 w-8 shrink-0 items-center justify-center rounded-xl transition"
+                className="relative flex w-[40px] shrink-0 flex-col items-center justify-center gap-0.5 rounded-xl py-1.5 transition"
                 style={{ color: 'var(--hh-fg-secondary)' }}
               >
                 <TerminalIcon className="h-4 w-4" />
+                <span className="max-w-[36px] truncate text-[9.5px] font-medium leading-none">
+                  {tabKindShortLabel('terminal')}
+                </span>
                 <span className="absolute right-1 top-1 h-1.5 w-1.5 rounded-full bg-emerald-500" />
               </button>
             )}
@@ -1150,10 +1210,7 @@ export const RightDrawer: React.FC<{
           <button
             type="button"
             title="隐藏停靠条"
-            onClick={() => {
-              setHoveredRailItem(null);
-              setRailDismissed(true);
-            }}
+            onClick={handleDismissSlimRail}
             className="mt-auto flex h-6 w-6 items-center justify-center rounded-lg opacity-55 transition hover:opacity-100"
             style={{ color: 'var(--hh-fg-muted)' }}
           >

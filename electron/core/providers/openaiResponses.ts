@@ -51,17 +51,50 @@ export async function runOpenAiResponsesTurn(opts: {
   }
 
   const url = resolveApiUrl(endpoint.baseUrl, 'https://api.openai.com/v1', 'responses');
+  const supportsNativeVideo =
+    /gemini|qwen.*(vl|omni)|qvq|internvl|glm-4v|kimi.*vl/i.test(model) ||
+    /generativelanguage\.googleapis\.com|openrouter\.ai/i.test(endpoint.baseUrl);
 
   // Convert unified conversation history into canonical OpenAI Responses API `input` items
+  const normalizedMessages = withToolObservations(messages);
+  let lastVideoMsgIndex = -1;
+  for (let i = normalizedMessages.length - 1; i >= 0; i--) {
+    const msg = normalizedMessages[i];
+    if (msg.role === 'user' && msg.images?.some((img) => img.mimeType.startsWith('video/'))) {
+      lastVideoMsgIndex = i;
+      break;
+    }
+  }
   const inputItems: Array<Record<string, unknown>> = [];
-  for (const m of withToolObservations(messages)) {
+  for (let msgIdx = 0; msgIdx < normalizedMessages.length; msgIdx++) {
+    const m = normalizedMessages[msgIdx];
     if (m.role === 'user') {
+      const hasVideo = m.images?.some((img) => img.mimeType.startsWith('video/'));
       const parts: Array<Record<string, unknown>> = [
-        { type: 'input_text', text: m.content || (m.images?.length ? '请分析以上图片。' : '') }
+        { type: 'input_text', text: m.content || (m.images?.length ? (hasVideo ? '请分析以上媒体内容。' : '请分析以上图片。') : '') }
       ];
       if (m.images && m.images.length > 0) {
         for (const img of m.images) {
-          parts.push({ type: 'input_image', image_url: img.dataUrl });
+          if (img.mimeType.startsWith('video/')) {
+            if (supportsNativeVideo && msgIdx === lastVideoMsgIndex) {
+              parts.push({ type: 'input_file', filename: img.name, file_data: img.dataUrl });
+              if (img.filePath) {
+                parts.push({ type: 'input_text', text: `[附带视频本地路径: ${img.filePath}]` });
+              }
+            } else if (supportsNativeVideo) {
+              parts.push({
+                type: 'input_text',
+                text: `[历史附带视频: ${img.name}${img.filePath ? ` (${img.filePath})` : ''} — 为避免请求体过大已折叠为路径引用]`
+              });
+            } else {
+              parts.push({
+                type: 'input_text',
+                text: `[附带视频文件: ${img.name}${img.filePath ? ` (${img.filePath})` : ''} — 当前模型不支持原生视频直传，请结合路径或本地工具处理]`
+              });
+            }
+          } else {
+            parts.push({ type: 'input_image', image_url: img.dataUrl });
+          }
         }
       }
       inputItems.push({ type: 'message', role: 'user', content: parts });
