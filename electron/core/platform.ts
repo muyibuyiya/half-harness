@@ -121,6 +121,22 @@ export function terminateChildProcess(
 }
 
 /**
+ * Resolve Windows PowerShell via absolute system path so `spawn` never fails with ENOENT
+ * even when `System32\WindowsPowerShell\v1.0` is missing from PATH.
+ */
+export function resolveWindowsPowerShell(): string {
+  const sysRoot = process.env.SystemRoot || process.env.WINDIR || 'C:\\Windows';
+  const candidates = [
+    path.join(sysRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'),
+    path.join(sysRoot, 'Sysnative', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
+  ];
+  for (const candidate of candidates) {
+    if (existsSync(candidate)) return candidate;
+  }
+  return 'powershell.exe';
+}
+
+/**
  * Select the most appropriate GitHub Release installer asset for the current platform/arch.
  */
 export function selectReleaseAsset<T extends ReleaseAssetCandidate>(

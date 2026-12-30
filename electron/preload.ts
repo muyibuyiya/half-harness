@@ -1,5 +1,5 @@
 import type {RemoteIntent,RemoteReceipt} from '../shared/remoteBeta';
-import { contextBridge, ipcRenderer } from 'electron';
+import { contextBridge, ipcRenderer, webUtils } from 'electron';
 import type {
   AgentEvent, NotesAction, ProjectOverview,
   AgentTask,
@@ -103,6 +103,8 @@ export interface HalfHarnessApi {
   revealInExplorer: (targetPath: string) => Promise<{ ok: boolean }>;
   openFileWithDefaultApp: (targetPath: string) => Promise<{ ok: boolean; error?: string }>;
   openExternalUrl: (url: string) => Promise<{ ok: boolean }>;
+  getPathForFile?: (file: File) => string;
+  readClipboardFilePaths?: () => Promise<string[]>;
   getUpdateState: () => Promise<{
     result: UpdateCheckResult | null;
     progress: UpdateProgressEvent | null;
@@ -594,6 +596,14 @@ const api: HalfHarnessApi = {
   voiceCancelDownload: () => ipcRenderer.invoke('voice:cancelDownload'),
   voiceDeleteLocalModel: (modelId) => ipcRenderer.invoke('voice:deleteLocalModel', modelId),
   voiceTranscribe: (opts) => ipcRenderer.invoke('voice:transcribe', opts),
+  getPathForFile: (file) => {
+    try {
+      return webUtils.getPathForFile(file) || '';
+    } catch {
+      return '';
+    }
+  },
+  readClipboardFilePaths: () => ipcRenderer.invoke('clipboard:readFilePaths'),
   onRemoteStatus: (listener) => {
     const receive=(_:Electron.IpcRendererEvent,enabled:boolean,pending:boolean)=>listener(enabled,pending);
     ipcRenderer.on('remote-beta:status',receive);

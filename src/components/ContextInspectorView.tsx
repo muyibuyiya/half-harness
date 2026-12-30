@@ -468,7 +468,7 @@ export const ContextInspectorView: React.FC<{
                 </span>
               </div>
 
-              <div className="divide-y" style={{ borderColor: 'var(--hh-divider)' }}>
+              <div className="divide-y divide-[var(--hh-divider)]">
                 {topConsumers.map((item) => {
                   const share =
                     data.totalTokens > 0 ? Math.round((item.tokens / data.totalTokens) * 1000) / 10 : 0;

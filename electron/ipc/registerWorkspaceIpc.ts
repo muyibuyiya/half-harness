@@ -1,6 +1,7 @@
-import { BrowserWindow, dialog, ipcMain, Notification, screen, shell, webContents } from 'electron';
+import { BrowserWindow, clipboard as electronClipboard, dialog, ipcMain, Notification, screen, shell, webContents } from 'electron';
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { validWorkerPool } from '../../shared/team';
 import type { AutomationManager } from '../core/automations';
 import type { EmbeddedBrowserController } from '../core/browserController';
@@ -489,6 +490,71 @@ export function registerWorkspaceIpc(deps: WorkspaceIpcDeps): void {
     const conv = data.conversations.find((c) => c.id === data.activeConversationId);
     return conv?.scratchDir ?? '';
   };
+
+  ipcMain.handle('clipboard:readFilePaths', () => {
+    const found: string[] = [];
+    const pushPath = (raw: string) => {
+      const cleaned = raw.trim().replace(/^["']|["']$/g, '');
+      if (cleaned && existsSync(cleaned) && !found.includes(cleaned)) {
+        found.push(cleaned);
+      }
+    };
+    const clip = electronClipboard as unknown as {
+      readBuffer: (format: string) => Buffer;
+      read: (format: string) => string;
+    };
+    try {
+      if (process.platform === 'win32') {
+        // Multi-file CF_HDROP (DROPFILES struct: 20-byte header + double-NUL UTF-16LE list)
+        const hdrop = clip.readBuffer('CF_HDROP');
+        if (hdrop && hdrop.length > 20) {
+          const offset = hdrop.readUInt32LE(0);
+          const isWide = hdrop.readUInt32LE(16) !== 0;
+          if (offset >= 20 && offset < hdrop.length) {
+            const payload = hdrop.subarray(offset);
+            const decoded = isWide ? payload.toString('utf16le') : payload.toString('utf8');
+            for (const part of decoded.split('\0')) {
+              if (!part) break;
+              pushPath(part);
+            }
+          }
+        }
+        // Single-file fallback (FileNameW)
+        if (found.length === 0) {
+          const rawW = clip.readBuffer('FileNameW');
+          if (rawW && rawW.length > 2) {
+            const decoded = rawW.toString('utf16le').replace(/\0+$/, '');
+            if (decoded) pushPath(decoded);
+          }
+        }
+      } else if (process.platform === 'darwin') {
+        const fileUrl = clip.read('public.file-url');
+        if (fileUrl && fileUrl.startsWith('file://')) {
+          try {
+            pushPath(fileURLToPath(fileUrl));
+          } catch {
+            // ignore
+          }
+        }
+      } else {
+        const uriList = clip.read('text/uri-list');
+        if (uriList) {
+          for (const line of uriList.split(/\r?\n/)) {
+            if (line.startsWith('file://')) {
+              try {
+                pushPath(fileURLToPath(line.trim()));
+              } catch {
+                // ignore
+              }
+            }
+          }
+        }
+      }
+    } catch {
+      // ignore clipboard read errors
+    }
+    return found;
+  });
 
   // --- Workspace Files & Git IPC ---
   ipcMain.handle('workspace:listFiles', () => listWorkspaceFiles(getEffectiveWorkspaceDir()));

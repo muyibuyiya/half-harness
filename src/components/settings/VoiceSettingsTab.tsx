@@ -124,7 +124,7 @@ export const VoiceSettingsTab: React.FC<{
           语音听写
         </div>
         <div
-          className="divide-y rounded-2xl"
+          className="divide-y divide-[var(--hh-border)] rounded-2xl"
           style={{
             backgroundColor: 'var(--hh-card)',
             border: '1px solid var(--hh-border)',

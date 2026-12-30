@@ -138,6 +138,8 @@ export interface HalfHarnessApi {
   revealInExplorer: (targetPath: string) => Promise<{ ok: boolean }>;
   openFileWithDefaultApp: (targetPath: string) => Promise<{ ok: boolean; error?: string }>;
   openExternalUrl: (url: string) => Promise<{ ok: boolean }>;
+  getPathForFile?: (file: File) => string;
+  readClipboardFilePaths?: () => Promise<string[]>;
   getUpdateState: () => Promise<{
     result: UpdateCheckResult | null;
     progress: UpdateProgressEvent | null;
