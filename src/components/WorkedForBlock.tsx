@@ -21,6 +21,7 @@ import {
 import type { CompactionTimelineEvent, ImageAttachment, ToolCallRecord, TraceStepRecord } from '../types';
 import { activeWork, elapsed, groupLabel, groupConsecutiveTools } from '../utils/toolProgress';
 import { DiffView } from './DiffView';
+import { MarkdownRenderer } from './MarkdownRenderer';
 
 function formatDuration(ms?: number): string {
   if (!ms || ms < 1000) return `${Math.max(0.1, Math.round((ms ?? 500) / 100) / 10)}s`;
@@ -62,9 +63,12 @@ export const WorkedForBlock: React.FC<{
   focus?: string | null;
   defaultExpanded?: boolean;
   onPreviewImages?: (images: ImageAttachment[], index: number) => void;
+  onOpenLink?: (url: string) => void;
+  onOpenFile?: (relPath: string) => void;
+  allowBareFilenames?: boolean;
   onInspectTool?: (toolCallId: string) => void;
   onInspectTurn?: () => void;
-}> = React.memo(({ toolCalls, traceSteps, compactionEvents, isRunning, durationMs, focus, defaultExpanded = false, onPreviewImages, onInspectTool, onInspectTurn }) => {
+}> = React.memo(({ toolCalls, traceSteps, compactionEvents, isRunning, durationMs, focus, defaultExpanded = false, onPreviewImages, onOpenLink, onOpenFile, allowBareFilenames = true, onInspectTool, onInspectTurn }) => {
   const [override, setExpanded] = useState<boolean>();
   const [showAllEntries, setShowAllEntries] = useState(false);
   const [expandedNarrations, setExpandedNarrations] = useState<Set<string>>(new Set());
@@ -456,22 +460,37 @@ export const WorkedForBlock: React.FC<{
                   key={seg.key}
                   onClick={
                     isLong
-                      ? () =>
+                      ? (e) => {
+                          if ((e.target as HTMLElement | null)?.closest('a,button')) return;
                           setExpandedNarrations((prev) => {
                             const next = new Set(prev);
                             if (next.has(seg.key)) next.delete(seg.key);
                             else next.add(seg.key);
                             return next;
-                          })
+                          });
+                        }
                       : undefined
                   }
-                  className={`whitespace-pre-wrap break-words text-[13px] leading-[1.68] ${
+                  className={`relative break-words text-[13px] [&_.hh-prose]:leading-[1.68] [&_.hh-prose>ol]:my-1 [&_.hh-prose>p]:my-1 [&_.hh-prose>ul]:my-1 ${
                     isLong ? 'cursor-pointer' : ''
-                  } ${isLong && !isNarrOpen ? 'line-clamp-3' : ''}`}
-                  style={{ color: 'var(--hh-fg)' }}
+                  } ${isLong && !isNarrOpen ? 'max-h-[5.3em] overflow-hidden' : ''}`}
+                  style={{
+                    color: 'var(--hh-fg)',
+                    ...(isLong && !isNarrOpen
+                      ? {
+                          maskImage: 'linear-gradient(to bottom, #000 68%, transparent 100%)',
+                          WebkitMaskImage: 'linear-gradient(to bottom, #000 68%, transparent 100%)'
+                        }
+                      : {})
+                  }}
                   title={isLong && !isNarrOpen ? '点击展开完整说明' : undefined}
                 >
-                  {seg.text}
+                  <MarkdownRenderer
+                    content={seg.text}
+                    onOpenLink={onOpenLink}
+                    onOpenFile={onOpenFile}
+                    allowBareFilenames={allowBareFilenames}
+                  />
                 </div>
               );
             }
