@@ -621,23 +621,22 @@ export const RightDrawer: React.FC<{
   }, [focusedFile?.filePath, focusedTurnId, reviewFocusNonce]);
 
   const closeTab = (id: string) => {
-    setTabs((prev) => {
-      const idx = prev.findIndex((t) => t.id === id);
-      if (idx < 0) return prev;
-      const next = prev.filter((t) => t.id !== id);
-      if (next.length === 0) {
-        onCloseDrawer?.();
-        const freshId = `newtab-${newTabSeqRef.current++}`;
-        setActiveTabId(freshId);
-        return [{ id: freshId, kind: 'newtab' }];
-      }
-      if (activeTabId === id) {
-        const fallback = next[Math.min(idx, next.length - 1)];
-        setActiveTabId(fallback.id);
-        if (fallback.kind !== 'newtab') onTabChange(fallback.kind);
-      }
-      return next;
-    });
+    const idx = tabs.findIndex((t) => t.id === id);
+    if (idx < 0) return;
+    const next = tabs.filter((t) => t.id !== id);
+    if (next.length === 0) {
+      const freshId = `newtab-${newTabSeqRef.current++}`;
+      setTabs([{ id: freshId, kind: 'newtab' }]);
+      setActiveTabId(freshId);
+      onCloseDrawer?.();
+      return;
+    }
+    setTabs(next);
+    if (activeTabId === id) {
+      const fallback = next[Math.min(idx, next.length - 1)];
+      setActiveTabId(fallback.id);
+      if (fallback.kind !== 'newtab') onTabChange(fallback.kind);
+    }
   };
 
   const tabKindLabel = (kind: DynamicTabKind) => {
@@ -1052,28 +1051,6 @@ export const RightDrawer: React.FC<{
           </div>,
           document.body
         )}
-      <div
-        className={`${
-          isMaximized && effectiveOpen
-            ? 'fixed inset-x-2 bottom-2 top-[44px] z-[900] flex'
-            : `relative flex h-full shrink-0 ${effectiveOpen ? 'overflow-visible' : 'overflow-hidden'}`
-        }`}
-        aria-hidden={!containerVisible}
-        style={
-          isMaximized && effectiveOpen
-            ? { opacity: 1, pointerEvents: 'auto' }
-            : {
-                width: effectiveOpen ? drawerPixelWidth : showSlimRail ? SLIM_RAIL_WIDTH : 0,
-                opacity: containerVisible ? 1 : 0,
-                marginLeft: containerVisible ? 0 : -8,
-                pointerEvents: containerVisible ? 'auto' : 'none',
-                transition:
-                  isResizing || isOutwardWindowResize
-                    ? 'none'
-                    : 'width 260ms cubic-bezier(0.16, 1, 0.3, 1), opacity 200ms ease, margin-left 260ms cubic-bezier(0.16, 1, 0.3, 1)'
-              }
-        }
-      >
       {isResizing &&
         createPortal(
           <div
@@ -1083,10 +1060,12 @@ export const RightDrawer: React.FC<{
           document.body
         )}
 
-      {/* Collapsed Slim Rail Dock (visible only when collapsed AND drawer has active content) */}
+      {/* Independent Collapsed Slim Rail Dock (direct sibling of center pane — never clipped or interfered with by <aside>/<webview>) */}
       {showSlimRail && (
         <div
-          className="hh-sheet-surface flex h-full w-[48px] shrink-0 flex-col items-center gap-1.5 rounded-[14px] py-2"
+          data-hh-slim-rail="true"
+          className="hh-sheet-surface relative z-20 flex h-full w-[48px] shrink-0 flex-col items-center gap-1.5 rounded-[14px] py-2"
+          style={{ backgroundColor: 'var(--hh-sheet)' }}
           onMouseLeave={() => setHoveredRailItem(null)}
         >
           <button
@@ -1219,6 +1198,30 @@ export const RightDrawer: React.FC<{
         </div>
       )}
 
+      <div
+        className={`${
+          isMaximized && effectiveOpen
+            ? 'fixed inset-x-2 bottom-2 top-[44px] z-[900] flex'
+            : `relative flex h-full shrink-0 ${effectiveOpen ? 'overflow-visible' : 'overflow-hidden'}`
+        }`}
+        aria-hidden={!effectiveOpen}
+        style={
+          isMaximized && effectiveOpen
+            ? { opacity: 1, pointerEvents: 'auto' }
+            : {
+                width: effectiveOpen ? drawerPixelWidth : 0,
+                opacity: effectiveOpen ? 1 : 0,
+                marginLeft: effectiveOpen ? 0 : -8,
+                visibility: effectiveOpen ? 'visible' : 'hidden',
+                pointerEvents: effectiveOpen ? 'auto' : 'none',
+                transition:
+                  isResizing || isOutwardWindowResize
+                    ? 'none'
+                    : 'width 260ms cubic-bezier(0.16, 1, 0.3, 1), opacity 200ms ease, margin-left 260ms cubic-bezier(0.16, 1, 0.3, 1)'
+              }
+        }
+      >
+
       {/* Gap-spanning Left-Edge Resize Handle (covers the entire 8px gap between chat pane and drawer) */}
       {isOpen && !isMaximized && (
         <div
@@ -1258,7 +1261,15 @@ export const RightDrawer: React.FC<{
           className={narrow ? "flex shrink-0 flex-col-reverse items-stretch p-1 gap-1" : "flex shrink-0 items-center gap-1 px-2 py-1.5"}
           style={{ borderBottom: '1px solid var(--hh-divider)' }}
         >
-          <div className="flex min-w-0 items-center gap-1 overflow-x-auto" style={{ flex: narrow ? undefined : 1 }}>
+          <div
+            className="flex min-w-0 items-center gap-0.5 overflow-x-auto"
+            style={{ flex: narrow ? undefined : 1, scrollbarWidth: 'none' }}
+            onWheel={(e) => {
+              if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
+                e.currentTarget.scrollLeft += e.deltaY;
+              }
+            }}
+          >
             {tabs.map((tab) => {
               const Icon = tabKindIcon(tab.kind);
               const isAct = tab.id === activeTabId;
@@ -1283,7 +1294,7 @@ export const RightDrawer: React.FC<{
                     if (tab.kind !== 'newtab') onTabChange(tab.kind);
                   }}
                   title={tab.url || displayTitle}
-                  className="group flex max-w-[150px] shrink-0 cursor-pointer items-center gap-1.5 rounded-full px-2.5 py-1 text-[11.5px] font-medium transition"
+                  className="group flex max-w-[136px] shrink-0 cursor-pointer items-center gap-1 rounded-full px-2 py-1 text-[11.5px] font-medium transition"
                   style={{
                     backgroundColor: isAct ? 'var(--hh-card)' : 'transparent',
                     color: isAct ? 'var(--hh-fg)' : 'var(--hh-fg-muted)',
@@ -1311,8 +1322,10 @@ export const RightDrawer: React.FC<{
                       e.stopPropagation();
                       closeTab(tab.id);
                     }}
-                    className={`ml-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded-full transition hover:bg-black/10 dark:hover:bg-white/10 ${
-                      isAct ? 'opacity-65 hover:opacity-100' : 'opacity-0 group-hover:opacity-75'
+                    className={`flex h-3.5 shrink-0 items-center justify-center overflow-hidden rounded-full transition-all hover:bg-black/10 dark:hover:bg-white/10 ${
+                      isAct
+                        ? 'w-3.5 opacity-65 hover:opacity-100'
+                        : 'w-0 opacity-0 group-hover:w-3.5 group-hover:opacity-75'
                     }`}
                   >
                     <X className="h-2.5 w-2.5" />
@@ -1320,17 +1333,17 @@ export const RightDrawer: React.FC<{
                 </div>
               );
             })}
-
-            {/* Open New Tab Launcher Button */}
-            <button
-              type="button"
-              title="新标签页（搜索文件、打开网页或工具面板）"
-              onClick={openNewTabLauncher}
-              className="hh-btn-icon !h-6 !w-6 shrink-0"
-            >
-              <Plus className="h-3.5 w-3.5" />
-            </button>
           </div>
+
+          {/* Pinned New Tab Launcher Button (always visible outside scrollable tab strip) */}
+          <button
+            type="button"
+            title="新标签页（搜索文件、打开网页或工具面板）"
+            onClick={openNewTabLauncher}
+            className="hh-btn-icon !h-6 !w-6 shrink-0"
+          >
+            <Plus className="h-3.5 w-3.5" />
+          </button>
 
           {/* Right-aligned Window Controls: Expand Mode + Maximize + Close */}
           <div className="flex shrink-0 items-center justify-end gap-0.5 pl-1" style={{ borderLeft: '1px solid var(--hh-divider)' }}>
