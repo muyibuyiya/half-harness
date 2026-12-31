@@ -165,24 +165,11 @@ export function protocolShortLabel(protocol: ApiProtocol): string {
   return 'Anthropic';
 }
 
-export const CONTEXT_WINDOW_PRESETS = [
-  32_000,
-  64_000,
-  128_000,
-  200_000,
-  256_000,
-  400_000,
-  1_000_000
-] as const;
-
-export function formatContextWindow(tokens?: number): string | null {
-  if (!tokens || tokens <= 0) return null;
-  if (tokens >= 1_000_000) {
-    const m = tokens / 1_000_000;
-    return `${Number.isInteger(m) ? m : m.toFixed(1)}M`;
-  }
-  if (tokens >= 1_000) {
-    return `${Math.round(tokens / 1_000)}K`;
-  }
-  return String(tokens);
-}
+export {
+  CONTEXT_WINDOW_PRESETS,
+  DEFAULT_CONTEXT_WINDOW,
+  formatContextWindow,
+  inferDefaultContextWindow,
+  parseContextWindowInput,
+  resolveContextWindow
+} from '../../shared/contextWindow';

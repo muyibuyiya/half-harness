@@ -64,6 +64,7 @@ import {
   formatContextWindow,
   getEffortOptionsForProfile,
   inferReasoningProfile,
+  parseContextWindowInput,
   protocolShortLabel
 } from '../utils/reasoning';
 import { useContextMenu } from './ContextMenu';
@@ -203,6 +204,9 @@ export const FloatingComposer: React.FC<{
   const [confirmUnrestricted, setConfirmUnrestricted] = useState(false);
   const [openMetricPopover, setOpenMetricPopover] = useState<'stats' | 'tokens' | 'context' | null>(null);
   const [contextSnap, setContextSnap] = useState<ContextInspectionResult | null>(null);
+  const [customCtxOpen, setCustomCtxOpen] = useState(false);
+  const [customCtxDraft, setCustomCtxDraft] = useState('');
+  const [customCtxErr, setCustomCtxErr] = useState(false);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const prediction = usePrediction(config, pane, conversationId, !text && !images.length && !attachedFiles.length);
   const [visionActive, setVisionActive] = useState(false);
@@ -2181,7 +2185,7 @@ export const FloatingComposer: React.FC<{
             </button>
 
             {openMetricPopover === 'context' && (
-              <div className="hh-popover-surface absolute bottom-full right-0 z-40 mb-2 w-[288px] rounded-2xl p-3.5 text-[12px]">
+              <div className="hh-popover-surface absolute bottom-full right-0 z-40 mb-2 w-[320px] rounded-2xl p-3.5 text-[12px]">
                 {(() => {
                   const fmtK = (n: number) =>
                     n >= 1000 ? `~${(n / 1000).toFixed(1)}K` : `~${n}`;
@@ -2192,6 +2196,19 @@ export const FloatingComposer: React.FC<{
                       value: tokens
                     }))
                   ];
+                  const isCustomOverride =
+                    !!pane.contextWindowOverride &&
+                    !(CONTEXT_WINDOW_PRESETS as readonly number[]).includes(pane.contextWindowOverride);
+                  const applyCustomCtx = () => {
+                    const parsed = parseContextWindowInput(customCtxDraft);
+                    if (!parsed) {
+                      setCustomCtxErr(true);
+                      return;
+                    }
+                    onUpdatePane({ contextWindowOverride: parsed });
+                    setCustomCtxErr(false);
+                    setCustomCtxOpen(false);
+                  };
                   return (
                     <>
                       {ctxWin && totalEst != null ? (
@@ -2278,20 +2295,54 @@ export const FloatingComposer: React.FC<{
                           <span className="text-[11.5px] font-medium" style={{ color: 'var(--hh-fg-secondary)' }}>
                             当前会话容量
                           </span>
-                          <span
-                            className="hh-code-font text-[10.5px]"
-                            style={{
-                              color: pane.contextWindowOverride ? 'var(--hh-accent)' : 'var(--hh-fg-muted)'
-                            }}
-                          >
-                            {pane.contextWindowOverride
-                              ? `已设为 ${formatContextWindow(pane.contextWindowOverride)}`
-                              : ctxWin
-                                ? `自动 (${formatContextWindow(ctxWin)})`
-                                : '自动'}
-                          </span>
+                          <div className="flex items-center gap-1.5">
+                            <span
+                              className="hh-code-font text-[10.5px]"
+                              style={{
+                                color: pane.contextWindowOverride ? 'var(--hh-accent)' : 'var(--hh-fg-muted)'
+                              }}
+                            >
+                              {pane.contextWindowOverride
+                                ? `已设为 ${formatContextWindow(pane.contextWindowOverride)}`
+                                : ctxWin
+                                  ? `自动 (${formatContextWindow(ctxWin)})`
+                                  : '自动'}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setCustomCtxOpen((prev) => {
+                                  const next = !prev;
+                                  if (next) {
+                                    setCustomCtxDraft(
+                                      formatContextWindow(pane.contextWindowOverride ?? ctxWin ?? undefined) ?? ''
+                                    );
+                                    setCustomCtxErr(false);
+                                  }
+                                  return next;
+                                });
+                              }}
+                              className="rounded-md px-1.5 py-0.5 text-[10.5px] font-medium transition"
+                              style={{
+                                backgroundColor:
+                                  customCtxOpen || isCustomOverride
+                                    ? 'var(--hh-accent-soft)'
+                                    : 'var(--hh-well)',
+                                color:
+                                  customCtxOpen || isCustomOverride
+                                    ? 'var(--hh-accent)'
+                                    : 'var(--hh-fg-muted)',
+                                border:
+                                  customCtxOpen || isCustomOverride
+                                    ? '1px solid var(--hh-accent)'
+                                    : '1px solid var(--hh-border)'
+                              }}
+                            >
+                              自定义
+                            </button>
+                          </div>
                         </div>
-                        <div className="mt-1.5 flex flex-wrap gap-1">
+                        <div className="mt-1.5 flex flex-nowrap items-center gap-1">
                           {sessionOptions.map((opt) => {
                             const active =
                               opt.value === undefined
@@ -2301,10 +2352,12 @@ export const FloatingComposer: React.FC<{
                               <button
                                 key={opt.label}
                                 type="button"
-                                onClick={() =>
-                                  onUpdatePane({ contextWindowOverride: opt.value })
-                                }
-                                className="hh-code-font rounded-full px-2 py-0.5 text-[10.5px] font-medium transition"
+                                onClick={() => {
+                                  onUpdatePane({ contextWindowOverride: opt.value });
+                                  setCustomCtxOpen(false);
+                                  setCustomCtxErr(false);
+                                }}
+                                className="hh-code-font flex-1 whitespace-nowrap rounded-full px-1.5 py-0.5 text-center text-[10.5px] font-medium transition"
                                 style={{
                                   backgroundColor: active ? 'var(--hh-accent-soft)' : 'var(--hh-well)',
                                   color: active ? 'var(--hh-accent)' : 'var(--hh-fg-secondary)',
@@ -2318,7 +2371,50 @@ export const FloatingComposer: React.FC<{
                             );
                           })}
                         </div>
-                        <div className="mt-1 text-[10.5px]" style={{ color: 'var(--hh-fg-subtle)' }}>
+                        {customCtxOpen && (
+                          <div className="mt-2 flex items-center gap-1.5">
+                            <input
+                              type="text"
+                              value={customCtxDraft}
+                              onChange={(e) => {
+                                setCustomCtxDraft(e.target.value);
+                                if (customCtxErr) setCustomCtxErr(false);
+                              }}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter') {
+                                  e.preventDefault();
+                                  applyCustomCtx();
+                                } else if (e.key === 'Escape') {
+                                  e.preventDefault();
+                                  setCustomCtxOpen(false);
+                                  setCustomCtxErr(false);
+                                }
+                              }}
+                              placeholder="如 258K、272k、2M"
+                              autoFocus
+                              className="hh-code-font min-w-0 flex-1 rounded-lg px-2 py-1 text-[11px] outline-none"
+                              style={{
+                                backgroundColor: 'var(--hh-card)',
+                                color: 'var(--hh-fg)',
+                                border: customCtxErr
+                                  ? '1px solid var(--hh-danger)'
+                                  : '1px solid var(--hh-border-strong)'
+                              }}
+                            />
+                            <button
+                              type="button"
+                              onClick={applyCustomCtx}
+                              className="shrink-0 rounded-lg px-2.5 py-1 text-[11px] font-medium transition"
+                              style={{
+                                backgroundColor: 'var(--hh-accent)',
+                                color: '#ffffff'
+                              }}
+                            >
+                              应用
+                            </button>
+                          </div>
+                        )}
+                        <div className="mt-1.5 text-[10.5px]" style={{ color: 'var(--hh-fg-subtle)' }}>
                           仅当前会话生效 · 达到 80% 时自动压缩早期历史
                         </div>
                       </div>

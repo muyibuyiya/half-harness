@@ -12,7 +12,9 @@ import type {
 import {
   CONTEXT_WINDOW_PRESETS,
   formatContextWindow,
+  inferDefaultContextWindow,
   inferReasoningProfile,
+  parseContextWindowInput,
   REASONING_PROFILE_OPTIONS
 } from '../utils/reasoning';
 import { PopoverMenu } from './PopoverMenu';
@@ -99,6 +101,9 @@ export const ProviderEditorModal: React.FC<{
   const [discovering, setDiscovering] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [sourceMap, setSourceMap] = useState<Record<string, DiscoveredModelInfo['source']>>({});
+  const [customCtxModelId, setCustomCtxModelId] = useState<string | null>(null);
+  const [customCtxInput, setCustomCtxInput] = useState('');
+  const [customCtxError, setCustomCtxError] = useState(false);
 
   useEffect(() => {
     if (protocol !== 'local-cli') return;
@@ -660,42 +665,137 @@ export const ProviderEditorModal: React.FC<{
                     </label>
 
                     <div className="flex shrink-0 items-center gap-1">
-                      <PopoverMenu
-                        value={item.contextWindow ? String(item.contextWindow) : 'auto'}
-                        options={[
-                          { value: 'auto', label: '容量：自动', description: '按内置目录或 200K 默认值识别' },
-                          ...(item.contextWindow &&
-                          !(CONTEXT_WINDOW_PRESETS as readonly number[]).includes(item.contextWindow)
-                            ? [
-                                {
-                                  value: String(item.contextWindow),
-                                  label: `容量：${formatContextWindow(item.contextWindow) ?? item.contextWindow}`,
-                                  description: '服务端/目录识别值'
+                      {customCtxModelId === item.id ? (
+                        <div className="flex items-center gap-1">
+                          <input
+                            type="text"
+                            value={customCtxInput}
+                            onChange={(e) => {
+                              setCustomCtxInput(e.target.value);
+                              if (customCtxError) setCustomCtxError(false);
+                            }}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') {
+                                e.preventDefault();
+                                const parsed = parseContextWindowInput(customCtxInput);
+                                if (!parsed) {
+                                  setCustomCtxError(true);
+                                  return;
                                 }
-                              ]
-                            : []),
-                          ...CONTEXT_WINDOW_PRESETS.map((tokens) => ({
-                            value: String(tokens),
-                            label: `容量：${formatContextWindow(tokens) ?? tokens}`,
-                            description: `${tokens.toLocaleString()} tokens`
-                          }))
-                        ]}
-                        align="right"
-                        direction="up"
-                        widthClass="w-44"
-                        onChange={(val) =>
-                          setModels((prev) =>
-                            prev.map((m) =>
-                              m.id === item.id
-                                ? {
-                                    ...m,
-                                    contextWindow: val === 'auto' ? undefined : Number(val)
+                                setModels((prev) =>
+                                  prev.map((m) =>
+                                    m.id === item.id ? { ...m, contextWindow: parsed } : m
+                                  )
+                                );
+                                setCustomCtxModelId(null);
+                                setCustomCtxError(false);
+                              } else if (e.key === 'Escape') {
+                                e.preventDefault();
+                                setCustomCtxModelId(null);
+                                setCustomCtxError(false);
+                              }
+                            }}
+                            placeholder="如 258K / 2M"
+                            autoFocus
+                            className="hh-code-font w-24 rounded-md px-2 py-1 text-[11px] outline-none"
+                            style={{
+                              backgroundColor: 'var(--hh-card)',
+                              color: 'var(--hh-fg)',
+                              border: customCtxError
+                                ? '1px solid var(--hh-danger)'
+                                : '1px solid var(--hh-accent)'
+                            }}
+                          />
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const parsed = parseContextWindowInput(customCtxInput);
+                              if (!parsed) {
+                                setCustomCtxError(true);
+                                return;
+                              }
+                              setModels((prev) =>
+                                prev.map((m) =>
+                                  m.id === item.id ? { ...m, contextWindow: parsed } : m
+                                )
+                              );
+                              setCustomCtxModelId(null);
+                              setCustomCtxError(false);
+                            }}
+                            className="rounded-md px-1.5 py-1 text-[11px] font-medium"
+                            style={{ backgroundColor: 'var(--hh-accent)', color: '#ffffff' }}
+                            title="确认自定义容量"
+                          >
+                            <Check size={12} />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setCustomCtxModelId(null);
+                              setCustomCtxError(false);
+                            }}
+                            className="rounded-md px-1 py-1 text-[11px]"
+                            style={{ color: 'var(--hh-fg-muted)' }}
+                            title="取消"
+                          >
+                            <X size={12} />
+                          </button>
+                        </div>
+                      ) : (
+                        <PopoverMenu
+                          value={item.contextWindow ? String(item.contextWindow) : 'auto'}
+                          options={[
+                            {
+                              value: 'auto',
+                              label: '容量：自动',
+                              description: `按目录或模型族识别（约 ${formatContextWindow(inferDefaultContextWindow(item.id)) ?? '200K'}）`
+                            },
+                            ...(item.contextWindow &&
+                            !(CONTEXT_WINDOW_PRESETS as readonly number[]).includes(item.contextWindow)
+                              ? [
+                                  {
+                                    value: String(item.contextWindow),
+                                    label: `容量：${formatContextWindow(item.contextWindow) ?? item.contextWindow}`,
+                                    description: '服务端/自定义值'
                                   }
-                                : m
-                            )
-                          )
-                        }
-                      />
+                                ]
+                              : []),
+                            ...CONTEXT_WINDOW_PRESETS.map((tokens) => ({
+                              value: String(tokens),
+                              label: `容量：${formatContextWindow(tokens) ?? tokens}`,
+                              description: `${tokens.toLocaleString()} tokens`
+                            })),
+                            {
+                              value: '__custom__',
+                              label: '自定义容量…',
+                              description: '手动输入如 258K、272K、2M'
+                            }
+                          ]}
+                          align="right"
+                          direction="up"
+                          widthClass="w-48"
+                          onChange={(val) => {
+                            if (val === '__custom__') {
+                              setCustomCtxModelId(item.id);
+                              setCustomCtxInput(
+                                formatContextWindow(item.contextWindow ?? inferDefaultContextWindow(item.id)) ?? ''
+                              );
+                              setCustomCtxError(false);
+                              return;
+                            }
+                            setModels((prev) =>
+                              prev.map((m) =>
+                                m.id === item.id
+                                  ? {
+                                      ...m,
+                                      contextWindow: val === 'auto' ? undefined : Number(val)
+                                    }
+                                  : m
+                              )
+                            );
+                          }}
+                        />
+                      )}
                       <PopoverMenu
                         value={item.reasoningProfile}
                         options={REASONING_PROFILE_OPTIONS}

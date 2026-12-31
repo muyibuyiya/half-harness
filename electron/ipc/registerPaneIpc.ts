@@ -1,6 +1,7 @@
 import { AssistantService } from '../core/assistantModels';
 import type { AssistantRequest } from '../../shared/assistantModels';
 import { askUserTool } from '../../shared/questions';
+import { resolveContextWindow } from '../../shared/contextWindow';
 import {
   estimateMessageTokens,
   estimateTextTokens,
@@ -502,11 +503,12 @@ export function registerPaneIpc(deps: PaneIpcDeps): AssistantService {
       const ep = cur.endpoints.find((e) => e.id === descriptor.endpointId);
       const modelMeta = ep?.models.find((m) => m.id === descriptor.model);
       const catMeta = getModelCatalog()?.lookup(descriptor.model, descriptor.protocol);
-      const sessionOverride =
-        typeof descriptor.contextWindowOverride === 'number' && descriptor.contextWindowOverride > 0
-          ? descriptor.contextWindowOverride
-          : undefined;
-      const contextWindow = sessionOverride || modelMeta?.contextWindow || catMeta?.contextWindow || 200_000;
+      const contextWindow = resolveContextWindow({
+        sessionOverride: descriptor.contextWindowOverride,
+        modelContextWindow: modelMeta?.contextWindow,
+        catalogContextWindow: catMeta?.contextWindow,
+        modelId: descriptor.model
+      });
 
       return {
         totalTokens: sections.reduce((s, x) => s + x.tokens, 0),
