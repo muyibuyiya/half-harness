@@ -9,6 +9,7 @@ import { availableModels, capabilities, contextUsage } from './agentInspection';
 import type { ModelCatalog } from './catalog';
 import { cliSessionStore } from './cliSessionStore';
 import type { McpManager } from './mcp';
+import { resolveContextWindow } from '../../shared/contextWindow';
 import { allowedModel, validWorkerPool, workerLimit } from '../../shared/team';
 import type { RunInstruction } from '../../shared/types';
 import { evaluateToolPolicy, leastAuthority } from './policy';
@@ -649,7 +650,12 @@ export class AgentRunner {
         typeof ctx.contextWindowOverride === 'number' && ctx.contextWindowOverride > 0
           ? ctx.contextWindowOverride
           : undefined;
-      const contextWindow = sessionOverride || modelMeta?.contextWindow || catalogMeta?.contextWindow || 200_000;
+      const contextWindow = resolveContextWindow({
+        sessionOverride,
+        modelContextWindow: modelMeta?.contextWindow,
+        catalogContextWindow: catalogMeta?.contextWindow,
+        modelId: activeModel
+      });
       const compactionThreshold = computeCompactionThreshold(contextWindow);
       let anchorInputTokens: number | null = null;
       let anchorSurfaceTokens: number | null = null;

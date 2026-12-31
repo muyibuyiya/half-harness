@@ -2,6 +2,7 @@ import { allowedModel } from '../../shared/team';
 import type { PaneRunContext } from './agent';
 import type { ModelCatalog } from './catalog';
 import type { HarnessConfig, ToolDefinition } from './types';
+import { resolveContextWindow } from '../../shared/contextWindow';
 import { estimateTextTokens, estimateToolsTokens } from '../../shared/tokenEstimate';
 import { getAllowedEfforts, inferReasoningProfile } from './reasoning';
 import { runtimeLimits } from '../../shared/runtimeLimits';
@@ -30,7 +31,11 @@ export function availableModels(cfg: HarnessConfig, offset: unknown, catalog?: M
     protocol: ep.protocol,
     id: m.id,
     onWorkerEndpoint: ep === worker,
-    contextWindow: m.contextWindow || catalog?.lookup(m.id, ep.protocol)?.contextWindow || null,
+    contextWindow: resolveContextWindow({
+      modelContextWindow: m.contextWindow,
+      catalogContextWindow: catalog?.lookup(m.id, ep.protocol)?.contextWindow,
+      modelId: m.id
+    }),
     reasoningEfforts: getAllowedEfforts(m.reasoningProfile ?? inferReasoningProfile(m.id, ep.protocol))
   }));
   return {
