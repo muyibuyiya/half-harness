@@ -1975,9 +1975,10 @@ export const FloatingComposer: React.FC<{
           className="tabular-nums pointer-events-none relative mt-2 flex justify-center text-[11px]"
         >
           <div
-            className="hh-telemetry-pill pointer-events-auto inline-flex h-[26px] items-center justify-center gap-1.5 rounded-full px-2.5"
+            className="pointer-events-auto relative inline-flex h-[26px] items-center justify-center gap-1.5 rounded-full px-2.5"
             style={{ color: 'var(--hh-fg-subtle)' }}
           >
+          <div className="hh-telemetry-pill pointer-events-none absolute inset-0 rounded-full" />
           {/* 1. Session Stats Button + Popover */}
           <div className="relative">
             <button
