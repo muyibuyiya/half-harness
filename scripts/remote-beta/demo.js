@@ -167,11 +167,21 @@ const levels = { off: '关', minimal: '极低', low: '低', medium: '中', high:
 function levelName(model, value) {
   return model?.efforts?.length === 2 && value === 'medium' ? '开' : levels[value];
 }
+function openSheetModal(mode) {
+  if (mode) dialog.dataset.mode = mode;
+  else delete dialog.dataset.mode;
+  dialog.showModal();
+}
+
 function showContext(context, model) {
   const sections = { core: '系统提示词', rules: '项目规则', notes: '项目笔记', memory: '项目记忆',
     skills: '技能索引', tools: '工具定义', history: '对话历史' };
   sheet.replaceChildren();
-  add(sheet, 'h2', '上下文用量');
+  const head = add(sheet, 'div', '', 'popHead');
+  add(head, 'h2', '上下文用量');
+  const closeBtn = add(head, 'button', '×', 'popClose');
+  closeBtn.setAttribute('aria-label', '关闭');
+  closeBtn.onclick = () => dialog.close();
   add(sheet, 'p', model);
   add(sheet, 'strong', context.total.toLocaleString() + ' / ' + context.limit.toLocaleString() + ' tokens');
   add(sheet, 'p', '已用上下文构成');
@@ -183,7 +193,7 @@ function showContext(context, model) {
     add(row, 'span', tokens.toLocaleString());
   }
   add(sheet, 'p', '按电脑端当前会话估算，实际用量以模型服务商为准。');
-  dialog.showModal();
+  openSheetModal('popover');
 }
 function modelControls(t, pane, status) {
   const hint = $('#hint');
@@ -193,22 +203,36 @@ function modelControls(t, pane, status) {
   const current = models.find(m => m.key === pane.current);
   const blocked = () => {
     if (!pane.locked) return false;
-    menu('暂时无法切换', ['知道了'], () => {});
+    menu('暂时无法切换', ['知道了'], () => {}, -1, { mode: 'popover' });
     add(sheet, 'p', '当前分屏有任务、审批或待发送消息。处理完成后即可切换。');
     return true;
   };
-  const choose = (title, list, key, select) => {
+  const choose = (title, list, key, select, isModels = false) => {
     if (blocked() || !list.length) return;
-    menu(title, list.map(m => m.label), i => {
-      if (key !== list[i].key) select(list[i].key);
-    }, list.findIndex(m => m.key === key));
-    if (list === models) {
-      const note = add(sheet, 'p', '切换后，下次发送会将当前会话上下文交给所选模型。');
-      sheet.querySelector('h2').after(note);
+    if (isModels) {
+      menu(
+        title,
+        list.map((m) => m.label),
+        (i) => {
+          if (key !== list[i].key) select(list[i].key);
+        },
+        list.findIndex((m) => m.key === key),
+        { mode: 'models', searchable: list.length >= 6 }
+      );
+      return;
     }
+    menu(
+      title,
+      list.map((m) => m.label),
+      (i) => {
+        if (key !== list[i].key) select(list[i].key);
+      },
+      list.findIndex((m) => m.key === key),
+      { mode: 'popover' }
+    );
   };
   const model = action(controls, '', () => choose('切换模型', models, pane.current,
-    target => issue(t, 'configure', { target })));
+    target => issue(t, 'configure', { target }), true));
   model.id = 'modelChoice';
   model.disabled = busy || !models.length;
   model.setAttribute('aria-label', '模型 · ' + t.model + ' · ' + status);
@@ -295,7 +319,7 @@ function answerSheet(t, set, names) {
   submit.id = 'submitAnswers';
   submit.dataset.pending = set.key;
   check();
-  dialog.showModal();
+  openSheetModal();
 }
 
 function pendingActions(bar) {
@@ -374,7 +398,7 @@ function controlBar() {
         dialog.close();
         issue(t, 'reject', { request: a.key });
       });
-      dialog.showModal();
+      openSheetModal();
     }).id = 'reviewAction';
   const queue = pane.queue || [];
   for (const entry of queue) {
@@ -473,7 +497,7 @@ function startConversation() {
   });
   send.disabled = true;
   text.oninput = () => (send.disabled = !text.value.trim());
-  dialog.showModal();
+  openSheetModal();
   text.focus();
 }
 
@@ -768,21 +792,62 @@ export function hideDemo(reset = false) {
     $('#heading strong').textContent = '';
   }
 }
-function menu(title, items, callback, current) {
+function menu(title, items, callback, current, opts = {}) {
+  const mode = opts.mode || (items.length <= 6 ? 'popover' : 'models');
   sheet.replaceChildren();
-  add(sheet, 'h2', title);
-  items.forEach((label, i) => {
-    const b = action(sheet, label, () => {
-      dialog.close();
-      callback(i);
+  const head = add(sheet, 'div', '', 'popHead');
+  add(head, 'h2', title);
+  const closeBtn = add(head, 'button', '×', 'popClose');
+  closeBtn.setAttribute('aria-label', '关闭');
+  closeBtn.onclick = () => dialog.close();
+
+  const listWrap = add(sheet, 'div', '', mode === 'models' ? 'modelList' : 'popList');
+  let searchInput = null;
+  if (opts.searchable) {
+    searchInput = add(sheet, 'input', '', 'modelSearch');
+    searchInput.type = 'search';
+    searchInput.placeholder = '搜索模型…';
+    searchInput.setAttribute('aria-label', '搜索模型');
+    head.after(searchInput);
+  }
+
+  const renderItems = (keyword = '') => {
+    listWrap.replaceChildren();
+    const q = keyword.trim().toLowerCase();
+    let matched = 0;
+    let currentEl = null;
+    items.forEach((label, i) => {
+      if (q && !String(label).toLowerCase().includes(q)) return;
+      matched++;
+      const b = action(listWrap, label, () => {
+        dialog.close();
+        callback(i);
+      });
+      if (current === i) {
+        b.setAttribute('aria-current', 'true');
+        currentEl = b;
+      }
     });
-    if (current === i) b.setAttribute('aria-current', 'true');
-  });
-  dialog.showModal();
+    if (!matched) add(listWrap, 'p', '没有匹配的选项', 'popEmpty');
+    return currentEl;
+  };
+
+  const activeEl = renderItems();
+  if (searchInput) {
+    searchInput.oninput = () => renderItems(searchInput.value);
+  }
+  openSheetModal(mode);
+  if (activeEl) {
+    requestAnimationFrame(() => activeEl.scrollIntoView({ block: 'center' }));
+  }
 }
 $('dialog button').onclick = () => dialog.close();
 dialog.onclick = (e) => {
-  if (e.target === dialog && e.clientY < dialog.getBoundingClientRect().top) dialog.close();
+  if (e.target !== dialog) return;
+  const r = dialog.getBoundingClientRect();
+  if (e.clientY < r.top || e.clientY > r.bottom || e.clientX < r.left || e.clientX > r.right) {
+    dialog.close();
+  }
 };
 const drawer = $('#drawer'),
   chat = $('#chat'),
@@ -1043,23 +1108,29 @@ function showSettings() {
   if (!reader) action(sheet, '体验流式回答', playExample).id = 'playExample';
   else if (workspace?.control) add(sheet, 'p', '使用电脑授权的分屏与模型。');
   else add(sheet, 'p', '只读模式 · 仅显示已授权会话的文字。');
-  dialog.showModal();
+  openSheetModal();
 }
 const commands = ['总结当前进度', '列出待确认事项', '检查最近的改动'];
 $('#shortcuts').onclick = () =>
-  menu('插入快捷指令', commands, (i) => {
-    input.setRangeText(
-      commands[i].slice(
-        0,
-        input.maxLength - input.value.length + input.selectionEnd - input.selectionStart,
-      ),
-      input.selectionStart,
-      input.selectionEnd,
-      'end',
-    );
-    input.oninput();
-    input.focus();
-  });
+  menu(
+    '插入快捷指令',
+    commands,
+    (i) => {
+      input.setRangeText(
+        commands[i].slice(
+          0,
+          input.maxLength - input.value.length + input.selectionEnd - input.selectionStart,
+        ),
+        input.selectionStart,
+        input.selectionEnd,
+        'end',
+      );
+      input.oninput();
+      input.focus();
+    },
+    -1,
+    { mode: 'popover' },
+  );
 // Let vertical scrolling, selection, browser edges and horizontally scrollable code win.
 function cancel() {
   if (gesture?.drawer) {

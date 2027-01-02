@@ -13,7 +13,7 @@ function enterPin(wrong) {
   title.textContent = '输入配对码';
   status.textContent = wrong
     ? '配对码错误，请重试。连续输错 5 次将失效。'
-    : '请输入电脑「运行环境」中显示的 6 位数字';
+    : '请输入电脑「远程控制」中显示的 6 位数字';
   pinInput.hidden = button.hidden = false;
   button.textContent = '连接这台电脑';
   button.disabled = true;
