@@ -375,9 +375,9 @@ body,
 [data-theme="liquid"] .hh-composer-shell {
   background: linear-gradient(
     158deg,
-    rgba(255, 255, 255, 0.42) 0%,
-    rgba(234, 245, 255, 0.24) 54%,
-    rgba(220, 239, 255, 0.36) 100%
+    rgb(255 255 255 / min(0.96, calc(0.42 * var(--hh-glass-alpha-scale, 1)))) 0%,
+    rgb(234 245 255 / min(0.94, calc(0.24 * var(--hh-glass-alpha-scale, 1)))) 54%,
+    rgb(220 239 255 / min(0.95, calc(0.36 * var(--hh-glass-alpha-scale, 1)))) 100%
   );
   -webkit-backdrop-filter: blur(6px) saturate(240%) brightness(1.08) contrast(1.04);
   backdrop-filter: blur(6px) saturate(240%) brightness(1.08) contrast(1.04);
@@ -409,9 +409,9 @@ body,
 [data-theme="liquid"] .hh-telemetry-pill {
   background: linear-gradient(
     150deg,
-    rgba(255, 255, 255, 0.44) 0%,
-    rgba(234, 245, 255, 0.28) 60%,
-    rgba(222, 240, 255, 0.38) 100%
+    rgb(255 255 255 / min(0.96, calc(0.44 * var(--hh-glass-alpha-scale, 1)))) 0%,
+    rgb(234 245 255 / min(0.94, calc(0.28 * var(--hh-glass-alpha-scale, 1)))) 60%,
+    rgb(222 240 255 / min(0.95, calc(0.38 * var(--hh-glass-alpha-scale, 1)))) 100%
   );
   box-shadow:
     0 8px 22px -8px rgba(20, 62, 148, 0.2),
@@ -423,9 +423,9 @@ body,
 [data-theme="liquid"] .hh-popover-surface {
   background: linear-gradient(
     158deg,
-    rgba(255, 255, 255, 0.54) 0%,
-    rgba(238, 247, 255, 0.38) 56%,
-    rgba(226, 242, 255, 0.48) 100%
+    rgb(255 255 255 / min(0.97, calc(0.54 * var(--hh-glass-alpha-scale, 1)))) 0%,
+    rgb(238 247 255 / min(0.95, calc(0.38 * var(--hh-glass-alpha-scale, 1)))) 56%,
+    rgb(226 242 255 / min(0.96, calc(0.48 * var(--hh-glass-alpha-scale, 1)))) 100%
   );
   box-shadow:
     0 22px 52px -12px rgba(20, 50, 120, 0.24),
@@ -463,10 +463,18 @@ body,
   );
 }
 [data-theme="liquid"][data-glass-tint="snow"] .hh-composer-shell {
-  background: linear-gradient(158deg, rgba(255, 255, 255, 0.86) 0%, rgba(250, 251, 253, 0.74) 100%);
+  background: linear-gradient(
+    158deg,
+    rgb(255 255 255 / min(0.96, calc(0.54 * var(--hh-glass-alpha-scale, 1)))) 0%,
+    rgb(250 251 253 / min(0.94, calc(0.4 * var(--hh-glass-alpha-scale, 1)))) 100%
+  );
 }
 [data-theme="liquid"][data-glass-tint="snow"] .hh-telemetry-pill {
-  background: linear-gradient(150deg, rgba(255, 255, 255, 0.86) 0%, rgba(248, 250, 252, 0.74) 100%);
+  background: linear-gradient(
+    150deg,
+    rgb(255 255 255 / min(0.96, calc(0.54 * var(--hh-glass-alpha-scale, 1)))) 0%,
+    rgb(248 250 252 / min(0.94, calc(0.42 * var(--hh-glass-alpha-scale, 1)))) 100%
+  );
 }
 
 [data-theme="frosted"][data-glass-tint="warm"],
@@ -532,7 +540,11 @@ body,
   );
 }
 [data-theme="liquid"][data-glass-tint="obsidian"] .hh-composer-shell {
-  background: linear-gradient(158deg, rgba(28, 36, 56, 0.8) 0%, rgba(18, 24, 38, 0.72) 100%);
+  background: linear-gradient(
+    158deg,
+    rgb(28 36 56 / min(0.96, calc(0.6 * var(--hh-glass-alpha-scale, 1)))) 0%,
+    rgb(18 24 38 / min(0.94, calc(0.48 * var(--hh-glass-alpha-scale, 1)))) 100%
+  );
 }
 [data-theme="liquid"][data-glass-tint="obsidian"] .hh-composer-shell::before {
   background:
@@ -541,7 +553,11 @@ body,
 }
 [data-theme="liquid"][data-glass-tint="obsidian"] .hh-telemetry-pill,
 [data-theme="liquid"][data-glass-tint="obsidian"] .hh-popover-surface {
-  background: linear-gradient(158deg, rgba(26, 33, 52, 0.84) 0%, rgba(17, 22, 36, 0.78) 100%);
+  background: linear-gradient(
+    158deg,
+    rgb(26 33 52 / min(0.96, calc(0.68 * var(--hh-glass-alpha-scale, 1)))) 0%,
+    rgb(17 22 36 / min(0.95, calc(0.58 * var(--hh-glass-alpha-scale, 1)))) 100%
+  );
 }
 [data-theme="liquid"][data-glass-tint="obsidian"] .hh-segmented {
   background: linear-gradient(155deg, rgba(255, 255, 255, 0.09), rgba(255, 255, 255, 0.04));
@@ -553,10 +569,10 @@ body,
   background: linear-gradient(160deg, rgba(255, 255, 255, 0.12), rgba(255, 255, 255, 0.06));
 }
 [data-theme="frosted"][data-glass-tint="obsidian"] .hh-composer-shell {
-  background-color: rgba(20, 25, 39, 0.72);
+  background-color: rgb(20 25 39 / min(0.96, calc(0.52 * var(--hh-glass-alpha-scale, 1))));
 }
 [data-theme="frosted"][data-glass-tint="obsidian"] .hh-composer-inner {
-  background-color: rgba(24, 30, 46, 0.76);
+  background-color: transparent;
 }
 [data-theme="liquid"] .hh-segmented {
   background: linear-gradient(155deg, rgba(255, 255, 255, 0.36), rgba(255, 255, 255, 0.18));
@@ -579,7 +595,7 @@ body,
   box-shadow: 0 6px 18px -6px rgba(0, 0, 0, 0.5), var(--hh-bevel);
 }
 [data-theme="frosted"] .hh-composer-shell {
-  background-color: rgba(255, 255, 255, 0.32);
+  background-color: rgb(255 255 255 / min(0.96, calc(0.32 * var(--hh-glass-alpha-scale, 1))));
   -webkit-backdrop-filter: blur(18px) saturate(130%);
   backdrop-filter: blur(18px) saturate(130%);
 }
@@ -587,17 +603,17 @@ body,
   background-color: transparent;
 }
 [data-theme="frosted"] .hh-telemetry-pill {
-  background-color: rgba(255, 255, 255, 0.36);
+  background-color: rgb(255 255 255 / min(0.96, calc(0.36 * var(--hh-glass-alpha-scale, 1))));
   -webkit-backdrop-filter: blur(18px) saturate(130%);
   backdrop-filter: blur(18px) saturate(130%);
 }
 [data-theme="frosted"] .hh-popover-surface {
-  background-color: rgba(252, 253, 255, 0.44);
+  background-color: rgb(252 253 255 / min(0.97, calc(0.44 * var(--hh-glass-alpha-scale, 1))));
   -webkit-backdrop-filter: blur(18px) saturate(135%);
   backdrop-filter: blur(18px) saturate(135%);
 }
 [data-theme="frosted"][data-glass-tint="obsidian"] .hh-popover-surface {
-  background-color: rgba(22, 27, 42, 0.56);
+  background-color: rgb(22 27 42 / min(0.97, calc(0.56 * var(--hh-glass-alpha-scale, 1))));
 }
 
 /* Antigravity-style seamless alpha fade at bottom of sidebar scroll list */

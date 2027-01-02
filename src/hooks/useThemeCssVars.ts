@@ -12,6 +12,11 @@ export function useThemeCssVars(config: HarnessConfig | null): void {
     const root = document.documentElement;
     root.setAttribute('data-theme', config.theme);
     root.setAttribute('data-glass-tint', config.glassTint || 'prism');
+    const glassOpacity =
+      typeof config.glassOpacity === 'number' && Number.isFinite(config.glassOpacity)
+        ? Math.max(15, Math.min(95, config.glassOpacity))
+        : 45;
+    root.style.setProperty('--hh-glass-alpha-scale', (glassOpacity / 45).toFixed(3));
     root.setAttribute('data-contrast', config.highContrast ? 'high' : 'default');
     root.style.setProperty('--hh-font-size', `${config.fontSize || 14}px`);
     root.style.setProperty('--hh-font-weight', String(config.fontWeight || 400));
@@ -63,6 +68,7 @@ export function useThemeCssVars(config: HarnessConfig | null): void {
   }, [
     config?.theme,
     config?.glassTint,
+    config?.glassOpacity,
     config?.highContrast,
     config?.fontSize,
     config?.fontWeight,

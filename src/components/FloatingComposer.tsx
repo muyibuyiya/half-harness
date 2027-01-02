@@ -740,7 +740,7 @@ export const FloatingComposer: React.FC<{
   if (pane.pendingApproval) {
     const req: ApprovalRequest = pane.pendingApproval;
     return (
-      <div className={`pointer-events-auto mx-auto w-full ${compact ? '' : 'max-w-[768px]'}`}>
+      <div className={`pointer-events-auto mx-auto w-full ${compact ? '' : 'max-w-[800px]'}`}>
         <div className="hh-popover-surface rounded-[22px] p-4">
           <div className="flex items-start gap-2.5">
             <div
@@ -831,7 +831,7 @@ export const FloatingComposer: React.FC<{
 
   if (pane.questions && pane.questions.length > 0 && conversationId) {
     return (
-      <div className={`pointer-events-auto mx-auto w-full ${compact ? '' : 'max-w-[768px]'}`}>
+      <div className={`pointer-events-auto mx-auto w-full ${compact ? '' : 'max-w-[800px]'}`}>
         <div className="space-y-2.5">
           {pane.questions.map((set) => (
             <Questions key={set.id} inline cid={conversationId} set={set} panes={[pane]} />
@@ -846,7 +846,7 @@ export const FloatingComposer: React.FC<{
   const ringOffset = ringCirc * (1 - (usedPct ?? 0) / 100);
 
   return (
-    <div className={`pointer-events-none relative mx-auto w-full ${compact ? '' : 'max-w-[768px]'}`}>
+    <div className={`pointer-events-none relative mx-auto w-full ${compact ? '' : 'max-w-[800px]'}`}>
       {slashMatches.length > 0 && (
         <div className="hh-popover-surface pointer-events-auto absolute bottom-full left-0 right-0 z-30 mb-2 overflow-hidden rounded-2xl p-1.5">
           <div

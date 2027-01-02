@@ -235,6 +235,59 @@ export const AppearanceSettingsTab: React.FC<{
               );
             })}
           </div>
+
+          <div
+            className="mt-3.5 pt-3"
+            style={{ borderTop: '1px solid var(--hh-divider)' }}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <div className="text-[12.5px] font-medium" style={{ color: 'var(--hh-fg)' }}>
+                  玻璃不透明度
+                </div>
+                <div className="text-[11px]" style={{ color: 'var(--hh-fg-muted)' }}>
+                  联动调整悬浮输入框、下拉菜单与底部统计浮窗的通透程度
+                </div>
+              </div>
+              <div className="flex items-center gap-2">
+                <span className="hh-code-font text-[12px] font-medium" style={{ color: 'var(--hh-accent)' }}>
+                  {config.glassOpacity ?? 45}%
+                </span>
+                {(config.glassOpacity ?? 45) !== 45 && (
+                  <button
+                    type="button"
+                    onClick={() => void onUpdateConfig({ glassOpacity: 45 })}
+                    className="rounded-md px-1.5 py-0.5 text-[11px] transition hover:opacity-80"
+                    style={{
+                      backgroundColor: 'var(--hh-card)',
+                      color: 'var(--hh-fg-muted)',
+                      border: '1px solid var(--hh-border)'
+                    }}
+                  >
+                    默认
+                  </button>
+                )}
+              </div>
+            </div>
+            <div className="mt-2 flex items-center gap-2.5">
+              <span className="text-[11px]" style={{ color: 'var(--hh-fg-subtle)' }}>
+                更通透
+              </span>
+              <input
+                type="range"
+                min={15}
+                max={95}
+                step={5}
+                value={config.glassOpacity ?? 45}
+                onChange={(e) => void onUpdateConfig({ glassOpacity: Number(e.target.value) })}
+                className="flex-1 cursor-pointer accent-[var(--hh-accent)]"
+                aria-label="玻璃不透明度"
+              />
+              <span className="text-[11px]" style={{ color: 'var(--hh-fg-subtle)' }}>
+                更清晰
+              </span>
+            </div>
+          </div>
         </div>
       )}
 
