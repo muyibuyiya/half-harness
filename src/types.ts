@@ -224,6 +224,14 @@ export interface HalfHarnessApi {
   interruptTerminal: () => Promise<{ running: boolean; cwd: string; mode?: 'pty' | 'pipe' }>;
   restartTerminal: (target?:{id:string;key:string}) => Promise<{ running: boolean; cwd: string; mode?: 'pty' | 'pipe' }>;
   getTerminalStatus: () => Promise<{ running: boolean; cwd: string; mode?: 'pty' | 'pipe' }>;
+  getShellStatus: () => Promise<import('../shared/types').WindowsShellStatus>;
+  installPwsh: () => Promise<{
+    ok: boolean;
+    status: import('../shared/types').WindowsShellStatus;
+    message: string;
+    fallbackUrl?: string;
+  }>;
+  onPwshInstallLog: (listener: (line: string) => void) => () => void;
   listBackgroundProcesses: () => Promise<BackgroundProcessInfo[]>;
   readBackgroundProcessOutput: (id: string, tailChars?: number) => Promise<{
     ok: boolean;

@@ -28,7 +28,7 @@ import { ModelCatalog } from './core/catalog';
 import { cliSessionStore } from './core/cliSessionStore';
 import { defaultConfig, loadConfig, saveConfig } from './core/configStore';
 import { McpManager } from './core/mcp';
-import { hydratePosixPath } from './core/platform';
+import { hydratePosixPath, setWindowsShellPreference } from './core/platform';
 import { PluginRuntime } from './core/pluginRuntime';
 import { PluginManager } from './core/plugins';
 import { PresetStore } from './core/presetStore';
@@ -77,7 +77,10 @@ if (process.platform === 'win32') {
   hydratePosixPath();
 }
 
-const persistConfig = (cfg: HarnessConfig) => saveConfig(app.getPath('userData'), cfg);
+const persistConfig = (cfg: HarnessConfig) => {
+  setWindowsShellPreference(cfg.windowsShellPreference);
+  return saveConfig(app.getPath('userData'), cfg);
+};
 
 function extractStartupFolderArg(argv: string[]): string | null {
   for (const raw of argv.slice(1)) {
@@ -648,6 +651,7 @@ registerVoiceIpc({
 app.whenReady().then(async () => {
   const userData = app.getPath('userData');
   currentConfig = loadConfig(userData);
+  setWindowsShellPreference(currentConfig.windowsShellPreference);
   ledger.configure(path.join(userData, 'runtime-interruptions'));
   runtimeHost.configure(path.join(__dirname, 'runtime.cjs'));
   sessionManager.configureWorktrees(path.join(userData, 'worktrees.json'));
