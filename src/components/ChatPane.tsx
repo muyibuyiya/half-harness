@@ -1528,7 +1528,7 @@ export const ChatPane: React.FC<{
             />
           </div>
         )}
-        <div className={`pointer-events-auto mx-auto w-full ${isSplitMode && !fullWidthFocus ? '' : 'max-w-[768px]'}`}>
+        <div className={`pointer-events-auto mx-auto w-full ${isSplitMode && !fullWidthFocus ? '' : 'max-w-[800px]'}`}>
           <PromptQueue pane={pane} onAction={onQueueAction}/>
         </div>
         {(!hideComposer || pane.pendingApproval) && (

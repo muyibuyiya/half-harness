@@ -28,7 +28,7 @@ export const PlanCard: React.FC<{
 
   return (
     <div
-      className="mx-auto mb-2 w-full max-w-[768px] overflow-hidden rounded-2xl text-[12.5px]"
+      className="mx-auto mb-2 w-full max-w-[800px] overflow-hidden rounded-2xl text-[12.5px]"
       style={{
         backgroundColor: 'var(--hh-card)',
         border:

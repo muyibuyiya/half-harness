@@ -430,6 +430,8 @@ export interface HarnessConfig {
   assistantModels?: import('./assistantModels').AssistantModels;
   theme: ThemeMode;
   glassTint?: GlassTint;
+  /** Glass surface opacity percentage (15-95, default 45) for Frosted & Liquid Glass themes. */
+  glassOpacity?: number;
   layoutDensity: LayoutDensity;
   sendShortcut: SendShortcut;
   queueBehavior: QueueBehavior;
