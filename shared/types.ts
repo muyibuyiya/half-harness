@@ -414,6 +414,18 @@ export interface ProjectCustomizationSummary {
   memoryPath: string;
 }
 
+export type WindowsShellPreference = 'auto' | 'pwsh' | 'powershell';
+
+export interface WindowsShellStatus {
+  platform: string;
+  preference: WindowsShellPreference;
+  activeKind: 'pwsh' | 'powershell' | 'posix';
+  executable: string;
+  pwshInstalled: boolean;
+  pwshPath: string | null;
+  wingetAvailable: boolean;
+}
+
 export interface HarnessConfig {
   assistantModels?: import('./assistantModels').AssistantModels;
   theme: ThemeMode;
@@ -426,6 +438,8 @@ export interface HarnessConfig {
   defaultProjectsDir: string;
   defaultScratchDir: string;
   onboardingCompleted: boolean;
+  windowsShellPreference?: WindowsShellPreference;
+  pwshPromptDismissed?: boolean;
   autoCheckUpdates?: boolean;
   updateChannel?: 'stable' | 'beta';
   hideUnboundProjectBanner?: boolean;

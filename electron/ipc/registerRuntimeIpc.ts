@@ -1,6 +1,7 @@
 import { app, BrowserWindow, dialog, ipcMain } from 'electron';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { cleanDeviceStorage, scanDeviceStorage, scanProjectStorage } from '../core/deviceStorage';
+import { installPwshViaWinget, resolveWindowsShellInfo, setWindowsShellPreference } from '../core/platform';
 import { ModelVerifyStore, runModelVerification } from '../core/modelVerify';
 import type { BackgroundProcessManager } from '../core/processManager';
 import type { SnapshotStore } from '../core/snapshots';
@@ -83,6 +84,24 @@ export function registerRuntimeIpc(deps: RuntimeIpcDeps): void {
   });
 
   ipcMain.handle('terminal:status', () => terminalManager.getStatus());
+
+  // --- Windows Shell (pwsh / PowerShell 5.1) IPC ---
+  ipcMain.handle('system:getShellStatus', () => {
+    const cfg = getConfig();
+    setWindowsShellPreference(cfg.windowsShellPreference);
+    return resolveWindowsShellInfo(cfg.windowsShellPreference ?? 'auto');
+  });
+
+  ipcMain.handle('system:installPwsh', async () => {
+    const cfg = getConfig();
+    setWindowsShellPreference(cfg.windowsShellPreference);
+    return installPwshViaWinget((line) => {
+      const win = getMainWindow();
+      if (win && !win.isDestroyed()) {
+        win.webContents.send('shell:installLog', line);
+      }
+    });
+  });
 
   // --- Background Processes IPC ---
   ipcMain.handle('process:list', () => processManager.list());

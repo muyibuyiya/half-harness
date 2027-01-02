@@ -41,6 +41,7 @@ import { EnsembleSettingsTab, OrchestratorSettingsTab } from './settings/CollabS
 import { RemoteSettingsTab } from './settings/RemoteSettingsTab';
 import { RuntimeSettings } from './RuntimeControls';
 import { ToggleSwitch } from './settings/shared';
+import { WindowsShellSettingsCard } from './WindowsShellSettingsCard';
 import { HalfSkyIcon } from './HalfSkyIcon';
 import { GeneralSettingsTab } from './settings/GeneralSettingsTab';
 import { AssistSettingsTab } from './settings/AssistantSettings';
@@ -454,6 +455,7 @@ export const SettingsModal: React.FC<{
                       update={onUpdateConfig}
                     />
                   </div>
+                  <WindowsShellSettingsCard config={config} onUpdateConfig={onUpdateConfig} />
                   {remote && <RemoteSettingsTab />}
                 </div>
               )}

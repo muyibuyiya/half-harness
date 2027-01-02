@@ -16,6 +16,7 @@ import { ErrorBoundary } from './components/ErrorBoundary';
 import { EMPTY_COMPOSER_DRAFT, type ComposerDraft } from './components/FloatingComposer';
 import { ImageLightboxModal } from './components/ImageLightboxModal';
 import { OnboardingModal } from './components/OnboardingModal';
+import { PwshPromptModal } from './components/PwshPromptModal';
 import { RevertDialog } from './components/RevertDialog';
 import { RightDrawer, type RightDrawerTab, type SessionReviewTurn, type TerminalChunk } from './components/RightDrawer';
 import type { SettingsTab } from './components/SettingsModal';
@@ -166,6 +167,28 @@ export const App: React.FC = () => {
   }, []);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [manualOnboardingOpen, setManualOnboardingOpen] = useState(false);
+  const [pwshPromptStatus, setPwshPromptStatus] = useState<import('./types').WindowsShellStatus | null>(null);
+  const pwshCheckedRef = useRef(false);
+
+  useEffect(() => {
+    if (!config || !store || pwshCheckedRef.current) return;
+    const onboardingShowing =
+      manualOnboardingOpen ||
+      (!config.onboardingCompleted &&
+        config.endpoints.length === 0 &&
+        store.projects.length === 0);
+    if (onboardingShowing) return;
+    pwshCheckedRef.current = true;
+    if (config.pwshPromptDismissed || config.windowsShellPreference === 'powershell') return;
+    void window.halfHarness
+      .getShellStatus()
+      .then((st) => {
+        if (st.platform === 'win32' && !st.pwshInstalled) {
+          setPwshPromptStatus(st);
+        }
+      })
+      .catch(() => {});
+  }, [config, store, manualOnboardingOpen]);
   const [paneDrafts, setPaneDrafts] = useState<
     Record<string, { text: string; images?: ImageAttachment[]; nonce: number }>
   >({});
@@ -2796,6 +2819,21 @@ export const App: React.FC = () => {
             }}
           />
         )}
+
+      {pwshPromptStatus && (
+        <PwshPromptModal
+          initialStatus={pwshPromptStatus}
+          onDismissOnce={() => setPwshPromptStatus(null)}
+          onDismissForever={() => {
+            setPwshPromptStatus(null);
+            void updatePartialConfig({ pwshPromptDismissed: true });
+          }}
+          onInstalled={() => {
+            void updatePartialConfig({ pwshPromptDismissed: true });
+            void window.halfHarness.restartTerminal().catch(() => {});
+          }}
+        />
+      )}
     </div>
     </I18nProvider>
   );

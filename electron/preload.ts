@@ -38,6 +38,7 @@ import type {
   UpdateCheckResult,
   UpdateProgressEvent,
   UsageRecord,
+  WindowsShellStatus,
   WorkspaceStoreData
 } from './core/types';
 
@@ -188,6 +189,14 @@ export interface HalfHarnessApi {
   interruptTerminal: () => Promise<{ running: boolean; cwd: string; mode?: 'pty' | 'pipe' }>;
   restartTerminal: (target?:{id:string;key:string}) => Promise<{ running: boolean; cwd: string; mode?: 'pty' | 'pipe' }>;
   getTerminalStatus: () => Promise<{ running: boolean; cwd: string; mode?: 'pty' | 'pipe' }>;
+  getShellStatus: () => Promise<WindowsShellStatus>;
+  installPwsh: () => Promise<{
+    ok: boolean;
+    status: WindowsShellStatus;
+    message: string;
+    fallbackUrl?: string;
+  }>;
+  onPwshInstallLog: (listener: (line: string) => void) => () => void;
   listBackgroundProcesses: () => Promise<BackgroundProcessInfo[]>;
   readBackgroundProcessOutput: (id: string, tailChars?: number) => Promise<{
     ok: boolean;
@@ -460,6 +469,13 @@ const api: HalfHarnessApi = {
   interruptTerminal: () => ipcRenderer.invoke('terminal:interrupt'),
   restartTerminal: target => ipcRenderer.invoke('terminal:restart',target),
   getTerminalStatus: () => ipcRenderer.invoke('terminal:status'),
+  getShellStatus: () => ipcRenderer.invoke('system:getShellStatus'),
+  installPwsh: () => ipcRenderer.invoke('system:installPwsh'),
+  onPwshInstallLog: (listener) => {
+    const receive = (_: Electron.IpcRendererEvent, line: string) => listener(line);
+    ipcRenderer.on('shell:installLog', receive);
+    return () => ipcRenderer.removeListener('shell:installLog', receive);
+  },
   listBackgroundProcesses: () => ipcRenderer.invoke('process:list'),
   readBackgroundProcessOutput: (id, tailChars) =>
     ipcRenderer.invoke('process:readOutput', id, tailChars),

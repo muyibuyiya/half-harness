@@ -151,7 +151,7 @@ export const BUILTIN_TOOLS: ToolDefinition[] = [
   {
     name: 'run_command',
     description:
-      'Execute a shell command in the workspace directory and stream stdout/stderr. On Windows this runs in PowerShell 5.1 (use `;` instead of `&&`/`||` and avoid POSIX-only flags).',
+      'Execute a shell command in the workspace directory and stream stdout/stderr. On Windows this runs in the active PowerShell shell (see Environment Guidelines for PowerShell 7 `pwsh` vs Windows PowerShell 5.1 syntax).',
     risk: 'exec',
     source: 'builtin',
     inputSchema: {
@@ -1230,19 +1230,22 @@ export async function executeBuiltinOrMcpTool(opts: {
     const steps: PlanStepItem[] = rawSteps
       .map((s, idx) => {
         const obj = (s && typeof s === 'object' ? s : {}) as Record<string, unknown>;
-        const st = obj.status;
-        const status: PlanStepItem['status'] =
-          st === 'in_progress' || st === 'done' || st === 'skipped' ? st : 'pending';
         return {
           id: typeof obj.id === 'string' && obj.id.trim() ? obj.id : `step-${idx + 1}`,
           title: String(obj.title ?? '').trim() || `Step ${idx + 1}`,
-          status
+          status: normalizePlanStatus(obj.status)
         };
       })
       .slice(0, 20);
     const title = typeof args.title === 'string' ? args.title.trim() : undefined;
     onPlanUpdated?.(title, steps);
-    return { output: `Plan updated (${steps.length} steps).` };
+    const done = steps.filter((s) => s.status === 'done').length;
+    const inProgress = steps.filter((s) => s.status === 'in_progress').length;
+    const skipped = steps.filter((s) => s.status === 'skipped').length;
+    const pending = steps.length - done - inProgress - skipped;
+    return {
+      output: `Plan updated (${steps.length} steps: ${done} done, ${inProgress} in_progress, ${pending} pending${skipped ? `, ${skipped} skipped` : ''}).`
+    };
   }
 
   if (name === 'load_skill') {
@@ -1706,6 +1709,7 @@ function startShell(
       isWin ? resolveWindowsPowerShell() : '/bin/sh',
       isWin
         ? [
+            '-NoLogo',
             '-NoProfile',
             '-ExecutionPolicy',
             'Bypass',
@@ -1785,4 +1789,40 @@ function startShell(
 function truncateOutput(text: string, limit: number): string {
   if (text.length <= limit) return text;
   return `${text.slice(0, limit)}\n... [truncated ${text.length - limit} chars]`;
+}
+
+export function normalizePlanStatus(raw: unknown): PlanStepItem['status'] {
+  if (typeof raw !== 'string') return 'pending';
+  const normalized = raw.trim().toLowerCase().replace(/[\s-]+/g, '_');
+  if (
+    normalized === 'done' ||
+    normalized === 'completed' ||
+    normalized === 'complete' ||
+    normalized === 'finished' ||
+    normalized === 'success' ||
+    normalized === 'succeeded' ||
+    normalized === 'ok'
+  ) {
+    return 'done';
+  }
+  if (
+    normalized === 'in_progress' ||
+    normalized === 'inprogress' ||
+    normalized === 'running' ||
+    normalized === 'active' ||
+    normalized === 'working' ||
+    normalized === 'doing'
+  ) {
+    return 'in_progress';
+  }
+  if (
+    normalized === 'skipped' ||
+    normalized === 'skip' ||
+    normalized === 'canceled' ||
+    normalized === 'cancelled' ||
+    normalized === 'ignored'
+  ) {
+    return 'skipped';
+  }
+  return 'pending';
 }

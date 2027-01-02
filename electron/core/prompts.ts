@@ -1,3 +1,4 @@
+import { resolveWindowsShellInfo } from './platform';
 import { loadProjectContext } from './projectContext';
 import { discoverSkillsAndCommands } from './skills';
 import type {
@@ -139,9 +140,12 @@ export function buildSystemPrompt(opts: {
     }
 
     const hasBrowserTools = opts.tools.some((t) => t.name === 'browser_open');
+    const winShell = process.platform === 'win32' ? resolveWindowsShellInfo() : null;
     const shellLine =
       process.platform === 'win32'
-        ? '- Shell: Windows PowerShell 5.1 (do NOT use `&&` or `||` chaining—use `;` and check `$LASTEXITCODE`; use PowerShell cmdlets instead of POSIX flags like `rm -rf`, `head -n`, or `grep`).'
+        ? winShell?.activeKind === 'pwsh'
+          ? '- Shell: PowerShell 7 (`pwsh`) — supports `&&` and `||` command chaining and UTF-8 by default; prefer PowerShell cmdlets over POSIX-only flags like `rm -rf`, `head -n`, or `grep`.'
+          : '- Shell: Windows PowerShell 5.1 (do NOT use `&&` or `||` chaining—use `;` and check `$LASTEXITCODE`; use PowerShell cmdlets instead of POSIX flags like `rm -rf`, `head -n`, or `grep`).'
         : `- Shell: ${process.env.SHELL || '/bin/sh'}`;
 
     sections.push(

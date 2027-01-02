@@ -3,6 +3,8 @@ import { existsSync, readdirSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
+import type { WindowsShellPreference, WindowsShellStatus } from '../../shared/types';
+
 export interface ReleaseAssetCandidate {
   name: string;
   size: number;
@@ -120,20 +122,250 @@ export function terminateChildProcess(
   }
 }
 
+let currentWindowsShellPreference: WindowsShellPreference = 'auto';
+
+export function setWindowsShellPreference(pref?: WindowsShellPreference): void {
+  if (pref === 'pwsh' || pref === 'powershell' || pref === 'auto') {
+    currentWindowsShellPreference = pref;
+  } else {
+    currentWindowsShellPreference = 'auto';
+  }
+}
+
+export function getWindowsShellPreference(): WindowsShellPreference {
+  return currentWindowsShellPreference;
+}
+
+function findExecutableInPath(
+  exeNames: string[],
+  env: NodeJS.ProcessEnv = process.env,
+  existsFn: (p: string) => boolean = existsSync
+): string | null {
+  const pathEnv = env.PATH || env.Path || '';
+  if (!pathEnv) return null;
+  for (const rawDir of pathEnv.split(';')) {
+    const dir = rawDir.trim().replace(/^"+|"+$/g, '');
+    if (!dir) continue;
+    for (const name of exeNames) {
+      const full = path.join(dir, name);
+      if (existsFn(full)) return full;
+    }
+  }
+  return null;
+}
+
 /**
- * Resolve Windows PowerShell via absolute system path so `spawn` never fails with ENOENT
- * even when `System32\WindowsPowerShell\v1.0` is missing from PATH.
+ * Detect installed PowerShell 7+ (`pwsh.exe`) via standard installation paths first
+ * (so freshly winget-installed pwsh is discovered without restarting Electron), then PATH.
  */
-export function resolveWindowsPowerShell(): string {
-  const sysRoot = process.env.SystemRoot || process.env.WINDIR || 'C:\\Windows';
+export function detectPwshExecutable(
+  env: NodeJS.ProcessEnv = process.env,
+  existsFn: (p: string) => boolean = existsSync
+): string | null {
+  const programFiles = env.ProgramFiles || 'C:\\Program Files';
+  const programFilesX86 = env['ProgramFiles(x86)'] || 'C:\\Program Files (x86)';
+  const localAppData = env.LOCALAPPDATA || '';
+  const userProfile = env.USERPROFILE || os.homedir();
+
+  const candidates: string[] = [
+    path.join(programFiles, 'PowerShell', '7', 'pwsh.exe'),
+    path.join(programFiles, 'PowerShell', '7-preview', 'pwsh.exe'),
+    path.join(programFilesX86, 'PowerShell', '7', 'pwsh.exe')
+  ];
+  if (localAppData) {
+    candidates.push(
+      path.join(localAppData, 'Microsoft', 'PowerShell', '7', 'pwsh.exe'),
+      path.join(localAppData, 'Microsoft', 'WindowsApps', 'pwsh.exe')
+    );
+  }
+  if (userProfile) {
+    candidates.push(
+      path.join(userProfile, 'scoop', 'shims', 'pwsh.exe'),
+      path.join(userProfile, '.dotnet', 'tools', 'pwsh.exe')
+    );
+  }
+
+  for (const candidate of candidates) {
+    if (existsFn(candidate)) return candidate;
+  }
+  return findExecutableInPath(['pwsh.exe'], env, existsFn);
+}
+
+export function detectWingetExecutable(
+  env: NodeJS.ProcessEnv = process.env,
+  existsFn: (p: string) => boolean = existsSync
+): string | null {
+  const localAppData = env.LOCALAPPDATA || '';
+  if (localAppData) {
+    const appAlias = path.join(localAppData, 'Microsoft', 'WindowsApps', 'winget.exe');
+    if (existsFn(appAlias)) return appAlias;
+  }
+  return findExecutableInPath(['winget.exe'], env, existsFn);
+}
+
+export function resolveLegacyWindowsPowerShell(
+  env: NodeJS.ProcessEnv = process.env,
+  existsFn: (p: string) => boolean = existsSync
+): string {
+  const sysRoot = env.SystemRoot || env.WINDIR || 'C:\\Windows';
   const candidates = [
     path.join(sysRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'),
     path.join(sysRoot, 'Sysnative', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
   ];
   for (const candidate of candidates) {
-    if (existsSync(candidate)) return candidate;
+    if (existsFn(candidate)) return candidate;
   }
   return 'powershell.exe';
+}
+
+export function resolveWindowsShellInfo(
+  pref: WindowsShellPreference = currentWindowsShellPreference,
+  opts?: {
+    platform?: NodeJS.Platform;
+    env?: NodeJS.ProcessEnv;
+    existsFn?: (p: string) => boolean;
+  }
+): WindowsShellStatus {
+  const platform = opts?.platform ?? process.platform;
+  const env = opts?.env ?? process.env;
+  const existsFn = opts?.existsFn ?? existsSync;
+
+  if (platform !== 'win32') {
+    return {
+      platform,
+      preference: pref,
+      activeKind: 'posix',
+      executable: env.SHELL || '/bin/bash',
+      pwshInstalled: false,
+      pwshPath: null,
+      wingetAvailable: false
+    };
+  }
+
+  const pwshPath = detectPwshExecutable(env, existsFn);
+  const wingetAvailable = Boolean(detectWingetExecutable(env, existsFn));
+  const usePwsh = pref !== 'powershell' && Boolean(pwshPath);
+  const executable = usePwsh && pwshPath ? pwshPath : resolveLegacyWindowsPowerShell(env, existsFn);
+
+  return {
+    platform,
+    preference: pref,
+    activeKind: usePwsh ? 'pwsh' : 'powershell',
+    executable,
+    pwshInstalled: Boolean(pwshPath),
+    pwshPath,
+    wingetAvailable
+  };
+}
+
+/**
+ * Resolve the active Windows PowerShell executable (pwsh 7+ when preferred & installed,
+ * otherwise Windows PowerShell 5.1 via absolute system path).
+ */
+export function resolveWindowsPowerShell(pref?: WindowsShellPreference): string {
+  return resolveWindowsShellInfo(pref ?? currentWindowsShellPreference).executable;
+}
+
+export const PWSH_DOWNLOAD_URL = 'https://github.com/PowerShell/PowerShell/releases/latest';
+
+export function installPwshViaWinget(
+  onProgress?: (line: string) => void
+): Promise<{ ok: boolean; status: WindowsShellStatus; message: string; fallbackUrl?: string }> {
+  return new Promise((resolve) => {
+    if (process.platform !== 'win32') {
+      resolve({
+        ok: false,
+        status: resolveWindowsShellInfo(),
+        message: '仅 Windows 平台支持自动安装 PowerShell 7。'
+      });
+      return;
+    }
+
+    const existing = resolveWindowsShellInfo();
+    if (existing.pwshInstalled) {
+      resolve({
+        ok: true,
+        status: existing,
+        message: `已检测到 PowerShell 7 (${existing.pwshPath})`
+      });
+      return;
+    }
+
+    const wingetExe = detectWingetExecutable();
+    if (!wingetExe) {
+      resolve({
+        ok: false,
+        status: existing,
+        message: '未检测到 winget，请通过微软官方发布页手动下载安装 PowerShell 7。',
+        fallbackUrl: PWSH_DOWNLOAD_URL
+      });
+      return;
+    }
+
+    const env = { ...process.env };
+    delete env.ELECTRON_RUN_AS_NODE;
+
+    onProgress?.('正在通过 winget 下载并安装 Microsoft.PowerShell（如弹出系统 UAC 授权请点击“是”）...');
+    const child = spawn(
+      wingetExe,
+      [
+        'install',
+        '--id',
+        'Microsoft.PowerShell',
+        '--exact',
+        '--source',
+        'winget',
+        '--accept-package-agreements',
+        '--accept-source-agreements',
+        '--disable-interactivity'
+      ],
+      { env, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] }
+    );
+
+    let lastLine = '';
+    const handleChunk = (chunk: Buffer) => {
+      const text = chunk.toString('utf8');
+      for (const raw of text.split(/\r?\n|\r/)) {
+        const cleaned = raw.replace(/\x1b\[[0-9;]*[A-Za-z]/g, '').trim();
+        if (!cleaned || /^[-\\|/]+$/.test(cleaned)) continue;
+        lastLine = cleaned;
+        onProgress?.(cleaned);
+      }
+    };
+
+    child.stdout.on('data', handleChunk);
+    child.stderr.on('data', handleChunk);
+
+    child.on('error', (err) => {
+      resolve({
+        ok: false,
+        status: resolveWindowsShellInfo(),
+        message: `启动 winget 失败：${err.message}`,
+        fallbackUrl: PWSH_DOWNLOAD_URL
+      });
+    });
+
+    child.on('close', (code) => {
+      const after = resolveWindowsShellInfo();
+      if (after.pwshInstalled) {
+        resolve({
+          ok: true,
+          status: after,
+          message: `PowerShell 7 安装成功（${after.pwshPath}）`
+        });
+      } else {
+        resolve({
+          ok: false,
+          status: after,
+          message:
+            code === 0
+              ? '安装流程已结束但暂未扫描到 pwsh.exe，请稍后点击“重新检测”或重启应用。'
+              : `winget 安装未完成（退出码 ${code ?? 'unknown'}）${lastLine ? `：${lastLine}` : ''}`,
+          fallbackUrl: PWSH_DOWNLOAD_URL
+        });
+      }
+    });
+  });
 }
 
 /**
