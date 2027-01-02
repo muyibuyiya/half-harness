@@ -180,9 +180,9 @@
   --hh-sheet: rgba(255, 255, 255, 0.72);
   --hh-well: rgba(247, 249, 253, 0.62);
   --hh-card: rgba(255, 255, 255, 0.8);
-  --hh-popover: rgba(252, 253, 255, 0.84);
-  --hh-popover-blur: blur(34px) saturate(145%);
-  --hh-sheet-blur: blur(26px) saturate(145%);
+  --hh-popover: rgba(252, 253, 255, 0.44);
+  --hh-popover-blur: blur(18px) saturate(135%);
+  --hh-sheet-blur: blur(18px) saturate(135%);
   --hh-muted: rgba(30, 41, 59, 0.048);
   --hh-secondary: rgba(30, 41, 59, 0.08);
   --hh-selected: rgba(255, 255, 255, 0.78);
@@ -224,9 +224,9 @@
   --hh-sheet: rgba(255, 255, 255, 0.62);
   --hh-well: rgba(255, 255, 255, 0.32);
   --hh-card: rgba(255, 255, 255, 0.42);
-  --hh-popover: rgba(255, 255, 255, 0.72);
-  --hh-popover-blur: blur(24px) saturate(215%) brightness(1.05);
-  --hh-sheet-blur: blur(24px) saturate(185%);
+  --hh-popover: rgba(242, 249, 255, 0.42);
+  --hh-popover-blur: blur(7px) saturate(235%) brightness(1.08) contrast(1.03);
+  --hh-sheet-blur: blur(12px) saturate(200%);
   --hh-muted: rgba(15, 23, 42, 0.05);
   --hh-secondary: rgba(255, 255, 255, 0.44);
   --hh-selected: rgba(255, 255, 255, 0.62);
@@ -277,19 +277,20 @@ body,
 
 .hh-sheet-surface {
   background-color: var(--hh-sheet);
-  backdrop-filter: var(--hh-sheet-blur);
-  -webkit-backdrop-filter: var(--hh-sheet-blur);
+  /* Do NOT apply backdrop-filter on the outer sheet container: in Chromium, a backdrop-filter
+     ancestor creates a Backdrop Root that silently disables nested backdrop-filter on the
+     floating composer, telemetry pill, and non-portal popovers inside it. */
   border: 1px solid var(--hh-border);
   box-shadow: var(--hh-sheet-shadow);
 }
 
 .hh-popover-surface {
   background-color: var(--hh-popover);
-  backdrop-filter: var(--hh-popover-blur);
   -webkit-backdrop-filter: var(--hh-popover-blur);
+  backdrop-filter: var(--hh-popover-blur);
   border: 1px solid var(--hh-border);
   box-shadow: var(--hh-popover-shadow);
-  animation: hh-pop-in 140ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: hh-pop-in 140ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 /* High-opacity solid surface for right-click context menus so underlying text never bleeds through */
@@ -319,16 +320,14 @@ body,
 }
 .hh-composer-inner {
   background-color: var(--hh-card);
-  backdrop-filter: var(--hh-sheet-blur);
-  -webkit-backdrop-filter: var(--hh-sheet-blur);
   box-shadow: var(--hh-bevel);
 }
 .hh-telemetry-pill {
   background-color: var(--hh-card);
   border: 1px solid var(--hh-border);
   box-shadow: 0 4px 14px -6px rgba(15, 23, 42, 0.12), var(--hh-bevel);
-  backdrop-filter: blur(14px) saturate(150%);
-  -webkit-backdrop-filter: blur(14px) saturate(150%);
+  -webkit-backdrop-filter: blur(16px) saturate(150%);
+  backdrop-filter: blur(16px) saturate(150%);
 }
 
 /* Liquid Glass Optical Upgrades:
@@ -376,12 +375,17 @@ body,
 [data-theme="liquid"] .hh-composer-shell {
   background: linear-gradient(
     158deg,
-    rgba(255, 255, 255, 0.78) 0%,
-    rgba(248, 251, 255, 0.66) 54%,
-    rgba(240, 247, 255, 0.74) 100%
+    rgba(255, 255, 255, 0.42) 0%,
+    rgba(234, 245, 255, 0.24) 54%,
+    rgba(220, 239, 255, 0.36) 100%
   );
-  backdrop-filter: blur(20px) saturate(210%) brightness(1.06) contrast(1.02);
-  -webkit-backdrop-filter: blur(20px) saturate(210%) brightness(1.06) contrast(1.02);
+  -webkit-backdrop-filter: blur(6px) saturate(240%) brightness(1.08) contrast(1.04);
+  backdrop-filter: blur(6px) saturate(240%) brightness(1.08) contrast(1.04);
+  box-shadow:
+    0 18px 42px -12px rgba(20, 62, 148, 0.22),
+    0 3px 12px -2px rgba(15, 23, 42, 0.08),
+    inset 0 1.5px 0 rgba(255, 255, 255, 0.92),
+    inset 0 -2px 14px rgba(125, 195, 255, 0.22);
   overflow: visible;
 }
 [data-theme="liquid"] .hh-composer-shell::before {
@@ -391,37 +395,44 @@ body,
   border-radius: inherit;
   pointer-events: none;
   background:
-    radial-gradient(ellipse 88% 36% at 24% 0%, rgba(255, 255, 255, 0.56), transparent 62%),
-    linear-gradient(180deg, rgba(255, 255, 255, 0.24) 0%, transparent 32%, rgba(147, 197, 253, 0.06) 100%);
+    radial-gradient(ellipse 84% 34% at 22% 0%, rgba(255, 255, 255, 0.72), transparent 60%),
+    linear-gradient(180deg, rgba(255, 255, 255, 0.32) 0%, transparent 34%, rgba(96, 165, 250, 0.09) 100%);
 }
 [data-theme="liquid"] .hh-composer-inner {
   position: relative;
   z-index: 1;
   background-color: transparent;
-  backdrop-filter: none;
   -webkit-backdrop-filter: none;
+  backdrop-filter: none;
   box-shadow: none;
 }
 [data-theme="liquid"] .hh-telemetry-pill {
   background: linear-gradient(
     150deg,
-    rgba(255, 255, 255, 0.78) 0%,
-    rgba(248, 251, 255, 0.66) 60%,
-    rgba(240, 247, 255, 0.74) 100%
+    rgba(255, 255, 255, 0.44) 0%,
+    rgba(234, 245, 255, 0.28) 60%,
+    rgba(222, 240, 255, 0.38) 100%
   );
-  box-shadow: 0 8px 22px -8px rgba(20, 62, 148, 0.18), inset 0 1px 10px rgba(255, 255, 255, 0.28);
-  backdrop-filter: blur(18px) saturate(200%) brightness(1.05);
-  -webkit-backdrop-filter: blur(18px) saturate(200%) brightness(1.05);
+  box-shadow:
+    0 8px 22px -8px rgba(20, 62, 148, 0.2),
+    inset 0 1px 0 rgba(255, 255, 255, 0.9),
+    inset 0 -1px 8px rgba(125, 195, 255, 0.2);
+  -webkit-backdrop-filter: blur(6px) saturate(235%) brightness(1.07);
+  backdrop-filter: blur(6px) saturate(235%) brightness(1.07);
 }
 [data-theme="liquid"] .hh-popover-surface {
   background: linear-gradient(
     158deg,
-    rgba(255, 255, 255, 0.82) 0%,
-    rgba(250, 252, 255, 0.72) 56%,
-    rgba(242, 248, 255, 0.78) 100%
+    rgba(255, 255, 255, 0.54) 0%,
+    rgba(238, 247, 255, 0.38) 56%,
+    rgba(226, 242, 255, 0.48) 100%
   );
-  backdrop-filter: blur(24px) saturate(215%) brightness(1.05);
-  -webkit-backdrop-filter: blur(24px) saturate(215%) brightness(1.05);
+  box-shadow:
+    0 22px 52px -12px rgba(20, 50, 120, 0.24),
+    inset 0 1.5px 0 rgba(255, 255, 255, 0.92),
+    inset 0 -2px 12px rgba(125, 195, 255, 0.18);
+  -webkit-backdrop-filter: blur(8px) saturate(235%) brightness(1.07) contrast(1.03);
+  backdrop-filter: blur(8px) saturate(235%) brightness(1.07) contrast(1.03);
 }
 
 /* ==========================================================================
@@ -550,8 +561,8 @@ body,
 [data-theme="liquid"] .hh-segmented {
   background: linear-gradient(155deg, rgba(255, 255, 255, 0.36), rgba(255, 255, 255, 0.18));
   box-shadow: 0 6px 18px -8px rgba(20, 62, 148, 0.16), inset 0 1px 10px rgba(255, 255, 255, 0.22);
-  backdrop-filter: blur(12px) saturate(195%) brightness(1.05);
   -webkit-backdrop-filter: blur(12px) saturate(195%) brightness(1.05);
+  backdrop-filter: blur(12px) saturate(195%) brightness(1.05);
 }
 [data-theme="liquid"] .hh-segmented-item[data-active="true"] {
   background: linear-gradient(160deg, rgba(255, 255, 255, 0.84), rgba(242, 248, 255, 0.64));
@@ -560,28 +571,33 @@ body,
 [data-theme="liquid"] .hh-btn-secondary {
   background: linear-gradient(160deg, rgba(255, 255, 255, 0.52), rgba(255, 255, 255, 0.26));
   box-shadow: 0 4px 12px -6px rgba(20, 62, 148, 0.15), inset 0 1px 10px rgba(255, 255, 255, 0.22);
-  backdrop-filter: blur(10px) saturate(185%);
   -webkit-backdrop-filter: blur(10px) saturate(185%);
+  backdrop-filter: blur(10px) saturate(185%);
 }
 [data-theme="dark"] .hh-telemetry-pill {
   background-color: rgba(24, 24, 30, 0.84);
   box-shadow: 0 6px 18px -6px rgba(0, 0, 0, 0.5), var(--hh-bevel);
 }
 [data-theme="frosted"] .hh-composer-shell {
-  background-color: rgba(255, 255, 255, 0.68);
-  backdrop-filter: blur(28px) saturate(140%);
-  -webkit-backdrop-filter: blur(28px) saturate(140%);
+  background-color: rgba(255, 255, 255, 0.32);
+  -webkit-backdrop-filter: blur(18px) saturate(130%);
+  backdrop-filter: blur(18px) saturate(130%);
 }
 [data-theme="frosted"] .hh-composer-inner {
-  background-color: rgba(255, 255, 255, 0.62);
+  background-color: transparent;
+}
+[data-theme="frosted"] .hh-telemetry-pill {
+  background-color: rgba(255, 255, 255, 0.36);
+  -webkit-backdrop-filter: blur(18px) saturate(130%);
+  backdrop-filter: blur(18px) saturate(130%);
 }
 [data-theme="frosted"] .hh-popover-surface {
-  background-color: rgba(252, 253, 255, 0.86);
-  backdrop-filter: blur(34px) saturate(145%);
-  -webkit-backdrop-filter: blur(34px) saturate(145%);
+  background-color: rgba(252, 253, 255, 0.44);
+  -webkit-backdrop-filter: blur(18px) saturate(135%);
+  backdrop-filter: blur(18px) saturate(135%);
 }
 [data-theme="frosted"][data-glass-tint="obsidian"] .hh-popover-surface {
-  background-color: rgba(22, 27, 42, 0.86);
+  background-color: rgba(22, 27, 42, 0.56);
 }
 
 /* Antigravity-style seamless alpha fade at bottom of sidebar scroll list */
@@ -610,7 +626,7 @@ body,
   }
   to {
     opacity: 1;
-    transform: translateY(0) scale(1);
+    transform: none;
   }
 }
 
@@ -626,7 +642,7 @@ body,
   }
   to {
     opacity: 1;
-    transform: translateY(0) scale(1);
+    transform: none;
   }
 }
 
