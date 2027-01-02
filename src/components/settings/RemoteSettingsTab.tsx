@@ -57,18 +57,12 @@ export function RemoteSettingsTab() {
   const surface = { ...line, background: 'var(--hh-accent-soft)' };
 
   return (
-    <div className="space-y-7 text-[13px]" style={{ color: 'var(--hh-fg)' }}>
-      <header>
-        <h2 className="text-[18px] font-semibold">运行环境</h2>
-        <p className="mt-1" style={muted}>
-          管理这台电脑的远程访问和已配对设备。
-        </p>
-      </header>
-      <section>
-        <h3 className="mb-3 flex items-center gap-2 text-sm font-medium">
-          远程控制{' '}
+    <div className="space-y-6 text-[13px]" style={{ color: 'var(--hh-fg)' }}>
+      <header className="pr-10">
+        <h2 className="flex items-center gap-2 text-[18px] font-semibold">
+          远程控制
           <small
-            className="rounded-full px-2 py-0.5 font-semibold"
+            className="rounded-full px-2 py-0.5 text-[11px] font-semibold"
             style={{
               ...accent,
               background: 'color-mix(in srgb,var(--hh-accent) 10%, transparent)',
@@ -76,7 +70,12 @@ export function RemoteSettingsTab() {
           >
             Beta
           </small>
-        </h3>
+        </h2>
+        <p className="mt-1 text-[12.5px]" style={muted}>
+          管理这台电脑的远程访问、配对授权与已配对设备。
+        </p>
+      </header>
+      <section>
         {unified && step < 3 && (
           <ol
             aria-label="首次连接"
