@@ -2,6 +2,30 @@
 
 [README](./README.md) · [路线图 / Roadmap](./ROADMAP.md) · [Downloads / 下载](https://github.com/muyibuyiya/half-harness/releases)
 
+## [1.4.0-beta.4](https://github.com/muyibuyiya/half-harness/releases/tag/v1.4.0-beta.4)
+
+### 中文
+- **Windows PowerShell 7 (`pwsh`) 全链路支持与首次安装引导**：统一收敛右侧内置终端、AI 命令执行（`run_command`）与后台进程的 Shell 解析，默认自动优先使用 `PowerShell 7 (pwsh)`，未安装时无感回退至系统自带 `Windows PowerShell 5.1`；系统提示词动态感知当前生效 Shell（`pwsh` 模式下自动允许 `&&` / `||` 链式命令与默认 UTF-8）；Windows 首次启动未检测到 `pwsh` 时弹出轻量询问窗口支持通过 `winget` 一键安装（带实时进度日志，装完无需重启即刻生效），亦可随时在「设置 → 运行环境」切换三档 Shell 偏好或重新检测。
+- **实时任务清单（`update_plan`）状态宽容归一化**：兼容主流模型惯用的状态同义词（如 `completed` / `finished` → `done`、`in-progress` / `running` → `in_progress`、`cancelled` → `skipped`），避免已完成步骤被静默降级为未完成，并在工具回执中返回各状态明细统计。
+- **上下文容量档位与单排选择器升级**（自 `1.4.0-beta.3` 增量补齐）：会话容量预设升级为 `200K / 256K / 400K / 800K / 1M` 单排不换行并支持内联自定义输入；服务商模型编辑器同步支持逐模型自定义容量；新增第 3 层主流模型族上下文兜底推断（如 `gpt-6.3-astra` 258K、`gpt-5 / codex` 400K、`gemini / claude 4.6 / deepseek-v4 / qwen3 / kimi-k3` 1M 等）。
+
+### English
+- **Windows PowerShell 7 (`pwsh`) support & first-launch install prompt**: unifies shell resolution across the built-in terminal, Agent `run_command`, and background processes with an `auto` default (prefers `pwsh`, falls back to Windows PowerShell 5.1); system prompts dynamically reflect the active shell (`&&` / `||` chaining and UTF-8 for `pwsh`); adds a dismissible first-launch `winget` one-click install prompt (with live logs and instant detection without restart) plus a 3-way preference card under **Settings → Environment**.
+- **Tolerant `update_plan` status normalization**: normalizes common model status synonyms (`completed` / `finished` → `done`, `in-progress` / `running` → `in_progress`, `cancelled` → `skipped`) and returns explicit step counts in tool output.
+- **Refined context-window presets, single-row selector & Layer-3 model-family fallback**: updates presets to a single non-wrapping row (`200K / 256K / 400K / 800K / 1M`) with inline custom input in both the session popover and provider model editor, backed by a Layer-3 model-family heuristic fallback (e.g., `gpt-6.3-astra` 258K, `gpt-5`/`codex` 400K, `gemini`/`claude 4.6`/`deepseek-v4`/`qwen3`/`kimi-k3` 1M).
+
+## [1.3.6](https://github.com/muyibuyiya/half-harness/releases/tag/v1.3.6)
+
+### 中文
+- **Windows PowerShell 7 (`pwsh`) 全链路支持与首次安装引导**：统一收敛右侧内置终端、AI 命令执行（`run_command`）与后台进程的 Shell 解析，默认自动优先使用 `PowerShell 7 (pwsh)`，未安装时无感回退至 `Windows PowerShell 5.1`；系统提示词动态感知当前生效 Shell；Windows 首次启动未检测到 `pwsh` 时支持通过 `winget` 一键安装（装完即刻生效），亦可在「设置 → 运行环境」切换三档 Shell 偏好。
+- **实时任务清单（`update_plan`）状态宽容归一化**：兼容 `completed` / `finished` / `in-progress` / `running` / `cancelled` 等常见同义状态词，避免已完成步骤被静默降级为未完成，并在工具回执中返回明细统计。
+- **上下文容量档位与单排选择器升级**（自 `1.3.5` 增量补齐）：预设更新为 `200K / 256K / 400K / 800K / 1M` 单排显示并支持自定义容量输入，补齐第 3 层主流模型族上下文兜底推断。
+
+### English
+- **Windows PowerShell 7 (`pwsh`) support & first-launch install prompt**: unifies shell resolution across the built-in terminal, Agent `run_command`, and background processes with dynamic system prompt adaptation, a dismissible first-launch `winget` installer, and a preference card under **Settings → Environment**.
+- **Tolerant `update_plan` status normalization**: maps common model synonyms (`completed`, `finished`, `in-progress`, `running`, `cancelled`) to canonical statuses with step-count feedback.
+- **Refined context-window presets, single-row selector & Layer-3 model-family fallback**: single-row `200K / 256K / 400K / 800K / 1M` presets with inline custom capacity entry and model-family heuristic defaults.
+
 ## [1.4.0-beta.3](https://github.com/muyibuyiya/half-harness/releases/tag/v1.4.0-beta.3)
 
 ### 中文
