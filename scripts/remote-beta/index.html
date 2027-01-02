@@ -12,13 +12,28 @@
   </head>
   <body>
     <main>
-      <header>Half Harness <small>REMOTE BETA</small></header>
+      <header>
+        <div class="splashMark" aria-hidden="true">
+          <svg class="mark" viewBox="0 0 64 64">
+            <path
+              d="M13 9 A5 5 0 0 1 23 9 C23 20 26 26 32 26 C32.548 26 33.071 25.9499 33.569 25.8506 C32.5329 32.6141 25.7 30.6824 25.7 39 L25.7 40.2365 C22.9065 43.6465 20.7235 49.553 17 57 A5 5 0 0 1 8 53 C16 34 14 24 13 9 Z"
+            />
+            <path
+              d="M41 9 A5 5 0 0 1 51 9 C50 24 48 34 56 53 A5 5 0 0 1 47 57 C41 45 39 37 32 37 C31.4474 37 30.926 37.0499 30.4313 37.1476 C31.4683 30.3863 38.3 32.3169 38.3 24 L38.3 22.4105 C40.1 19.5499 41 15.0249 41 9 Z"
+            />
+          </svg>
+        </div>
+        <div class="splashTitle">
+          <b>Half <em>Harness</em></b>
+          <small>REMOTE</small>
+        </div>
+      </header>
       <p id="status" role="status">正在连接电脑…</p>
       <h1 id="project"></h1>
       <div id="list"></div>
       <input hidden id="pair-pin" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="6" aria-label="电脑上的六位配对码" placeholder="000000" />
       <button hidden>首次配对</button>
-      <footer>只读访问 · 项目与会话摘要</footer>
+      <footer>端到端加密 · 权限由电脑端控制</footer>
     </main>
 
     <section id="demo" hidden>
@@ -98,15 +113,17 @@
         <div class="dock">
           <div id="remoteBar"></div>
           <div class="composer">
-            <button id="shortcuts" aria-label="快捷指令">
-              <svg viewBox="0 0 24 24"><path d="M12 3v18M3 12h18" /></svg>
-            </button>
-            <textarea rows="1" maxlength="4000"></textarea
-            ><button id="send" aria-label="模拟发送" disabled>
-              <svg viewBox="0 0 24 24"><path d="M12 20V4m-7 7 7-7 7 7" /></svg>
-            </button>
+            <textarea rows="1" maxlength="4000"></textarea>
+            <div class="composerBar">
+              <button id="shortcuts" aria-label="快捷指令">
+                <svg viewBox="0 0 24 24"><path d="M12 4v16M4 12h16" /></svg>
+              </button>
+              <div id="hint">模拟对话 · 消息仅保留在当前页面</div>
+              <button id="send" aria-label="模拟发送" disabled>
+                <svg viewBox="0 0 24 24"><path d="M12 20V4m-7 7 7-7 7 7" /></svg>
+              </button>
+            </div>
           </div>
-          <div id="hint">模拟对话 · 消息仅保留在当前页面</div>
         </div>
       </div>
       <button hidden id="shade" aria-label="关闭侧栏"></button>
