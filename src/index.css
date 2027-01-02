@@ -180,9 +180,9 @@
   --hh-sheet: rgba(255, 255, 255, 0.72);
   --hh-well: rgba(247, 249, 253, 0.62);
   --hh-card: rgba(255, 255, 255, 0.8);
-  --hh-popover: rgba(252, 253, 255, 0.8);
-  --hh-popover-blur: blur(26px) saturate(165%);
-  --hh-sheet-blur: blur(22px) saturate(155%);
+  --hh-popover: rgba(252, 253, 255, 0.84);
+  --hh-popover-blur: blur(34px) saturate(145%);
+  --hh-sheet-blur: blur(26px) saturate(145%);
   --hh-muted: rgba(30, 41, 59, 0.048);
   --hh-secondary: rgba(30, 41, 59, 0.08);
   --hh-selected: rgba(255, 255, 255, 0.78);
@@ -224,9 +224,9 @@
   --hh-sheet: rgba(255, 255, 255, 0.62);
   --hh-well: rgba(255, 255, 255, 0.32);
   --hh-card: rgba(255, 255, 255, 0.42);
-  --hh-popover: rgba(255, 255, 255, 0.46);
-  --hh-popover-blur: blur(16px) saturate(210%) brightness(1.06);
-  --hh-sheet-blur: blur(22px) saturate(175%);
+  --hh-popover: rgba(255, 255, 255, 0.72);
+  --hh-popover-blur: blur(24px) saturate(215%) brightness(1.05);
+  --hh-sheet-blur: blur(24px) saturate(185%);
   --hh-muted: rgba(15, 23, 42, 0.05);
   --hh-secondary: rgba(255, 255, 255, 0.44);
   --hh-selected: rgba(255, 255, 255, 0.62);
@@ -376,13 +376,12 @@ body,
 [data-theme="liquid"] .hh-composer-shell {
   background: linear-gradient(
     158deg,
-    rgba(255, 255, 255, 0.74) 0%,
-    rgba(248, 251, 255, 0.58) 54%,
-    rgba(240, 247, 255, 0.68) 100%
+    rgba(255, 255, 255, 0.78) 0%,
+    rgba(248, 251, 255, 0.66) 54%,
+    rgba(240, 247, 255, 0.74) 100%
   );
-  backdrop-filter: blur(18px) saturate(195%) brightness(1.04) contrast(1.02);
-  backdrop-filter: url(#hh-liquid-glass-lens) blur(17px) saturate(195%) brightness(1.04) contrast(1.02);
-  -webkit-backdrop-filter: blur(18px) saturate(195%) brightness(1.04) contrast(1.02);
+  backdrop-filter: blur(20px) saturate(210%) brightness(1.06) contrast(1.02);
+  -webkit-backdrop-filter: blur(20px) saturate(210%) brightness(1.06) contrast(1.02);
   overflow: visible;
 }
 [data-theme="liquid"] .hh-composer-shell::before {
@@ -392,8 +391,8 @@ body,
   border-radius: inherit;
   pointer-events: none;
   background:
-    radial-gradient(ellipse 88% 36% at 24% 0%, rgba(255, 255, 255, 0.52), transparent 62%),
-    linear-gradient(180deg, rgba(255, 255, 255, 0.22) 0%, transparent 32%, rgba(147, 197, 253, 0.05) 100%);
+    radial-gradient(ellipse 88% 36% at 24% 0%, rgba(255, 255, 255, 0.56), transparent 62%),
+    linear-gradient(180deg, rgba(255, 255, 255, 0.24) 0%, transparent 32%, rgba(147, 197, 253, 0.06) 100%);
 }
 [data-theme="liquid"] .hh-composer-inner {
   position: relative;
@@ -406,25 +405,23 @@ body,
 [data-theme="liquid"] .hh-telemetry-pill {
   background: linear-gradient(
     150deg,
-    rgba(255, 255, 255, 0.72) 0%,
-    rgba(248, 251, 255, 0.56) 60%,
-    rgba(240, 247, 255, 0.66) 100%
+    rgba(255, 255, 255, 0.78) 0%,
+    rgba(248, 251, 255, 0.66) 60%,
+    rgba(240, 247, 255, 0.74) 100%
   );
-  box-shadow: 0 8px 22px -8px rgba(20, 62, 148, 0.18), inset 0 1px 10px rgba(255, 255, 255, 0.24);
-  backdrop-filter: blur(14px) saturate(190%) brightness(1.04);
-  backdrop-filter: url(#hh-liquid-glass-lens) blur(13px) saturate(190%) brightness(1.04);
-  -webkit-backdrop-filter: blur(14px) saturate(190%) brightness(1.04);
+  box-shadow: 0 8px 22px -8px rgba(20, 62, 148, 0.18), inset 0 1px 10px rgba(255, 255, 255, 0.28);
+  backdrop-filter: blur(18px) saturate(200%) brightness(1.05);
+  -webkit-backdrop-filter: blur(18px) saturate(200%) brightness(1.05);
 }
 [data-theme="liquid"] .hh-popover-surface {
   background: linear-gradient(
     158deg,
-    rgba(255, 255, 255, 0.78) 0%,
-    rgba(250, 252, 255, 0.64) 56%,
-    rgba(242, 248, 255, 0.74) 100%
+    rgba(255, 255, 255, 0.82) 0%,
+    rgba(250, 252, 255, 0.72) 56%,
+    rgba(242, 248, 255, 0.78) 100%
   );
-  backdrop-filter: blur(18px) saturate(200%) brightness(1.04);
-  backdrop-filter: url(#hh-liquid-glass-lens) blur(16px) saturate(200%) brightness(1.04);
-  -webkit-backdrop-filter: blur(18px) saturate(200%) brightness(1.04);
+  backdrop-filter: blur(24px) saturate(215%) brightness(1.05);
+  -webkit-backdrop-filter: blur(24px) saturate(215%) brightness(1.05);
 }
 
 /* ==========================================================================
@@ -571,12 +568,20 @@ body,
   box-shadow: 0 6px 18px -6px rgba(0, 0, 0, 0.5), var(--hh-bevel);
 }
 [data-theme="frosted"] .hh-composer-shell {
-  background-color: rgba(255, 255, 255, 0.52);
-  backdrop-filter: blur(26px) saturate(165%);
-  -webkit-backdrop-filter: blur(26px) saturate(165%);
+  background-color: rgba(255, 255, 255, 0.68);
+  backdrop-filter: blur(28px) saturate(140%);
+  -webkit-backdrop-filter: blur(28px) saturate(140%);
 }
 [data-theme="frosted"] .hh-composer-inner {
-  background-color: rgba(255, 255, 255, 0.58);
+  background-color: rgba(255, 255, 255, 0.62);
+}
+[data-theme="frosted"] .hh-popover-surface {
+  background-color: rgba(252, 253, 255, 0.86);
+  backdrop-filter: blur(34px) saturate(145%);
+  -webkit-backdrop-filter: blur(34px) saturate(145%);
+}
+[data-theme="frosted"][data-glass-tint="obsidian"] .hh-popover-surface {
+  background-color: rgba(22, 27, 42, 0.86);
 }
 
 /* Antigravity-style seamless alpha fade at bottom of sidebar scroll list */

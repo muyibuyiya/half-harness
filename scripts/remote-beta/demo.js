@@ -236,8 +236,14 @@ function modelControls(t, pane, status) {
   model.id = 'modelChoice';
   model.disabled = busy || !models.length;
   model.setAttribute('aria-label', '模型 · ' + t.model + ' · ' + status);
+  const shortModelLabel = (raw) => {
+    const s = String(raw || '').trim();
+    if (!s) return '选择模型';
+    const slash = s.lastIndexOf('/');
+    return slash >= 0 && slash < s.length - 1 ? s.slice(slash + 1) : s;
+  };
   add(model, 'span', status, 'statusDot' + (t.run ? ' active' : ''));
-  add(model, 'span', current?.label || t.model || '选择模型', 'modelLabel');
+  add(model, 'span', shortModelLabel(current?.label || t.model), 'modelLabel');
   if (models.length) chevron(model);
   if (current?.efforts?.length) {
     const values = current.efforts.map(key => ({ key, label: levelName(current, key) }));
@@ -836,9 +842,16 @@ function menu(title, items, callback, current, opts = {}) {
   if (searchInput) {
     searchInput.oninput = () => renderItems(searchInput.value);
   }
+  head.tabIndex = -1;
   openSheetModal(mode);
+  head.focus({ preventScroll: true });
   if (activeEl) {
-    requestAnimationFrame(() => activeEl.scrollIntoView({ block: 'center' }));
+    requestAnimationFrame(() => {
+      listWrap.scrollTop = Math.max(
+        0,
+        activeEl.offsetTop - listWrap.clientHeight / 2 + activeEl.offsetHeight / 2,
+      );
+    });
   }
 }
 $('dialog button').onclick = () => dialog.close();
