@@ -3,6 +3,7 @@ import type { ThemeMode } from '../../types';
 
 export type SettingsTab =
   | 'environment'
+  | 'remote'
   | 'storage'
   | 'verify'
   | 'general'

@@ -17,6 +17,7 @@ import {
   Settings,
   Shield,
   SlidersHorizontal,
+  Smartphone,
   SquareTerminal,
   Sparkles,
   X
@@ -202,8 +203,25 @@ export const SettingsModal: React.FC<{
             id: 'environment' as SettingsTab,
             label: '运行环境',
             icon: SquareTerminal,
-            keywords: '运行环境 并发 上限 分屏 调度 后台 remote beta 手机 远程控制 扫码 设备 配对 网络'
+            keywords: '运行环境 并发 上限 分屏 调度 后台 pwsh powershell 终端 shell'
           },
+          ...(remote
+            ? [
+                {
+                  id: 'remote' as SettingsTab,
+                  label:
+                    locale === 'en-US'
+                      ? 'Remote Control'
+                      : locale === 'ja-JP'
+                        ? 'リモート操作'
+                        : locale === 'zh-TW'
+                          ? '遠端控制'
+                          : '远程控制',
+                  icon: Smartphone,
+                  keywords: 'remote beta 手机 远程控制 远程访问 扫码 设备 配对 邀请码 中继 网络'
+                }
+              ]
+            : []),
           {
             id: 'storage' as SettingsTab,
             label: locale === 'en-US' ? 'Device Storage' : locale === 'ja-JP' ? 'デバイスストレージ' : locale === 'zh-TW' ? '裝置儲存空間' : '设备存储',
@@ -459,9 +477,9 @@ export const SettingsModal: React.FC<{
                     />
                   </div>
                   <WindowsShellSettingsCard config={config} onUpdateConfig={onUpdateConfig} />
-                  {remote && <RemoteSettingsTab />}
                 </div>
               )}
+              {tab === 'remote' && remote && <RemoteSettingsTab />}
               {tab === 'general' && (
                 <GeneralSettingsTab
                   config={config}

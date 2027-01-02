@@ -100,16 +100,16 @@ export const WindowsShellSettingsCard: React.FC<WindowsShellSettingsCardProps> =
         border: '1px solid var(--hh-border)'
       }}
     >
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="flex items-start gap-2.5">
+      <div className="flex items-start justify-between gap-3">
+        <div className="flex min-w-0 flex-1 items-start gap-2.5">
           <div
             className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-xl"
             style={{ backgroundColor: 'var(--hh-accent-soft)', color: 'var(--hh-accent)' }}
           >
             <Terminal size={15} />
           </div>
-          <div>
-            <div className="flex items-center gap-2">
+          <div className="min-w-0 flex-1">
+            <div className="flex flex-wrap items-center gap-2">
               <span className="text-[13.5px] font-semibold" style={{ color: 'var(--hh-fg)' }}>
                 Windows 终端与命令 Shell
               </span>

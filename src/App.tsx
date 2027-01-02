@@ -164,7 +164,7 @@ export const App: React.FC = () => {
   });
   useEffect(() => {
     void window.halfHarness.remotePanel('lab').then(lab => {
-      if (lab) setSettingsModal({ open: true, tab: 'environment' });
+      if (lab) setSettingsModal({ open: true, tab: 'remote' });
     }).catch(() => {});
   }, []);
   const [paletteOpen, setPaletteOpen] = useState(false);
